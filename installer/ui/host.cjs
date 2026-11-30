@@ -34,9 +34,10 @@ async function stagedBytes() {
 }
 
 app.whenReady().then(async () => {
-  // 暂存区已包含向导运行时，采样时只计算随后写入的程序载荷。
-  const bootstrapBytes = Number(payloadSize) > 0
-    ? await stagedBytes().catch((error) => error.code === 'ENOENT' ? 0 : null) : null;
+  // 与窗口加载并行采样。发出就绪信号前取到基线，防止把安装载荷计入初始大小。
+  const baseline = mode !== 'uninstall' && Number(payloadSize) > 0
+    ? stagedBytes().catch((error) => error.code === 'ENOENT' ? 0 : null) : null;
+  let bootstrapBytes = null;
   let phase = 'welcome';
   let pending = false;
   let allowClose = false;
@@ -174,6 +175,7 @@ app.whenReady().then(async () => {
     win.webContents.send('installer:status', { phase, progress: Number(numeric.replace(/\?$/, '')), indeterminate: numeric.endsWith('?'), reason: message, recovery, purged: purged === '1' });
   }, 80);
   await win.loadFile(entry);
+  bootstrapBytes = await baseline;
   win.show();
   send('ready.txt', [String(process.pid)]);
 }).catch((error) => {
