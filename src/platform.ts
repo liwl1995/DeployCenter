@@ -180,7 +180,6 @@ export interface DesktopAPI {
   reschedule(id: string, scheduledAt: number, approval: Approval): Promise<void>;
   copyText(value: string): Promise<void>;
   openUpdateCache(): Promise<void>;
-  openUpdateLink(url: string): Promise<void>;
   updateState(): Promise<import('./app-update').AppUpdate>;
   checkUpdate(): Promise<import('./app-update').AppUpdate>;
   downloadUpdate(): Promise<import('./app-update').AppUpdate>;

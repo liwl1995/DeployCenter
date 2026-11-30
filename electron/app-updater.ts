@@ -57,7 +57,7 @@ export function parseRelease(value: unknown): Release {
     ? r.assets.filter((asset) => names.includes(asset?.name))
     : [];
   if (assets.length !== 1)
-    throw new Error('该版本没有唯一的 Windows x64 安装包，请前往版本与源码页面查看');
+    throw new Error('该版本没有唯一的 Windows x64 安装包，请稍后重新检查更新');
   const a = assets[0];
   if (
     a.state !== 'uploaded' ||
@@ -67,7 +67,7 @@ export function parseRelease(value: unknown): Release {
   )
     throw new Error('安装包大小或发布状态无效');
   if (typeof a.digest !== 'string' || !/^sha256:[a-f0-9]{64}$/i.test(a.digest))
-    throw new Error('安装包缺少 SHA-256 校验信息，请前往版本与源码页面下载并核实');
+    throw new Error('安装包缺少 SHA-256 校验信息，请稍后重新检查更新');
   const expected =
     repository + '/releases/download/' + r.tag_name + '/' + encodeURIComponent(a.name);
   if (a.browser_download_url !== expected || !allowedUpdateUrl(expected))
@@ -246,7 +246,7 @@ export class AppUpdater {
       if (!response.ok) {
         await response.body?.cancel();
         if (response.status === 403 || response.status === 429)
-          throw new Error('GitHub 暂时限制了访问，请稍后重试，或前往版本与源码页面下载');
+          throw new Error('更新服务暂时限制了访问，请稍后重试');
         throw new Error(
           response.status === 404
             ? '暂未发布可用的正式版本'

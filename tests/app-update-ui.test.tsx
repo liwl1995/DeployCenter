@@ -114,12 +114,10 @@ it('移除页面快捷键和说明，Ctrl Enter 不再提交；Esc 和 Tab 仍�
   expect(close).toHaveBeenCalledOnce();
 });
 
-it('Markdown 更新说明渲染标题、列表、代码和表格，阻止 HTML、远程图片及非项目链接', async () => {
+it('Markdown 更新说明渲染标题、列表、代码和表格，所有链接显示为文字', async () => {
   const f = client('ready');
   f.state.release!.notes =
     '# 版本优化\n\n## 修复项目\n\n- **缓存恢复** 与 `setup.exe`\n\n> 保留原数据\n\n| 项目 | 状态 |\n| --- | --- |\n| 缓存 | 完成 |\n\n[版本页面](https://github.com/liwl1995/DeployCenter/releases)\n\n[恶意](javascript:alert(1)) [其他站点](https://example.com)\n\n![远端图片](https://example.com/track.png)\n\n<script>window.bad=1</script><iframe src="https://example.com"></iframe>';
-  const open = vi.fn().mockResolvedValue(undefined);
-  f.api.openUpdateLink = open;
   render(<AppUpdateSettings api={f.api} version="1.5.6" active={false} />);
   await waitFor(() => expect(screen.getByRole('heading', { name: '版本优化' })).toBeTruthy());
   expect(screen.getByRole('heading', { name: '修复项目' })).toBeTruthy();
@@ -131,10 +129,8 @@ it('Markdown 更新说明渲染标题、列表、代码和表格，阻止 HTML�
   ).toBeNull();
   expect(screen.queryByRole('link', { name: '恶意' })).toBeNull();
   expect(screen.queryByRole('link', { name: '其他站点' })).toBeNull();
-  fireEvent.click(screen.getByRole('link', { name: '版本页面' }));
-  await waitFor(() =>
-    expect(open).toHaveBeenCalledWith('https://github.com/liwl1995/DeployCenter/releases'),
-  );
+  expect(screen.getByText('版本页面')).toBeTruthy();
+  expect(screen.queryByRole('link')).toBeNull();
 });
 it('缓存位置单独展示，旧版缓存先检查再复用，错误移除 IPC 包装并使用失败提示', async () => {
   const f = client('idle');

@@ -1,7 +1,8 @@
 import { Button } from './design/ui/button';
 import { useRef, useState, type Dispatch, type SetStateAction } from 'react';
-import { BookOpen, ChevronRight, Code2, Download, GraduationCap, Info, Upload } from 'lucide-react';
+import { BookOpen, ChevronRight, Code2, Download, GraduationCap, History, Info, Upload } from 'lucide-react';
 import { AppUpdateSettings } from './AppUpdateSettings';
+import { ChangelogDialog } from './ChangelogDialog';
 import { DataSettings } from './DataSettings';
 import { DirectorySettings } from './DirectorySettings';
 import { PreferenceChoice } from './PreferenceChoice';
@@ -23,6 +24,9 @@ export const settingsLabels = {
   help: '关于与帮助',
 } as const;
 export type SettingsSection = keyof typeof settingsLabels;
+
+// 保留入口实现，当前版本只提供应用内更新日志。
+const showVersionAndSource = false;
 
 export function SettingsWorkspace({
   desktop,
@@ -64,6 +68,7 @@ export function SettingsWorkspace({
   const usageRef = useRef<HTMLDListElement>(null);
   const [saving, setSaving] = useState(false);
   const [preferenceError, setPreferenceError] = useState('');
+  const [changelogOpen, setChangelogOpen] = useState(false);
   const [lockMinutesDraft, setLockMinutesDraft] = useState<string>();
   const lockMinutesValue = lockMinutesDraft ?? String(db.settings.staleLockMinutes ?? 120);
   const lockMinutes = Number(lockMinutesValue);
@@ -351,6 +356,14 @@ export function SettingsWorkspace({
             />
             {preferenceError && <p className="notice warning" role="alert">{preferenceError}</p>}
           </Card>}
+          <div className="row end">
+            <Button size="compact" aria-haspopup="dialog" onClick={() => setChangelogOpen(true)}>
+              <History size={16} aria-hidden="true" />更新日志
+            </Button>
+          </div>
+          {changelogOpen && section === 'update' && (
+            <ChangelogDialog onClose={() => setChangelogOpen(false)} />
+          )}
         </div>
       ),
     },
@@ -385,7 +398,7 @@ export function SettingsWorkspace({
                   </span>
                   <ChevronRight size={16} aria-hidden="true" />
                 </button>
-                <a
+                {showVersionAndSource && <a
                   className="help-resource-row"
                   aria-label="查看版本与源码"
                   href="https://github.com/liwl1995/DeployCenter/releases"
@@ -400,7 +413,7 @@ export function SettingsWorkspace({
                     <span>在浏览器查看发布记录和安装包</span>
                   </span>
                   <ChevronRight size={16} aria-hidden="true" />
-                </a>
+                </a>}
                 <button
                   className="help-resource-row"
                   aria-label="关于 YOTOO 部署中心"

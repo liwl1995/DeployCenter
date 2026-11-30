@@ -1,30 +1,15 @@
 import { memo } from 'react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import { allowedProjectLink } from './update-links';
-
-/** 更新说明为不可信内容：不渲染原始 HTML 或远端图片，链接只交给受限的桌面接口。 */
-function ReleaseNotes({ notes, onLink }: { notes: string; onLink?: (url: string) => void }) {
+/** 远端更新说明只展示内容，链接转为文字，不加载 HTML 或远端图片。 */
+function ReleaseNotes({ notes }: { notes: string }) {
   return (
     <div className="update-notes" aria-label="更新说明">
       <Markdown
         skipHtml
         remarkPlugins={[remarkGfm]}
         components={{
-          a: ({ href, children }) =>
-            href && allowedProjectLink(href) && onLink ? (
-              <a
-                href={href}
-                onClick={(event) => {
-                  event.preventDefault();
-                  onLink(href);
-                }}
-              >
-                {children}
-              </a>
-            ) : (
-              <span>{children}</span>
-            ),
+          a: ({ children }) => <span>{children}</span>,
           img: ({ alt }) => <span className="muted">{alt || '图片已省略'}</span>,
         }}
       >

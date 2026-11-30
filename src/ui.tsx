@@ -256,7 +256,7 @@ export function Modal({
     const controls = () => {
       const nodes = [
         ...panel.querySelectorAll<HTMLElement>(
-          'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [href], summary',
+          'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [href], summary, [tabindex="0"]',
         ),
       ];
       // 原生单选组里只有选中项进入 Tab 顺序（组内全未选中时第一项进入）。未选中的

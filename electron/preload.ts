@@ -34,7 +34,6 @@ const api: DesktopAPI = {
   reschedule: (id, at, approval) => invoke('reschedule', id, at, approval),
   copyText: (value) => invoke('copy-text', value),
   openUpdateCache: () => invoke('open-update-cache'),
-  openUpdateLink: (url) => invoke('open-update-link', url),
   updateState: () => invoke('update-state'),
   checkUpdate: () => invoke('check-update'),
   downloadUpdate: () => invoke('download-update'),

@@ -33,7 +33,6 @@ import { backgroundUpdates } from './background-updates';
 import type { DesktopPreferences, UpdatePolicy } from '../src/desktop-preferences';
 import { cleanCompletedInstallerBackups, dataPaths, DirectoryLocator } from './data-paths';
 import { plainPath } from './managed-path';
-import { allowedProjectLink } from '../src/update-links';
 import { prepareDataHome, recoverDataHome, testLocator } from './data-home';
 import { singleInstance } from './single-instance';
 import { windowsRoot } from './system-paths';
@@ -210,7 +209,6 @@ const readOnlyDuringMigration = new Set([
   'desktop-preferences',
   'open-update-cache',
   'copy-text',
-  'open-update-link',
   'cancel-update',
 ]);
 let instance: Awaited<ReturnType<typeof singleInstance>> | undefined;
@@ -768,12 +766,7 @@ async function boot() {
     nativeTheme.on('updated', syncToolbar);
     win.once('closed', () => nativeTheme.removeListener('updated', syncToolbar));
     win.on('focus', () => win?.flashFrame(false));
-    win.webContents.setWindowOpenHandler(({ url: destination }) => {
-      // 仅将配置与帮助里的固定仓库链接交给系统浏览器，外部页面不进入桌面窗口。
-      if (destination === 'https://github.com/liwl1995/DeployCenter/releases')
-        void shell.openExternal(destination).catch(() => {});
-      return { action: 'deny' };
-    });
+    win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     win.webContents.on('will-navigate', (event, dest) => {
       if (dest.split('#')[0] !== url) event.preventDefault();
     });
@@ -929,11 +922,6 @@ async function boot() {
         const error = await shell.openPath(location.directory);
         if (error) throw new Error(error);
       }
-    });
-    handle('open-update-link', async (value) => {
-      const url = text(value, 4096);
-      if (!allowedProjectLink(url)) throw new Error('更新说明链接不属于本项目');
-      await shell.openExternal(url);
     });
     handle('check-update', () => updater!.check());
     handle('download-update', () => updater!.download());

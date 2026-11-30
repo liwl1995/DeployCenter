@@ -58,12 +58,6 @@ export function AppUpdateSettings({
       );
     }
   }, []);
-  const openNotesLink = useCallback(
-    (url: string) => {
-      if (api) void action(() => api.openUpdateLink(url));
-    },
-    [api, action],
-  );
   const working = ['checking', 'downloading', 'verifying', 'installing'].includes(state.stage);
   const downloading = state.stage === 'downloading';
   const hasUpdate = state.release && !['current', 'idle', 'checking'].includes(state.stage);
@@ -154,7 +148,7 @@ export function AppUpdateSettings({
             </div>
             <details>
               <summary>查看更新说明</summary>
-              <UpdateNotes notes={state.release.notes} onLink={api ? openNotesLink : undefined} />
+              <UpdateNotes notes={state.release.notes} />
             </details>
           </div>
         )}
