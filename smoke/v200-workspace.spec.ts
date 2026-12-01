@@ -9,7 +9,7 @@ import { expectViewport } from './window-size';
 
 test.skip(process.platform !== 'win32', '实际窗口与系统标题栏仅在 Windows 验收');
 
-test('服务工作台在桌面窗口中可切换、筛选、打开任务和设置', async () => {
+test('服务工作台在桌面窗口中可切换目标、打开任务和设置', async () => {
   test.setTimeout(120_000);
   const root = path.resolve('.test-data');
   await fs.mkdir(root, { recursive: true });
@@ -258,12 +258,24 @@ test('服务工作台在桌面窗口中可切换、筛选、打开任务和设�
       }
     }
 
-    await window.getByRole('button', { name: '正式', exact: true }).click();
-    await expect(window.getByText('1 个已选目标未在当前筛选中显示')).toBeVisible();
-    await window.getByRole('button', { name: '全部目标', exact: true }).click();
+    const environment = window.getByRole('group', { name: '环境筛选' });
+    await expect(environment.getByRole('button', { name: '全部目标', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await expect(window.getByRole('button', { name: '取消选择', exact: true })).toHaveCount(0);
+    await expect(window.locator('.target-toolbar').getByText(/^\d+ 个目标$/)).toHaveCount(0);
+    await environment.getByRole('button', { name: '正式', exact: true }).click();
+    await expect(window.getByRole('checkbox', { name: '选择测试环境' })).toHaveCount(0);
+    await expect(window.getByText('有已选目标被当前筛选隐藏')).toBeVisible();
+    await expect(window.getByRole('checkbox', { name: '选择正式环境' })).not.toBeChecked();
+    await environment.getByRole('button', { name: '非正式', exact: true }).click();
+    await expect(window.getByRole('checkbox', { name: '选择测试环境' })).toBeChecked();
+    await expect(window.getByRole('checkbox', { name: '选择正式环境' })).toHaveCount(0);
+    await environment.getByRole('button', { name: '全部目标', exact: true }).click();
+    await expect(window.getByRole('checkbox', { name: '选择正式环境' })).not.toBeChecked();
+    await expect(window.getByRole('button', { name: '全部收起', exact: true })).toHaveCount(0);
     await window.getByRole('button', { name: '展开测试环境详情' }).click();
     await expect(window.getByRole('button', { name: '收起测试环境详情' })).toBeVisible();
-    await window.getByRole('button', { name: '收起测试环境详情' }).click();
+    await window.getByRole('button', { name: '全部收起', exact: true }).click();
+    await expect(window.getByRole('button', { name: '全部收起', exact: true })).toHaveCount(0);
 
     await releaseTabs.getByRole('tab', { name: '部署目标' }).focus();
     await window.keyboard.press('ArrowRight');

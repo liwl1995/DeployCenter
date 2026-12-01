@@ -105,8 +105,8 @@ import { sidebarServices } from './sidebar-services';
 import { Button } from './design/ui/button';
 import { PageTabs } from './design/ui/page-tabs';
 import { BuildArtifactChoice } from './BuildArtifactChoice';
-import { SegmentedControl } from './design/ui/segmented-control';
 import { workspacePages } from './workspace-model';
+import { SegmentedControl } from './design/ui/segmented-control';
 import { newService, newTargetTemplate, emptyDatabase, prototype } from './defaults';
 import {
   desktop,
@@ -215,7 +215,6 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
   const sidebarEntries = useMemo(() => sidebarServices(db, desktopPreferences), [db, desktopPreferences]);
   const [savingSidebarOrder, setSavingSidebarOrder] = useState(false);
   const traySelectService = useRef<(id: string) => void>(() => {});
-  const [environment, setEnvironment] = useState('all');
   const [density, setDensity] = useState<'compact' | 'comfortable'>(() => {
     try { return localStorage.getItem('deploy-center-density') === 'comfortable' ? 'comfortable' : 'compact'; }
     catch { return 'compact'; }
@@ -229,6 +228,8 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
       db.targets.some((t) => t.id === id && t.serviceId === serviceId && !t.production),
     ),
   );
+  const [targetEnvironment, setTargetEnvironment] = useState<'all' | 'test' | 'production'>('all');
+  useEffect(() => setTargetEnvironment('all'), [serviceId]);
   const [build, setBuild] = useState<Task['build']>('rebuild');
   const [overrides, setOverrides] = useState<Record<string, Backup>>({});
   const [expanded, setExpanded] = useState<string[]>(() =>
@@ -341,6 +342,9 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
   const displayService =
     localInfo?.serviceId === serviceId ? { ...service, git: localInfo.git } : service;
   const targets = db.targets.filter((t) => t.serviceId === serviceId);
+  const visibleTargets = targetEnvironment === 'all'
+    ? targets
+    : targets.filter((target) => target.production === (targetEnvironment === 'production'));
   const selectedLogTarget = targets.find((target) => target.id === logTarget) ||
     targets.find((target) => !target.production) || targets[0];
   const viewingOperationLogs = page === 'deploy' && serviceTab === 'ops' && showOperationLogs;
@@ -395,7 +399,6 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
     document.documentElement.dataset.density = density;
     try { localStorage.setItem('deploy-center-density', density); } catch { /* 界面偏好仍在本次会话生效。 */ }
   }, [density]);
-  useEffect(() => { setEnvironment('all'); }, [serviceId]);
   useEffect(() => {
     if (!fixture || !taskRunning) return;
     const timer = setInterval(() => setTask((current) => (current ? tick(current) : null)), 850);
@@ -639,6 +642,7 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
     const s = db.services.find((s) => s.id === id);
     if (!s) return;
     setServiceTab('deploy');
+    setTargetEnvironment('all');
     setShowOperationLogs(false);
     setRetrySource(undefined);
     setDeployNote(undefined);
@@ -966,7 +970,6 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
         onClick={() => {
           selectService(t.serviceId);
           setSelected(t.production ? [] : [t.id]);
-          setEnvironment('all');
           setExpanded((old) => old.includes(t.id) ? old : [...old, t.id]);
           setPage('deploy');
         }}
@@ -1374,8 +1377,8 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
         }}
         onService={(id) => {
           if (id !== serviceId) selectService(id);
+          else setTargetEnvironment('all');
           setServiceTab('deploy');
-          setEnvironment('all');
           setPage('deploy');
         }}
         onSearch={() => db.services.length && setDialog({ kind: 'picker' })}
@@ -1412,11 +1415,9 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
             subtitle={page === 'deploy' && !viewingOperationLogs && service.description ? service.description : undefined}
             actions={viewingOperationLogs ?
               <Button variant="neutral" size="compact" onClick={() => setShowOperationLogs(false)}><ArrowLeft size={15} />返回运维</Button>
-              : page === 'deploy' && !!db.services.length ? <>
-              <Button variant="quiet" size="compact" onClick={() => setDialog({ kind: 'presets' })}><FolderOpen size={15} />部署预设</Button>
-              <Button variant="ghost" size="icon-compact" aria-label="编辑配置" title="编辑服务" onClick={() => setDialog({ kind: 'service', value: service })}><Pencil size={15} /></Button>
+              : page === 'deploy' && !!db.services.length ?
               <Button variant="neutral" size="compact" disabled={!db.servers.length} onClick={() => setDialog({ kind: 'target', value: newTarget() })}><Plus size={15} />添加部署目标</Button>
-            </> : page === 'schedules' ? <Button size="compact" onClick={() => { setServiceTab('deploy'); setPage('deploy'); }}>选择发布目标</Button> : undefined}
+            : page === 'schedules' ? <Button size="compact" onClick={() => { setServiceTab('deploy'); setPage('deploy'); }}>选择发布目标</Button> : undefined}
           />
         )}
         <main ref={mainRef} className={page === 'task' || page === 'images' ? 'main-task' : page === 'deploy' || page === 'release-manifest' ? 'main-service' : 'main-page'}>
@@ -1620,22 +1621,24 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
                           </div>
                         </>
                       )}
-                      <p className="branch">
-                        <GitBranch size={14} />
-                        {displayService.git.branch}
+                      <p className="branch build-git-info">
+                        <span className="build-git-branch">
+                          <GitBranch size={14} aria-hidden="true" />
+                          {displayService.git.branch}
+                        </span>
                         <HashValue
                           label="Git 提交"
                           value={displayService.git.commit}
                           onCopy={(value) => void copy(value)}
                         />
                         {displayService.git.dirty && <Badge kind="warn">有未提交修改</Badge>}
-                        <span>
+                        <span className="muted">
                           {desktop
                             ? localInfoBusy
                               ? '正在读取本地信息…'
                               : localInfo?.serviceId === serviceId
                                 ? /^[a-f0-9]{7,64}$/i.test(displayService.git.commit)
-                                  ? 'Git 提交：' + fmtTime(displayService.git.time)
+                                  ? '提交时间：' + fmtTime(displayService.git.time)
                                   : '未找到 Git 仓库或本机 Git 不可用'
                                 : '等待读取本地信息'
                             : 'Git 示例信息'}
@@ -1673,24 +1676,16 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
                     </details>
 
                     <div className="target-toolbar">
-                      <SegmentedControl aria-label="环境筛选" size="sm" value={environment} onValueChange={setEnvironment}
+                      <SegmentedControl aria-label="环境筛选" size="sm" value={targetEnvironment} onValueChange={setTargetEnvironment}
                         items={[{ value: 'all', label: '全部目标' }, { value: 'test', label: '非正式' }, { value: 'production', label: '正式' }]} />
-                      <span className="muted">{targets.length} 个目标</span>
-                      {environment !== 'all' &&
-                        chosen.some((target) => target.production !== (environment === 'production')) && (
-                          <span className="note">
-                            {chosen.filter((target) => target.production !== (environment === 'production')).length} 个已选目标未在当前筛选中显示
-                          </span>
-                        )}
+                      {chosen.some((target) => !visibleTargets.includes(target)) && (
+                        <span className="muted">有已选目标被当前筛选隐藏</span>
+                      )}
                       <span className="grow" />
                       {!!expanded.length && <Button size="compact" variant="quiet" onClick={() => setExpanded([])}>全部收起</Button>}
-                      {chosen.length > 0 && <Button size="compact" variant="quiet" onClick={() => {
-                        setSelected([]);
-                        setDb((old) => ({ ...old, lastService: serviceId, lastTargets: [] }));
-                      }}>取消选择</Button>}
                     </div>
                     <div className="deployment-targets">
-                      {targets.filter((target) => environment === 'all' || target.production === (environment === 'production')).map((t) => {
+                      {visibleTargets.map((t) => {
                         const s = db.servers.find((server) => server.id === t.serverId);
                         const b = effective(t);
                         const open = expanded.includes(t.id);
@@ -1713,7 +1708,7 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
                       {!targets.length && <div className="empty service-empty"><Box size={25} strokeWidth={1.4} /><strong>还没有部署目标</strong>
                         {!db.servers.length && <span>先添加服务器，再创建部署目标。</span>}
                         <Button variant="neutral" onClick={() => db.servers.length ? setDialog({kind:'target',value:newTarget()}) : setPage('servers')}>{db.servers.length ? '添加部署目标' : '去添加服务器'}</Button></div>}
-                      {!!targets.length && !targets.some((t) => environment === 'all' || t.production === (environment === 'production')) && <p className="empty">没有匹配的部署目标。</p>}
+                      {!!targets.length && !visibleTargets.length && <p className="empty">没有匹配的部署目标。</p>}
                     </div>
                     <Disclosure title="部署预检明细">
                       <PrecheckPanel check={desktop ? preflight : null} pending={preflightBusy} />
@@ -2207,7 +2202,6 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
             onChoose={(id) => {
               selectService(id);
               setServiceTab('deploy');
-              setEnvironment('all');
               setPage('deploy');
               setDialog(null);
             }}

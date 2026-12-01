@@ -38,12 +38,11 @@ describe('组件交互', () => {
   it('弹窗焦点陷阱与关闭后的焦点恢复', async () => {
     const user = userEvent.setup();
     render(<App />);
-    const button = screen.getByRole('button', { name: '编辑配置' });
+    const button = screen.getByRole('button', { name: '添加部署目标' });
     await user.click(button);
     const dialog = screen.getByRole('dialog');
     const close = within(dialog).getByRole('button', { name: '关闭弹窗' });
-    const save = within(dialog).getByRole('button', { name: '保存配置' });
-    save.focus();
+    within(dialog).getByRole('button', { name: '下一步' }).focus();
     await user.tab();
     expect(document.activeElement).toBe(close);
     await user.keyboard('{Escape}');

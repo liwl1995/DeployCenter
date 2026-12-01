@@ -212,7 +212,12 @@ test('默认紧凑，预设载入仍需确认且快捷键不误触', async () =>
   await expect(page.locator('.target-compact')).toHaveCount(4);
   await page.getByRole('button', { name: '展开环境0详情' }).click();
   await expect(page.locator('.target-override')).toHaveCount(1);
-  await page.getByText('部署预设', { exact: true }).first().click();
+  await expect(page.locator('.desktop-page-header').getByRole('button', { name: '部署预设', exact: true })).toHaveCount(0);
+  const openPresets = async () => {
+    await page.getByRole('button', { name: '发布选项', exact: true }).click();
+    await page.getByRole('menuitem', { name: '部署预设', exact: true }).click();
+  };
+  await openPresets();
   await page.getByRole('button', { name: '保存当前选择', exact: true }).click();
   await page.getByLabel('预设名称').fill('只读夹具预设');
   await page.getByRole('button', { name: '保存预设', exact: true }).click();
@@ -234,7 +239,7 @@ test('默认紧凑，预设载入仍需确认且快捷键不误触', async () =>
   await page.keyboard.press('Alt+1');
   await expect(page.getByRole('region', { name: '服务工作台' })).toBeVisible();
   await page.getByRole('link', { name: 'YOTOO 部署中心', exact: true }).click();
-  await page.getByRole('button', { name: '部署预设', exact: true }).click();
+  await openPresets();
   await expect(page.getByText('只读夹具预设', { exact: true })).toBeVisible();
 });
 test('拖入系统文件经过主进程完整JAR校验；相同指纹提示不会绕过确认', async () => {

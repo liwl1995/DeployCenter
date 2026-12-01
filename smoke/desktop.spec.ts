@@ -408,6 +408,16 @@ test('1.1.0 自动读取 JAR/Git、刷新信息、字段提示及部署按钮间
   await expect(page.locator('.branch')).toContainText('metadata-v110');
   await expect(page.locator('.branch code')).toHaveText(/[0-9a-f]{7}/);
   await expect(page.locator('.branch code')).toHaveAttribute('title', /[0-9a-f]{40}/);
+  const gitDetails = page.locator('.build-git-info');
+  await expect(gitDetails.getByText('Git 提交', { exact: true })).toHaveCount(1);
+  await expect(gitDetails.getByText(/提交时间：/)).toBeVisible();
+  const gitGaps = await gitDetails.evaluate((row) => {
+    const branch = row.querySelector('.build-git-branch')!.getBoundingClientRect();
+    const hash = row.querySelector('.hash-value')!.getBoundingClientRect();
+    const time = row.querySelector('.muted')!.getBoundingClientRect();
+    return [hash.left - branch.right, time.left - hash.right];
+  });
+  expect(gitGaps.every((gap) => gap >= 8)).toBe(true);
   await expect(page.getByRole('button', { name: '部署', exact: true })).toBeEnabled();
   const deploy = await page.getByRole('button', { name: '部署', exact: true }).boundingBox();
   const dryRun = await page
@@ -421,12 +431,15 @@ test('1.1.0 自动读取 JAR/Git、刷新信息、字段提示及部署按钮间
   await git(['checkout', '-b', 'metadata-refreshed']);
   await page.getByRole('button', { name: '刷新 JAR / Git 信息' }).click();
   await expect(page.locator('.branch')).toContainText('metadata-refreshed');
-  await page.getByRole('button', { name: '编辑配置', exact: true }).click();
+  await expect(page.locator('.desktop-page-header').getByRole('button', { name: '编辑配置', exact: true })).toHaveCount(0);
+  await page.getByRole('tab', { name: '构建配置', exact: true }).click();
   await page
-    .getByRole('dialog')
     .getByLabel('服务名称', { exact: true })
     .fill('元数据验收（已编辑）');
-  await page.getByRole('dialog').getByRole('button', { name: '保存配置', exact: true }).click();
+  await page.getByRole('button', { name: '保存配置', exact: true }).click();
+  await expect(page.getByRole('heading', { name: '元数据验收（已编辑）', exact: true })).toBeVisible();
+  await page.getByRole('tab', { name: '部署目标', exact: true }).click();
+  await page.locator('.build-details > summary').click();
   await expect(page.locator('.artifact')).toContainText('文件已读取');
   await expect(page.locator('.branch')).toContainText('metadata-refreshed');
   await page.screenshot({ path: test.info().outputPath('v110-deploy.png'), fullPage: true });
