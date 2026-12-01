@@ -342,18 +342,6 @@ export function SettingsWorkspace({
             <Switch label="启动时检查更新" description="打开应用时检查新版本。"
               checked={preferences.checkUpdatesOnStartup} disabled={saving}
               onChange={(checkUpdatesOnStartup) => void changePreferences({ checkUpdatesOnStartup })} />
-            <PreferenceChoice
-              label="定期检查更新"
-              hint="自动模式每 6 小时检查一次。关闭启动检查时，首次检查在启动 1 分钟后。"
-              value={preferences.updatePolicy}
-              disabled={saving}
-              onValueChange={(updatePolicy) => void changePreferences({ updatePolicy })}
-              items={[
-                { value: 'manual', label: '手动检查' },
-                { value: 'check', label: '自动检查' },
-                { value: 'download', label: '自动检查并下载' },
-              ]}
-            />
             {preferenceError && <p className="notice warning" role="alert">{preferenceError}</p>}
           </Card>}
           <div className="row end">

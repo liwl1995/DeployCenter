@@ -29,8 +29,8 @@ import { createUpdateFetch } from './update-network';
 import { launchInstallerAfterExit } from './update-installer';
 import { DesktopPreferenceStore, fitWindow, preferencesSchema } from './desktop-preferences';
 import { createTrayPanel } from './tray-panel';
-import { backgroundUpdates } from './background-updates';
-import type { DesktopPreferences, UpdatePolicy } from '../src/desktop-preferences';
+import { checkForUpdateOnStartup } from './background-updates';
+import type { DesktopPreferences } from '../src/desktop-preferences';
 import { cleanCompletedInstallerBackups, dataPaths, DirectoryLocator } from './data-paths';
 import { plainPath } from './managed-path';
 import { prepareDataHome, recoverDataHome, testLocator } from './data-home';
@@ -253,7 +253,6 @@ let confirmedScheduleExit = false;
 let scheduler: ReleaseScheduler | undefined;
 let updater: AppUpdater | undefined;
 let trayPanel: ReturnType<typeof createTrayPanel> | undefined;
-let setBackgroundUpdatePolicy: ((policy: UpdatePolicy, checkOnStartup?: boolean) => void) | undefined;
 let explicitExit = false;
 let backups: BackupManager;
 let workbench: WorkbenchRecovery;
@@ -709,7 +708,6 @@ async function boot() {
       }
       if (next.rememberWindow && !previous.rememberWindow) captureBounds();
       if (next.zoom !== previous.zoom) applyZoom();
-      if (next.updatePolicy !== previous.updatePolicy) setBackgroundUpdatePolicy?.(next.updatePolicy);
       emit({ kind: 'desktop-preferences', preferences: next });
       return next;
     };
@@ -905,14 +903,6 @@ async function boot() {
         setImmediate(() => app.quit());
       },
     });
-    if (installed && !testing) {
-      setBackgroundUpdatePolicy = backgroundUpdates({
-        isBusy: () => updater!.isBusy() || migrating || pendingRestart,
-        restore: () => updater!.restore(),
-        check: () => updater!.check(),
-        download: () => updater!.download(),
-      }, (error) => console.warn('后台检查更新失败', error));
-    }
     await fsp.mkdir(dataPaths(dataDir).updates, { recursive: true });
     handle('update-state', () => updater!.restore());
     handle('open-update-cache', async () => {
@@ -1873,7 +1863,13 @@ async function boot() {
     });
     // Windows 上页面的媒体查询可能晚于原生主题更新，用首帧参数直接设置骨架。
     await win.loadFile(page, { hash: nativeTheme.shouldUseDarkColors ? 'startup-dark' : '' });
-    setBackgroundUpdatePolicy?.(preferences.preferences.updatePolicy, preferences.preferences.checkUpdatesOnStartup);
+    if (installed && !testing) {
+      void checkForUpdateOnStartup({
+        isBusy: () => !win || win.isDestroyed() || updater!.isBusy() || migrating || pendingRestart,
+        restore: () => updater!.restore(),
+        check: () => updater!.check(),
+      }, preferences.preferences.checkUpdatesOnStartup).catch((error) => console.warn('启动时检查更新失败', error));
+    }
     const updateError = path.join(dataPaths(dataDir).updateLogs, 'last-update-error.txt');
     try {
       const details = await fsp.readFile(updateError, 'utf8');
@@ -1922,7 +1918,6 @@ async function boot() {
 app.on('window-all-closed', () => app.quit());
 app.on('before-quit', () => { explicitExit = true; });
 app.on('will-quit', () => {
-  setBackgroundUpdatePolicy?.('manual');
   scheduler?.close();
   instance?.close();
   updater?.dispose();

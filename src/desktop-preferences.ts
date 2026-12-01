@@ -1,4 +1,3 @@
-export type UpdatePolicy = 'manual' | 'check' | 'download';
 export const zoomOptions = [90, 100, 110, 125] as const;
 export type DesktopPreferences = {
   zoom: (typeof zoomOptions)[number];
@@ -7,7 +6,6 @@ export type DesktopPreferences = {
   wrapLogs: boolean;
   launchAtLogin: boolean;
   closeToTray: boolean;
-  updatePolicy: UpdatePolicy;
   checkUpdatesOnStartup: boolean;
   tutorialInstallId?: string;
   sortSidebarByDeployment: boolean;
@@ -21,7 +19,6 @@ export const desktopPreferenceDefaults: DesktopPreferences = {
   wrapLogs: false,
   launchAtLogin: false,
   closeToTray: false,
-  updatePolicy: 'manual',
   checkUpdatesOnStartup: true,
   sortSidebarByDeployment: false,
   sidebarServiceOrder: [],

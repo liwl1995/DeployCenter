@@ -26,4 +26,4 @@ __pycache__/
 /.workbuddy/
 /AGENTS.md
 /requirements/
-clean-generated.ps1
+/.idea

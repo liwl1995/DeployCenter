@@ -12,7 +12,6 @@ export const preferencesSchema = z.object({
   wrapLogs: z.boolean(),
   launchAtLogin: z.boolean(),
   closeToTray: z.boolean(),
-  updatePolicy: z.enum(['manual', 'check', 'download']),
   checkUpdatesOnStartup: z.boolean(),
   tutorialInstallId: z.string().regex(/^\d{12,20}-\d{1,10}$/).optional(),
   sortSidebarByDeployment: z.boolean(),

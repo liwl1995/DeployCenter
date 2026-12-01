@@ -40,15 +40,19 @@ for (const scale of [1, 1.25, 1.5]) {
           await page.getByRole('tab', { name, exact: true }).click();
           await expect(page.getByRole('combobox')).toHaveCount(0);
           expect(await page.locator('main').evaluate((main) => main.scrollWidth - main.clientWidth)).toBeLessThanOrEqual(1);
+          if (name === '软件更新') {
+            await expect(page.getByText('定期检查更新', { exact: true })).toHaveCount(0);
+            await expect(page.getByRole('switch', { name: '启动时检查更新' })).toBeChecked();
+            await expect(page.getByRole('button', { name: '检查更新', exact: true })).toBeVisible();
+          }
           if (captures && ['通用', '软件更新'].includes(name))
             await page.screenshot({ path: path.join(captures, `settings-${name}-${scale}-${theme}.png`) });
         }
       }
       if (scale !== 1) return;
       await page.getByRole('tab', { name: '软件更新', exact: true }).click();
-      await expect(option('定期检查更新', '手动检查')).toHaveAttribute('aria-pressed', 'true');
-      await option('定期检查更新', '自动检查并下载').click();
-      await expect(option('定期检查更新', '自动检查并下载')).toHaveAttribute('aria-pressed', 'true');
+      await page.getByRole('switch', { name: '启动时检查更新' }).press('Space');
+      await expect(page.getByRole('switch', { name: '启动时检查更新' })).not.toBeChecked();
       await page.getByRole('tab', { name: '通用', exact: true }).click();
       await option('界面缩放', '125%').click();
       await expect.poll(() => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.getZoomFactor())).toBeCloseTo(1.25);
@@ -70,6 +74,8 @@ for (const scale of [1, 1.25, 1.5]) {
       await expect(option('界面缩放', '125%')).toHaveAttribute('aria-pressed', 'true');
       await expect(page.getByRole('switch', { name: '任务日志默认跟随最新' })).not.toBeChecked();
       await expect(page.getByRole('switch', { name: '关闭时最小化到托盘' })).toBeChecked();
+      await page.getByRole('tab', { name: '软件更新', exact: true }).click();
+      await expect(page.getByRole('switch', { name: '启动时检查更新' })).not.toBeChecked();
     } finally {
       await app.close().catch(() => {});
     }

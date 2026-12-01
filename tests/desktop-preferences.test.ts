@@ -1,12 +1,11 @@
 // @vitest-environment node
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, expect, it, vi } from 'vitest';
-import { backgroundUpdates } from '../electron/background-updates';
+import { checkForUpdateOnStartup } from '../electron/background-updates';
 import { DesktopPreferenceStore, fitWindow, preferencesSchema } from '../electron/desktop-preferences';
 import { panelBounds } from '../electron/tray-panel';
 import { desktopPreferenceDefaults } from '../src/desktop-preferences';
-import type { AppUpdate } from '../src/app-update';
 
 vi.mock('electron', () => ({ BrowserWindow: {}, ipcMain: {}, screen: {}, Tray: {} }));
 
@@ -25,7 +24,10 @@ it('本机偏好按数据目录保存，关闭记忆后不再恢复旧窗口', (
       sortSidebarByDeployment: true, sidebarServiceOrder: ['second', 'first'], wrapLogs: true,
       checkUpdatesOnStartup: true,
     };
-    first.save(preferences, window);
+    writeFileSync(path.join(dir, 'desktop-preferences.json'), JSON.stringify({
+      preferences: { ...preferences, updatePolicy: 'download' },
+      window,
+    }));
     const reopened = new DesktopPreferenceStore(dir);
     expect(reopened.preferences).toEqual(preferences);
     expect(reopened.window).toEqual(window);
@@ -46,72 +48,41 @@ it('恢复到可用显示器，托盘面板约束在负坐标显示器的工作�
     .toEqual({ x: -1280, y: 40, width: 324, height: 374 });
 });
 
-it('后台检查等待一分钟，间隔六小时，并根据当前偏好下载', async () => {
-  vi.useFakeTimers();
-  const update: AppUpdate = { currentVersion: '2.1.0', stage: 'available', received: 0, speed: 0 };
-  const server = {
-    isBusy: vi.fn().mockReturnValue(false),
-    restore: vi.fn(),
-    check: vi.fn().mockResolvedValue(update),
-    download: vi.fn().mockResolvedValue({ ...update, stage: 'ready' }),
-  };
-  const policy = backgroundUpdates(server, vi.fn());
-  await vi.advanceTimersByTimeAsync(60_000);
-  expect(server.check).not.toHaveBeenCalled();
-  policy('check');
-  await vi.advanceTimersByTimeAsync(59_999);
-  expect(server.check).not.toHaveBeenCalled();
-  await vi.advanceTimersByTimeAsync(1);
-  expect(server.check).toHaveBeenCalledTimes(1);
-  expect(server.download).not.toHaveBeenCalled();
-  server.isBusy.mockReturnValueOnce(true);
-  await vi.advanceTimersByTimeAsync(6 * 3600_000);
-  expect(server.check).toHaveBeenCalledTimes(1);
-  policy('download');
-  await vi.advanceTimersByTimeAsync(60_000);
-  expect(server.download).toHaveBeenCalledTimes(1);
-  policy('manual');
-  await vi.advanceTimersByTimeAsync(6 * 3600_000);
-  expect(server.check).toHaveBeenCalledTimes(2);
-});
-
-it('关闭后台检查后，正在返回的检查结果不会触发新下载', async () => {
-  vi.useFakeTimers();
-  let finish!: (result: AppUpdate) => void;
-  const server = {
-    isBusy: () => false,
-    restore: vi.fn(),
-    check: () => new Promise<AppUpdate>((resolve) => { finish = resolve; }),
-    download: vi.fn(),
-  };
-  const policy = backgroundUpdates(server, vi.fn());
-  policy('download');
-  await vi.advanceTimersByTimeAsync(60_000);
-  policy('manual');
-  finish({ currentVersion: '2.1.0', stage: 'available', received: 0, speed: 0 });
-  await vi.advanceTimersByTimeAsync(6 * 3600_000);
-  expect(server.download).not.toHaveBeenCalled();
-});
-
-it('启用启动检查时立即检查一次，手动模式不创建周期任务', async () => {
+it('启用启动检查时恢复已校验的下载并仅检查一次', async () => {
   vi.useFakeTimers();
   const server = {
     isBusy: () => false,
     restore: vi.fn(),
     check: vi.fn().mockResolvedValue({ stage: 'available' }),
-    download: vi.fn(),
   };
-  const policy = backgroundUpdates(server, vi.fn());
-  policy('manual', true);
-  await vi.advanceTimersByTimeAsync(0);
+  await checkForUpdateOnStartup(server, true);
+  await vi.advanceTimersByTimeAsync(6 * 3600_000);
   expect(server.restore).toHaveBeenCalledTimes(1);
   expect(server.check).toHaveBeenCalledTimes(1);
   expect(server.restore.mock.invocationCallOrder[0]).toBeLessThan(server.check.mock.invocationCallOrder[0]);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it('禁用启动检查时不会安排稍后的检查', async () => {
+  vi.useFakeTimers();
+  const server = {
+    isBusy: () => false,
+    restore: vi.fn(),
+    check: vi.fn(),
+  };
+  await checkForUpdateOnStartup(server, false);
   await vi.advanceTimersByTimeAsync(6 * 3600_000);
-  expect(server.check).toHaveBeenCalledTimes(1);
-  expect(server.download).not.toHaveBeenCalled();
-  policy('check', true);
-  await vi.advanceTimersByTimeAsync(0);
-  await vi.advanceTimersByTimeAsync(60_000);
-  expect(server.check).toHaveBeenCalledTimes(2);
+  expect(server.restore).not.toHaveBeenCalled();
+  expect(server.check).not.toHaveBeenCalled();
+});
+
+it('恢复下载期间更新器变忙时跳过启动检查', async () => {
+  const server = {
+    isBusy: vi.fn().mockReturnValueOnce(false).mockReturnValue(true),
+    restore: vi.fn(),
+    check: vi.fn(),
+  };
+  await checkForUpdateOnStartup(server, true);
+  expect(server.restore).toHaveBeenCalledTimes(1);
+  expect(server.check).not.toHaveBeenCalled();
 });
