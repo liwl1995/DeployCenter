@@ -16,6 +16,9 @@ export const preferencesSchema = z.object({
   tutorialInstallId: z.string().regex(/^\d{12,20}-\d{1,10}$/).optional(),
   sortSidebarByDeployment: z.boolean(),
   sidebarServiceOrder: z.array(z.string()),
+  showReleaseSchedules: z.boolean(),
+  showReleaseManifest: z.boolean(),
+  showImageTools: z.boolean(),
 });
 const windowSchema = z.object({
   x: z.number().int(),

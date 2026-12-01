@@ -10,6 +10,9 @@ export type DesktopPreferences = {
   tutorialInstallId?: string;
   sortSidebarByDeployment: boolean;
   sidebarServiceOrder: string[];
+  showReleaseSchedules: boolean;
+  showReleaseManifest: boolean;
+  showImageTools: boolean;
 };
 
 export const desktopPreferenceDefaults: DesktopPreferences = {
@@ -22,4 +25,7 @@ export const desktopPreferenceDefaults: DesktopPreferences = {
   checkUpdatesOnStartup: true,
   sortSidebarByDeployment: false,
   sidebarServiceOrder: [],
+  showReleaseSchedules: true,
+  showReleaseManifest: true,
+  showImageTools: true,
 };

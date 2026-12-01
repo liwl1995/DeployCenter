@@ -203,6 +203,12 @@ export function SettingsWorkspace({
                 description="最近部署的服务排在左侧列表最上方。手动调整顺序后自动关闭。"
                 checked={preferences.sortSidebarByDeployment} disabled={saving}
                 onChange={(sortSidebarByDeployment) => void changePreferences({ sortSidebarByDeployment })} />
+              <Switch label="发布计划" checked={preferences.showReleaseSchedules} disabled={saving}
+                onChange={(showReleaseSchedules) => void changePreferences({ showReleaseSchedules })} />
+              <Switch label="发布清单" checked={preferences.showReleaseManifest} disabled={saving}
+                onChange={(showReleaseManifest) => void changePreferences({ showReleaseManifest })} />
+              <Switch label="镜像工具" checked={preferences.showImageTools} disabled={saving}
+                onChange={(showImageTools) => void changePreferences({ showImageTools })} />
             </Card>
           )}
           {desktop && (

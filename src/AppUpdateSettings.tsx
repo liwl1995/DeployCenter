@@ -62,7 +62,7 @@ export function AppUpdateSettings({
   const downloading = state.stage === 'downloading';
   const hasUpdate = state.release && !['current', 'idle', 'checking'].includes(state.stage);
   const label = {
-    idle: '可检查 GitHub 上发布的正式版本。',
+    idle: '可检查已发布的正式版本。',
     checking: '正在检查新版本…',
     cached: '已找到上次下载的安装包，检查版本后可复用匹配的文件。',
     current: '当前已是最新版本。',

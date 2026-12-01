@@ -25,14 +25,22 @@ it('本机偏好按数据目录保存，关闭记忆后不再恢复旧窗口', (
       checkUpdatesOnStartup: true,
     };
     writeFileSync(path.join(dir, 'desktop-preferences.json'), JSON.stringify({
-      preferences: { ...preferences, updatePolicy: 'download' },
+      preferences: {
+        ...preferences,
+        updatePolicy: 'download',
+        showReleaseSchedules: undefined,
+        showReleaseManifest: undefined,
+        showImageTools: undefined,
+      },
       window,
     }));
     const reopened = new DesktopPreferenceStore(dir);
     expect(reopened.preferences).toEqual(preferences);
     expect(reopened.window).toEqual(window);
-    reopened.save({ ...preferences, rememberWindow: false });
-    expect(new DesktopPreferenceStore(dir).window).toBeUndefined();
+    reopened.save({ ...preferences, rememberWindow: false, showReleaseManifest: false });
+    const saved = new DesktopPreferenceStore(dir);
+    expect(saved.window).toBeUndefined();
+    expect(saved.preferences.showReleaseManifest).toBe(false);
     expect(preferencesSchema.partial().safeParse({ zoom: 150 }).success).toBe(false);
   } finally {
     if (path.dirname(dir) === base) rmSync(dir, { recursive: true, force: true });

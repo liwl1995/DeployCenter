@@ -1390,9 +1390,9 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
         </button>}
         global={[
           ...nav.filter((n) => n.page !== 'deploy').map((n) => ({ ...n })),
-          ...(desktop ? [{ page: 'schedules' as const, name: '发布计划', icon: CalendarClock }] : []),
-          ...(desktop ? [{ page: 'release-manifest' as const, name: '发布清单', icon: ListOrdered }] : []),
-          ...(desktop ? [{ page: 'images' as const, name: '镜像工具', icon: Container }] : []),
+          ...(desktop && desktopPreferences.showReleaseSchedules ? [{ page: 'schedules' as const, name: '发布计划', icon: CalendarClock }] : []),
+          ...(desktop && desktopPreferences.showReleaseManifest ? [{ page: 'release-manifest' as const, name: '发布清单', icon: ListOrdered }] : []),
+          ...(desktop && desktopPreferences.showImageTools ? [{ page: 'images' as const, name: '镜像工具', icon: Container }] : []),
         ].map(({ page: id, name, icon: Icon }) => (
           <button className="sidebar-link" key={id} aria-label={name} aria-current={page === id ? 'page' : undefined} onClick={() => setPage(id)} title={name}>
             <Icon size={17} strokeWidth={1.6} /><span>{name}</span>
