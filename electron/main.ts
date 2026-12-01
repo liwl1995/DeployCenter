@@ -207,6 +207,7 @@ const readOnlyDuringMigration = new Set([
   'about',
   'update-state',
   'desktop-preferences',
+  'can-reset-window-size',
   'open-update-cache',
   'copy-text',
   'cancel-update',
@@ -606,11 +607,11 @@ async function boot() {
       preferences.preferences.launchAtLogin = app.getLoginItemSettings(login).openAtLogin;
     const savedWindow = preferences.preferences.rememberWindow ? preferences.window : undefined;
     const bounds = savedWindow && fitWindow(savedWindow, screen.getDisplayMatching(savedWindow).workArea);
+    const defaultWindowSize = { width: 1000, height: 650 };
     const startInTray = !testing && process.argv.includes('--login-start') && preferences.preferences.closeToTray;
     nativeTheme.themeSource = storage.database().settings.theme;
     win = new BrowserWindow({
-      width: 1000,
-      height: 650,
+      ...defaultWindowSize,
       ...bounds,
       minWidth: 900,
       autoHideMenuBar: true,
@@ -683,14 +684,35 @@ async function boot() {
       try { preferences.save(preferences.preferences, { ...win.getNormalBounds(), maximized: win.isMaximized() }); }
       catch (error) { console.warn('写入窗口位置失败', error); }
     };
-    const queueBoundsSave = () => {
+    const mainWindow = win;
+    const defaultBounds = (workArea: Electron.Rectangle) =>
+      fitWindow({ ...mainWindow.getNormalBounds(), ...defaultWindowSize }, workArea);
+    const canResetWindowSize = () => {
+      const current = mainWindow.getBounds();
+      const { workArea, scaleFactor } = screen.getDisplayMatching(current);
+      const target = defaultBounds(workArea);
+      // 非整数 DPI 下，逻辑坐标换算为 Win32 窗口边界再读回时最多会多出两个像素。
+      const tolerance = Number.isInteger(scaleFactor) ? 0 : 2;
+      return mainWindow.isMaximized()
+        || Math.abs(current.width - target.width) > tolerance
+        || Math.abs(current.height - target.height) > tolerance;
+    };
+    let lastCanResetWindowSize = canResetWindowSize();
+    const publishWindowSize = () => {
+      const canReset = canResetWindowSize();
+      if (canReset === lastCanResetWindowSize) return;
+      lastCanResetWindowSize = canReset;
+      emit({ kind: 'window-size', canReset });
+    };
+    const onWindowBoundsChange = () => {
+      publishWindowSize();
       clearTimeout(saveBoundsTimer);
       saveBoundsTimer = setTimeout(captureBounds, 300);
     };
-    win.on('move', queueBoundsSave);
-    win.on('resize', queueBoundsSave);
-    win.on('maximize', queueBoundsSave);
-    win.on('unmaximize', queueBoundsSave);
+    mainWindow.on('move', onWindowBoundsChange);
+    mainWindow.on('resize', onWindowBoundsChange);
+    mainWindow.on('maximize', onWindowBoundsChange);
+    mainWindow.on('unmaximize', onWindowBoundsChange);
     const savePreferences = (value: unknown) => {
       const previous = preferences.preferences;
       const next: DesktopPreferences = { ...previous, ...preferencesSchema.partial().parse(value) };
@@ -840,6 +862,14 @@ async function boot() {
       return clipboard.writeText(content);
     });
     handle('desktop-preferences', () => preferences.preferences);
+    handle('can-reset-window-size', canResetWindowSize);
+    handle('reset-window-size', () => {
+      if (!canResetWindowSize()) return;
+      const target = defaultBounds(screen.getDisplayMatching(mainWindow.getBounds()).workArea);
+      if (mainWindow.isMaximized()) mainWindow.unmaximize();
+      mainWindow.setBounds(target);
+      publishWindowSize();
+    });
     handle('startup-painted', async () => {
       if (startupPainted) return;
       startupPainted = true;

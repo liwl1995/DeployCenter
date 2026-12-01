@@ -108,6 +108,7 @@ export type DesktopEvent =
   | { kind: 'online-log-download'; token: string; bytes: number }
   | { kind: 'image-log'; id: string; chunks: ImageLogChunk[] }
   | { kind: 'desktop-preferences'; preferences: import('./desktop-preferences').DesktopPreferences }
+  | { kind: 'window-size'; canReset: boolean }
   | { kind: 'open-settings' }
   | { kind: 'open-service'; serviceId: string }
   | { kind: 'open-schedules' }
@@ -174,6 +175,8 @@ export interface DesktopAPI {
   cancelImageBuild(id: string): Promise<void>;
   desktopPreferences(): Promise<import('./desktop-preferences').DesktopPreferences>;
   saveDesktopPreferences(value: Partial<import('./desktop-preferences').DesktopPreferences>): Promise<import('./desktop-preferences').DesktopPreferences>;
+  canResetWindowSize(): Promise<boolean>;
+  resetWindowSize(): Promise<void>;
   listSchedules(): Promise<import('./schedules').ReleaseScheduleView[]>;
   createSchedule(token: string, credentials: Record<string, string>, approval: Approval, scheduledAt: number, replaces?: string): Promise<import('./schedules').ReleaseSchedule>;
   cancelSchedule(id: string): Promise<void>;

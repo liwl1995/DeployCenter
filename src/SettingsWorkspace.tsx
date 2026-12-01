@@ -1,5 +1,5 @@
 import { Button } from './design/ui/button';
-import { useRef, useState, type Dispatch, type SetStateAction } from 'react';
+import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { BookOpen, ChevronRight, Code2, Download, GraduationCap, History, Info, Upload } from 'lucide-react';
 import { AppUpdateSettings } from './AppUpdateSettings';
 import { ChangelogDialog } from './ChangelogDialog';
@@ -66,10 +66,29 @@ export function SettingsWorkspace({
   onTutorial: () => void;
 }) {
   const usageRef = useRef<HTMLDListElement>(null);
+  const rememberWindowRef = useRef<HTMLInputElement>(null);
+  const [canResetWindowSize, setCanResetWindowSize] = useState(false);
   const [saving, setSaving] = useState(false);
   const [preferenceError, setPreferenceError] = useState('');
   const [changelogOpen, setChangelogOpen] = useState(false);
   const [lockMinutesDraft, setLockMinutesDraft] = useState<string>();
+  useEffect(() => {
+    if (!desktop) return;
+    let current = true;
+    let received = false;
+    const unsubscribe = desktop.onEvent((event) => {
+      if (event.kind !== 'window-size') return;
+      received = true;
+      setCanResetWindowSize(event.canReset);
+    });
+    void desktop.canResetWindowSize().then((canReset) => {
+      if (current && !received) setCanResetWindowSize(canReset);
+    }).catch(() => {});
+    return () => {
+      current = false;
+      unsubscribe();
+    };
+  }, [desktop]);
   const lockMinutesValue = lockMinutesDraft ?? String(db.settings.staleLockMinutes ?? 120);
   const lockMinutes = Number(lockMinutesValue);
   const { min, max } = staleLockMinutesRange;
@@ -98,6 +117,17 @@ export function SettingsWorkspace({
         .replace(/^Error invoking remote method '[^']+': (?:Error: )?/, ''));
     } finally {
       setSaving(false);
+    }
+  }
+  async function resetWindowSize() {
+    if (!desktop) return;
+    setPreferenceError('');
+    rememberWindowRef.current?.focus();
+    try {
+      await desktop.resetWindowSize();
+    } catch (error) {
+      setPreferenceError(String(error instanceof Error ? error.message : error)
+        .replace(/^Error invoking remote method '[^']+': (?:Error: )?/, ''));
     }
   }
   const scrollToUsage = () =>
@@ -137,7 +167,7 @@ export function SettingsWorkspace({
       label: settingsLabels.general,
       content: (
         <div className="stack">
-          <Card title="外观" className="preference-list">
+          <Card title="外观" className="preference-list appearance-preferences">
             <PreferenceChoice
               label="界面主题"
               value={db.settings.theme}
@@ -178,6 +208,11 @@ export function SettingsWorkspace({
           {desktop && (
             <Card title="窗口与启动" className="preference-list">
               <Switch label="记住窗口大小和位置" checked={preferences.rememberWindow} disabled={saving}
+                controlRef={rememberWindowRef}
+                labelAction={canResetWindowSize && (
+                  <Button variant="link" size="compact" className="window-size-reset"
+                    disabled={saving} onClick={() => void resetWindowSize()}>恢复默认大小</Button>
+                )}
                 onChange={(rememberWindow) => void changePreferences({ rememberWindow })} />
               <Switch label="开机启动" checked={preferences.launchAtLogin} disabled={saving}
                 onChange={(launchAtLogin) => void changePreferences({ launchAtLogin })} />

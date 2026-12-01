@@ -1071,6 +1071,14 @@ p.code,
   max-width: 100%;
   margin-inline-start: auto;
 }
+.appearance-preferences .preference-row > .field-label {
+  color: var(--text-1);
+  font-weight: 600;
+}
+.window-size-reset.link {
+  padding-inline: 0;
+  font-size: var(--fs-caption);
+}
 .preference-row > small {
   flex-basis: 100%;
 }
@@ -1202,6 +1210,12 @@ p.code,
 }
 .switch-row strong {
   font-weight: 600;
+}
+.switch-row-label {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0 var(--space-2);
 }
 .switch-row input {
   flex: none;

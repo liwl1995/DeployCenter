@@ -36,6 +36,15 @@ for (const scale of [1, 1.25, 1.5]) {
         await page.getByRole('tab', { name: '通用', exact: true }).click();
         await option('界面主题', theme === 'light' ? '浅色' : '深色').click();
         await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+        const labelStyles = await page.evaluate(() => {
+          const labels = document.querySelectorAll('.appearance-preferences .field-label, .switch-row strong');
+          return [...labels].slice(0, 4).map((label) => {
+            const { color, fontFamily, fontSize, fontWeight } = getComputedStyle(label);
+            return { color, fontFamily, fontSize, fontWeight };
+          });
+        });
+        expect(labelStyles).toHaveLength(4);
+        expect(labelStyles.slice(0, 3)).toEqual(Array(3).fill(labelStyles[3]));
         for (const name of ['通用', '部署与构建', '数据与备份', '软件更新', '关于与帮助']) {
           await page.getByRole('tab', { name, exact: true }).click();
           await expect(page.getByRole('combobox')).toHaveCount(0);
@@ -49,7 +58,34 @@ for (const scale of [1, 1.25, 1.5]) {
             await page.screenshot({ path: path.join(captures, `settings-${name}-${scale}-${theme}.png`) });
         }
       }
+      await page.getByRole('tab', { name: '通用', exact: true }).click();
+      const reset = page.getByRole('button', { name: '恢复默认大小', exact: true });
+      const remember = page.getByRole('switch', { name: '记住窗口大小和位置' });
+      await expect(reset).toBeVisible();
+      expect(await reset.evaluate((button) => {
+        const label = button.closest('.switch-row')!.querySelector('strong')!.getBoundingClientRect();
+        const action = button.getBoundingClientRect();
+        return action.left > label.right && action.top < label.bottom && action.bottom > label.top;
+      })).toBe(true);
+      const defaultSize = await app.evaluate(({ BrowserWindow, screen }) => {
+        const { width, height } = screen.getDisplayMatching(BrowserWindow.getAllWindows()[0].getBounds()).workArea;
+        return { width: Math.max(900, Math.min(1000, width)), height: Math.max(600, Math.min(650, height)) };
+      });
+      await reset.press('Enter');
+      await expect.poll(async () => {
+        const bounds = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getBounds());
+        return Math.max(Math.abs(bounds.width - defaultSize.width), Math.abs(bounds.height - defaultSize.height));
+      }).toBeLessThanOrEqual(scale === 1 ? 0 : 2);
+      await expect(reset).toHaveCount(0);
+      await expect(remember).toBeFocused();
+      await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(900, 600));
+      await expect(reset).toBeVisible();
       if (scale !== 1) return;
+      await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].maximize());
+      await reset.click();
+      await expect(reset).toHaveCount(0);
+      await expect.poll(() => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isMaximized())).toBe(false);
+      await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(900, 600));
       await page.getByRole('tab', { name: '软件更新', exact: true }).click();
       await page.getByRole('switch', { name: '启动时检查更新' }).press('Space');
       await expect(page.getByRole('switch', { name: '启动时检查更新' })).not.toBeChecked();

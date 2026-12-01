@@ -9,6 +9,7 @@ import {
   isValidElement,
   type ReactNode,
   type ReactElement,
+  type Ref,
 } from 'react';
 import { createPortal } from 'react-dom';
 import { helpFor } from './field-help';
@@ -183,22 +184,32 @@ export function Switch({
   checked,
   onChange,
   label,
+  labelAction,
   description,
   disabled,
+  controlRef,
 }: {
   checked: boolean;
   onChange: (v: boolean) => void;
   label: string;
+  labelAction?: ReactNode;
   description?: string;
   disabled?: boolean;
+  controlRef?: Ref<HTMLInputElement>;
 }) {
   return (
     <div className="switch-row">
       <span>
-        <strong>{label}</strong>
+        {labelAction ? (
+          <span className="switch-row-label">
+            <strong>{label}</strong>
+            {labelAction}
+          </span>
+        ) : <strong>{label}</strong>}
         {description && <small>{description}</small>}
       </span>
       <input
+        ref={controlRef}
         type="checkbox"
         role="switch"
         disabled={disabled}
