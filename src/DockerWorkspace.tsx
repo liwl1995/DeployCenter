@@ -117,7 +117,8 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
   const [imageTasksRequest, setImageTasksRequest] = useState(0);
   const [composeServices, setComposeServices] = useState<{ key: string; names?: string[]; error?: string }>();
   const [jobs, setJobs] = useState<DockerJob[]>([]);
-  const [jobOnly, setJobOnly] = useState(false);
+  const [jobServer, setJobServer] = useState('');
+  const [jobResult, setJobResult] = useState<DockerJob['status'] | ''>('');
   const [dialogError, setDialogError] = useState('');
   const [confirmation, setConfirmation] = useState('');
   const [credentials, setCredentials] = useState('');
@@ -131,6 +132,9 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
   const scrollPositions = useRef(new Map<string, number>());
   const selectedTrigger = useRef<HTMLButtonElement>(null);
   const drawerClose = useRef<HTMLButtonElement>(null);
+  const jobList = useRef<HTMLDivElement>(null);
+  const jobBack = useRef<HTMLButtonElement>(null);
+  const jobListOrigin = useRef<{ id: string; scrollTop: number }>(undefined);
   const logOrigin = useRef<{ scrollTop: number; focus: HTMLElement | null; members?: Extract<Dialog, { kind: 'members' }> }>(undefined);
   const server = db.servers.find((item) => item.id === serverId);
   const currentId = server?.id;
@@ -246,7 +250,7 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
   }), [api, currentId, load, requiresPassword, server?.name]);
 
   const open = (next: Dialog) => { setDialogError(''); setDialog(next); };
-  const close = () => { setCredentials(''); setDialog(undefined); setDialogError(''); };
+  const close = () => { jobListOrigin.current = undefined; setCredentials(''); setDialog(undefined); setDialogError(''); };
   const showPage = (next: Page) => {
     if (next === 'tools') setToolsOpened(true);
     setPage(next);
@@ -287,7 +291,6 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
       const job = await api.dockerStart(currentId, secrets.current.get(currentId) || '', command, confirmation);
       refreshAfterJob.current.set(job.id, currentId);
       setJobs((previous) => [job, ...previous.filter((entry) => entry.id !== job.id)]);
-      setJobOnly(false);
       open({ kind: 'jobs', id: job.id });
     } catch (reason) {
       setDialogError(dockerError(reason));
@@ -413,7 +416,25 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
   const version = snapshot ? 'Docker ' + snapshot.engine + (snapshot.compose ? ' · Compose ' + snapshot.compose : '') : '';
   const lastUpdated = currentId && updated[currentId] ? new Date(updated[currentId]).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
   const activeJob = dialog?.kind === 'jobs' ? jobs.find((job) => job.id === dialog.id) : undefined;
-  const visibleJobs = jobOnly ? jobs.filter((job) => job.status === 'running') : jobs;
+  const activeJobId = activeJob?.id;
+  const jobServers = [...new Set([...jobs.map((job) => job.server), jobServer].filter(Boolean))].sort((left, right) => left.localeCompare(right));
+  const jobFilterActive = !!(jobServer || jobResult);
+  const visibleJobs = jobs.filter((job) => (!jobServer || job.server === jobServer) && (!jobResult || job.status === jobResult));
+  useLayoutEffect(() => {
+    if (activeJobId) {
+      jobBack.current?.focus();
+      return;
+    }
+    const list = jobList.current;
+    const origin = jobListOrigin.current;
+    if (dialog?.kind !== 'jobs' || !list || !origin) return;
+    jobListOrigin.current = undefined;
+    const scroll = list.closest('.modal-content');
+    if (scroll) scroll.scrollTop = origin.scrollTop;
+    const button = [...list.querySelectorAll<HTMLElement>('[data-docker-job]')].find((entry) => entry.dataset.dockerJob === origin.id);
+    if (button) button.focus({ preventScroll: true });
+    else list.querySelector('select')?.focus({ preventScroll: true });
+  }, [activeJobId, dialog?.kind]);
   const proof = dialog?.kind === 'confirm' && server ? dockerConfirmation(dialog.command, server.name, !!isProduction) : '';
   return (<>
     {activeLogs && server && <DockerLogWorkspace name={activeLogs.name} server={server.name} request={activeLogs.request} read={read} followLogs={followLogs} onBack={backFromLogs} />}
@@ -439,7 +460,7 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
         actions={<>
           {page !== 'tools' && snapshot && <Button variant="ghost" size="icon-compact" title="存储与清理" aria-label="存储与清理" onClick={() => open({ kind: 'cleanup' })}><DatabaseIcon size={16} /></Button>}
           <Button variant="ghost" size="icon-compact" className="docker-jobs-button" title={busy ? '任务记录 · 执行中' : '任务记录'} aria-label={busy ? '任务记录 · 执行中' : '任务记录'}
-            onClick={() => { setJobOnly(false); open({ kind: 'jobs' }); }}><Clock3 size={16} />{busy && <i />}</Button>
+            onClick={() => open({ kind: 'jobs' })}><Clock3 size={16} />{busy && <i />}</Button>
         </>} />
       <PageTabs<Page> className="service-workspace-tabs docker-tabs" aria-label="容器管理" value={page} onValueChange={showPage}
         items={tabs} idPrefix={id} controls={(value) => id + '-' + value + '-panel'} />
@@ -448,7 +469,7 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
           <ImageWorkspace api={api} db={db} saved={saved} serviceId={serviceId} dataDir={dataDir} followLogs={followLogs} embedded
             importServer={importRequest?.server} importSignal={importRequest?.id} jobsSignal={imageTasksRequest}
             onBackToImages={importRequest ? () => showPage('images') : undefined}
-            onOpenDockerJobs={() => { setJobOnly(false); open({ kind: 'jobs' }); }} />
+            onOpenDockerJobs={() => open({ kind: 'jobs' })} />
         </Suspense>
       </div>}
       {page !== 'tools' && <section className="docker-resource-panel" id={id + '-' + page + '-panel'} role="tabpanel" aria-labelledby={id + '-' + page}>
@@ -681,7 +702,7 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
       {dialog?.kind === 'cleanup' && snapshot && <DockerCleanup snapshot={snapshot} read={read} onClose={close} onVolumes={() => { close(); showPage('volumes'); }}
         onReview={(entries, names) => confirm('确认清理资源', { kind: 'cleanup', entries }, [['清理对象', names.join('、')]], '执行前会再次核对状态和引用关系。')} />}
       {dialog?.kind === 'jobs' && <Modal title={activeJob?.title || '任务记录'} wide onClose={close} footer={<>
-        {activeJob && <Button variant="neutral" onClick={() => open({ kind: 'jobs' })}>返回任务记录</Button>}
+        {activeJob && <Button ref={jobBack} variant="neutral" onClick={() => open({ kind: 'jobs' })}>返回任务记录</Button>}
         {activeJob?.canCancel && <Button variant="neutral" onClick={() => void api.dockerCancel(activeJob.id).catch((reason) => setDialogError(dockerError(reason)))}>取消任务</Button>}
         <Button variant="neutral" onClick={close}>{activeJob?.status === 'running' ? '后台执行' : '关闭'}</Button>
       </>}>
@@ -691,18 +712,40 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
             <p className="note">开始于 {new Date(activeJob.started).toLocaleString()}{activeJob.finished && ' · 结束于 ' + new Date(activeJob.finished).toLocaleString()}</p>
             {activeJob.target && <p className="note">资源 · {activeJob.target}</p>}
             <div className="docker-log-body"><VirtualLogs compact grouped={false} initialFollow={followLogs} entries={activeJob.lines.map((text, index) => ({ text, id: String(index) }))} /></div>
-          </> : <>
-            <label className="row"><input type="checkbox" checked={jobOnly} onChange={(event) => setJobOnly(event.target.checked)} />仅显示执行中的任务</label>
-            {!visibleJobs.length && <p className="note">{jobOnly ? '没有执行中的容器任务。' : '暂无容器任务记录。'}</p>}
+          </> : <div ref={jobList} className="docker-modal-stack">
+            <div className="row wrap docker-job-filters">
+              <label className="row">服务器
+                <select value={jobServer} onChange={(event) => setJobServer(event.target.value)}>
+                  <option value="">全部服务器</option>
+                  {jobServers.map((name) => <option key={name} value={name}>{name}</option>)}
+                </select>
+              </label>
+              <label className="row">执行结果
+                <select value={jobResult} onChange={(event) => setJobResult(event.target.value as DockerJob['status'] | '')}>
+                  <option value="">全部结果</option>
+                  {Object.entries(statuses).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                </select>
+              </label>
+              {jobFilterActive && <Button variant="quiet" size="compact" onClick={() => {
+                setJobServer('');
+                setJobResult('');
+                jobList.current?.querySelector('select')?.focus({ preventScroll: true });
+              }}>清空筛选</Button>}
+            </div>
+            {!visibleJobs.length && <p className="note" role="status">{jobFilterActive ? '没有符合筛选条件的任务。' : '暂无容器任务记录。'}</p>}
             {visibleJobs.map((job) => <div className="row spread wrap docker-task-row" key={job.id}>
               <div className="docker-task-summary">
                 <span>{job.title}{job.target && ' · ' + job.target}</span>
                 <p className="note">{job.server} · {new Date(job.started).toLocaleString()}</p>
               </div>
-              <div className="row">{statuses[job.status]}<Button variant="neutral" size="compact" onClick={() => open({ kind: 'jobs', id: job.id })}>查看详情</Button></div>
+              <div className="row">{statuses[job.status]}<Button variant="neutral" size="compact" data-docker-job={job.id}
+                onClick={(event) => {
+                  jobListOrigin.current = { id: job.id, scrollTop: event.currentTarget.closest('.modal-content')?.scrollTop || 0 };
+                  open({ kind: 'jobs', id: job.id });
+                }}>查看详情</Button></div>
             </div>)}
             <Button variant="neutral" size="compact" onClick={() => { close(); setImageTasksRequest((value) => value + 1); showPage('tools'); }}>查看镜像包任务</Button>
-          </>}
+          </div>}
           {dialogError && <p className="warning" role="alert">{dialogError}</p>}
         </div>
       </Modal>}

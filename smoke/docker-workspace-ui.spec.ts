@@ -4,7 +4,7 @@ import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import ssh2 from 'ssh2';
 import { seed } from '../src/model';
-import type { DockerSnapshot, DockerWrite } from '../src/docker-management';
+import type { DockerJob, DockerSnapshot, DockerWrite } from '../src/docker-management';
 import { expectViewport } from './window-size';
 
 test.skip(process.platform !== 'win32', '桌面验收在 Windows 运行');
@@ -200,7 +200,12 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
       ipcMain.handle('deploy:copy-text', (_event, value) => {
         if (value !== copies.shift()) throw new Error('复制内容应为没有前缀的完整 ID');
       });
-      let job: { id: string; server: string; title: string; status: string; started: number; canCancel: boolean; lines: string[] } | undefined;
+      let job: DockerJob | undefined;
+      const records: DockerJob[] = [
+        { id: 'recent-done', server: 'Docker 验收服务器', title: '拉取验收镜像', status: 'done', started: 1, canCancel: false, lines: [] },
+        { id: 'recent-unknown', server: 'Docker 验收服务器', title: '验收应用配置', status: 'unknown', started: 1, canCancel: false, lines: [] },
+        { id: 'other-unknown', server: '已移除的验收服务器', title: '另一台服务器的任务', status: 'unknown', started: 1, canCancel: false, lines: [] },
+      ];
       ipcMain.removeHandler('deploy:docker-read');
       ipcMain.removeHandler('deploy:resolve-alias');
       ipcMain.handle('deploy:resolve-alias', () => ({ host: '192.0.2.25', user: 'test', port: 22 }));
@@ -223,7 +228,7 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
         return job;
       });
       ipcMain.removeHandler('deploy:docker-jobs');
-      ipcMain.handle('deploy:docker-jobs', () => job ? [job] : []);
+      ipcMain.handle('deploy:docker-jobs', () => job ? [job, ...records] : records);
     }, snapshot);
     await page.reload();
     const button = (name: string) => page.getByRole('button', { name, exact: true });
@@ -270,6 +275,27 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1000, 650));
     await expectViewport(page, 1000, 650);
     await checkRowLayout();
+    await button('任务记录').click();
+    const jobList = page.getByRole('dialog', { name: '任务记录', exact: true });
+    const jobServer = jobList.getByRole('combobox', { name: '服务器', exact: true });
+    const jobResult = jobList.getByRole('combobox', { name: '执行结果', exact: true });
+    await expect(jobList.getByText('另一台服务器的任务', { exact: true })).toBeVisible();
+    await jobServer.selectOption('Docker 验收服务器');
+    await jobResult.selectOption('unknown');
+    const viewJob = jobList.getByRole('button', { name: '查看详情', exact: true });
+    await expect(viewJob).toHaveCount(1);
+    await viewJob.click();
+    const backToJobs = button('返回任务记录');
+    await expect(backToJobs).toBeFocused();
+    await backToJobs.click();
+    await expect(viewJob).toBeFocused();
+    await expect(jobServer).toHaveValue('Docker 验收服务器');
+    await expect(jobResult).toHaveValue('unknown');
+    await jobResult.selectOption('cancelled');
+    await expect(jobList.getByText('没有符合筛选条件的任务。')).toBeVisible();
+    await jobList.getByRole('button', { name: '清空筛选' }).click();
+    await expect(viewJob).toHaveCount(3);
+    await jobList.getByRole('button', { name: '关闭', exact: true }).click();
     const tableScroll = page.locator('.docker-table-wrap');
     await tableScroll.evaluate((scroll) => { scroll.scrollTop = 300; });
     await expect.poll(() => tableScroll.evaluate((scroll) =>
