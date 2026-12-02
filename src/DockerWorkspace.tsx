@@ -6,7 +6,7 @@ import { Button } from './design/ui/button';
 import { PageTabs } from './design/ui/page-tabs';
 import { DockerActionForm, DockerCleanup, DockerComposeEditor, DockerLogWorkspace, DockerReadModal, dockerError, type DockerComposeDraft, type TextField } from './DockerDialogs';
 import { DockerPortSummary, DockerResourceDetails, shortDockerId } from './DockerResourceDetails';
-import { dockerConfirmation, dockerDefaultPortBinding, dockerTabs, imageIdValue, type DockerJob, type DockerRead, type DockerRow, type DockerRun, type DockerSnapshot, type DockerTab, type DockerWrite } from './docker-management';
+import { dockerConfirmation, dockerDefaultPortBinding, dockerTabs, imageIdValue, type DockerJob, type DockerLogRead, type DockerRead, type DockerRow, type DockerRun, type DockerSnapshot, type DockerTab, type DockerWrite } from './docker-management';
 import { MoreMenu, type MenuAction } from './EntityActions';
 import { VirtualLogs } from './LogViewer';
 import { operationLabels } from './operations';
@@ -53,6 +53,9 @@ const resourceFilters = (page: Page, row: DockerRow) => {
 const containerOwner = (row: DockerRow) => row.project && row.columns[0] !== '部署目标' ? 'Compose · ' + row.project : row.columns[0];
 const imageTag = (name: string) => name.lastIndexOf(':') > name.lastIndexOf('/') && !name.startsWith('sha256:') ? name.lastIndexOf(':') : -1;
 const nameForImage = (row: DockerRow, page: Page) => page === 'images' && row.id.startsWith('sha256:') ? imageIdValue(row.id) : row.name;
+const resourceDisplayName = (row: DockerRow, page: Page) =>
+  (page === 'images' && row.id.startsWith('sha256:')) || (page === 'volumes' && row.name.length > 28)
+    ? shortDockerId(nameForImage(row, page)) : row.name;
 const lifecycleKind = (label: string) => {
   if (label.startsWith(operationLabels.start) || label === '恢复运行') return 'start';
   if (label.startsWith(operationLabels.stop)) return 'stop';
@@ -123,7 +126,7 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
   const secrets = useRef(new Map<string, string>());
   const refreshAfterJob = useRef(new Map<string, string>());
   const requestId = useRef(0);
-  const [logs, setLogs] = useState<{ name: string; request: DockerRead }>();
+  const [logs, setLogs] = useState<{ name: string; request: DockerLogRead }>();
   const resources = useRef<HTMLDivElement>(null);
   const scrollPositions = useRef(new Map<string, number>());
   const selectedTrigger = useRef<HTMLButtonElement>(null);
@@ -510,10 +513,8 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
                       const actions = getMenu(page, row);
                       const imageId = page === 'images' ? row.facts.find(([label]) => label === '镜像 ID')?.[1] : undefined;
                       const tagAt = page === 'images' ? imageTag(row.name) : -1;
-                      const longVolume = page === 'volumes' && row.name.length > 28;
-                      const name = tagAt >= 0 ? row.name.slice(0, tagAt)
-                        : page === 'images' && row.id.startsWith('sha256:') ? shortDockerId(imageIdValue(row.id))
-                        : longVolume ? shortDockerId(row.name) : row.name;
+                      const displayName = resourceDisplayName(row, page);
+                      const name = tagAt >= 0 ? row.name.slice(0, tagAt) : displayName;
                       const subtitle = tagAt >= 0 ? row.name.slice(tagAt + 1)
                         : page === 'containers' && row.subtitle ? imageIdValue(row.subtitle) : row.subtitle;
                       const health = row.health ? healthLabels[row.health] : undefined;
@@ -524,9 +525,9 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
                         }}>
                           <td><button type="button" className="docker-identity" ref={expanded ? selectedTrigger : undefined}
                             onClick={(event) => { expand(); if (!expanded && event.detail === 0) requestAnimationFrame(() => drawerClose.current?.focus()); }}
-                            aria-label={(expanded ? '收起 ' : '展开 ') + nameForImage(row, page) + ' 详情'} aria-expanded={expanded} aria-controls={expanded ? id + '-drawer' : undefined}>
+                            aria-label={(expanded ? '收起 ' : '展开 ') + displayName + ' 详情'} aria-expanded={expanded} aria-controls={expanded ? id + '-drawer' : undefined}>
                             <span className="record-icon"><Icon size={16} /></span><span className="docker-identity-text">
-                              <span className="docker-identity-line"><strong title={nameForImage(row, page)}>{name}</strong>
+                              <span className="docker-identity-line"><strong title={displayName}>{name}</strong>
                                 {managed && <small className="docker-ownership" title={row.protected}>{row.protected === '系统默认网络' ? '系统默认' : 'Compose 管理'}</small>}
                               </span>
                               {subtitle && <small className="path" title={subtitle}>{page === 'compose' ? shortPath(subtitle) : subtitle}</small>}
@@ -540,9 +541,9 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
                           {page !== 'compose' && <><td><span className="docker-cell-text" title={page === 'containers' ? containerOwner(row) : row.columns[0]}>{page === 'containers' ? (row.columns[0] === '部署目标' ? <Badge kind="warn">部署目标</Badge> : containerOwner(row)) : row.columns[0]}</span></td>
                           <td className={page === 'images' ? 'path' : undefined}>{page === 'containers' && row.ports
                             ? <DockerPortSummary ports={row.ports} />
-                            : <span className="docker-cell-text" title={imageId ? imageIdValue(imageId) : row.columns[1]}>{imageId ? shortDockerId(imageIdValue(imageId)) : row.columns[1]}</span>}</td></>}
+                            : <span className="docker-cell-text" title={imageId ? undefined : row.columns[1]}>{imageId ? shortDockerId(imageIdValue(imageId)) : row.columns[1]}</span>}</td></>}
                           <td><div className="row docker-actions">
-                            <MoreMenu label={nameForImage(row, page) + ' 的更多操作'} actions={actions} iconOnly trigger="···" />
+                            <MoreMenu label={displayName + ' 的更多操作'} actions={actions} iconOnly trigger="···" />
                           </div></td>
                         </tr>;
                     })}
@@ -558,7 +559,7 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
         </div>
         {selected && <aside key={page} id={id + '-drawer'} className="docker-drawer" aria-labelledby={id + '-drawer-title'}>
           <header className="row spread">
-            <div className="docker-drawer-heading"><h2 id={id + '-drawer-title'}>{page === 'volumes' && selected.name.length > 28 ? shortDockerId(selected.name) : nameForImage(selected, page)}</h2>
+            <div className="docker-drawer-heading"><h2 id={id + '-drawer-title'}>{resourceDisplayName(selected, page)}</h2>
               {selectedSubtitle && <p className="note path" title={selectedSubtitle}>{selectedSubtitle}</p>}
             </div>
             <Button ref={drawerClose} variant="ghost" size="icon-compact" aria-label="关闭资源详情" title="关闭资源详情" onClick={closeDrawer}><X size={16} /></Button>
@@ -572,7 +573,7 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
                 ['归属', containerOwner(selected)],
               ] : page === 'compose' ? [['状态', selected.state + (selected.containerCounts?.total ? ' · ' + selected.containerCounts.running + '/' + selected.containerCounts.total : '')]]
                 : page === 'volumes' ? [
-                  ...(selected.name.length > 28 ? [['完整卷名', selected.name] as [string, string]] : []),
+                  ...(selected.name.length > 28 ? [['卷名', selected.name] as [string, string]] : []),
                   ...(selected.createdAt ? [['创建时间', dateLabel(selected.createdAt)] as [string, string]] : []),
                 ] : []} />
             {page === 'compose' && <section className="docker-detail-group">

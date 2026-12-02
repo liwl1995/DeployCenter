@@ -4,7 +4,7 @@ import { AppPageHeader } from './design/shell/AppPageHeader';
 import { Button } from './design/ui/button';
 import { Field, Modal } from './ui';
 import { VirtualLogs } from './LogViewer';
-import { imageIdValue, type DockerRead, type DockerReadResult, type DockerSnapshot, type DockerStorageRow, type DockerWrite } from './docker-management';
+import { dockerLogWindows, imageIdValue, type DockerLogRead, type DockerLogWindow, type DockerRead, type DockerReadResult, type DockerSnapshot, type DockerStorageRow, type DockerWrite } from './docker-management';
 
 export const dockerError = (error: unknown) =>
   (error instanceof Error ? error.message : String(error)).replace(/^Error invoking remote method '[^']+': (?:Error:\s*)?/, '');
@@ -64,8 +64,7 @@ export function DockerActionForm({ title, fields, note, draft, onClose, onSubmit
 }
 
 function useDockerText(request: DockerRead, read: DockerReadFn, poll = false) {
-  const [content, setContent] = useState('');
-  const [error, setError] = useState('');
+  const [outcome, setOutcome] = useState<{ request: DockerRead; content: string; error: string }>();
   const [pending, setPending] = useState(true);
   const [refresh, setRefresh] = useState(0);
   useEffect(() => {
@@ -74,9 +73,10 @@ function useDockerText(request: DockerRead, read: DockerReadFn, poll = false) {
     const load = async () => {
       try {
         const result = await read(request);
-        if (alive && result.kind === 'text') { setContent(result.text); setError(''); }
+        if (result.kind !== 'text') throw new Error('服务器返回了无效的日志或资源数据');
+        if (alive) setOutcome({ request, content: result.text, error: '' });
       } catch (reason) {
-        if (alive) setError(dockerError(reason));
+        if (alive) setOutcome((previous) => ({ request, content: previous?.request === request ? previous.content : '', error: dockerError(reason) }));
         return;
       } finally {
         if (alive) setPending(false);
@@ -86,7 +86,11 @@ function useDockerText(request: DockerRead, read: DockerReadFn, poll = false) {
     void load();
     return () => { alive = false; clearTimeout(timer); };
   }, [request, read, poll, refresh]);
-  return { content, error, pending, reload: () => { setPending(true); setRefresh((now) => now + 1); } };
+  const current = outcome?.request === request ? outcome : undefined;
+  return {
+    content: current?.content || '', error: current?.error || '', pending: pending || !current,
+    reload: () => { setPending(true); setRefresh((now) => now + 1); },
+  };
 }
 
 export function DockerReadModal({ title, request, read, onClose }: {
@@ -107,14 +111,18 @@ export function DockerReadModal({ title, request, read, onClose }: {
   );
 }
 
+const dockerLogWindowLabels: Record<DockerLogWindow, string> = { '15m': '最近 15 分钟', '1h': '最近 1 小时', '24h': '最近 24 小时' };
+
 export function DockerLogWorkspace({ name, server, request, read, followLogs, onBack }: {
-  name: string; server: string; request: DockerRead; read: DockerReadFn; followLogs: boolean; onBack: () => void;
+  name: string; server: string; request: DockerLogRead; read: DockerReadFn; followLogs: boolean; onBack: () => void;
 }) {
   const [poll, setPoll] = useState(false);
-  const { content, error, pending, reload } = useDockerText(request, read, poll);
+  const [since, setSince] = useState<DockerLogWindow | ''>(request.since || '');
+  const query = useMemo(() => ({ ...request, since: since || undefined }), [request, since]);
+  const { content, error, pending, reload } = useDockerText(query, read, poll);
   const back = useRef<HTMLButtonElement>(null);
   useEffect(() => { back.current?.focus(); }, []);
-  const entries = useMemo(() => content.split('\n').filter(Boolean).map((line, index) => {
+  const entries = useMemo(() => (content ? content.replace(/\r?\n$/, '').split(/\r?\n/) : []).map((line, index) => {
     const timestamp = /^(\d{4}-\d{2}-\d{2}T\S+) (.*)$/.exec(line);
     const time = timestamp ? Date.parse(timestamp[1]) : NaN;
     return { id: index + ':' + line, time: Number.isFinite(time) ? time : undefined, text: timestamp && Number.isFinite(time) ? timestamp[2] : line };
@@ -125,8 +133,14 @@ export function DockerLogWorkspace({ name, server, request, read, followLogs, on
     <div className="service-workspace-scroll online-log-workspace">
       <div className="online-logs">
         <div className="online-log-header">
-          <span className="online-log-source" title={server + ' · ' + name}>{server} · {name} · 只读 · 最近 300 行 · {pending ? '读取中' : error ? '读取失败' : '已读取'}</span>
+          <span className="online-log-source" title={server + ' · ' + name}>只读 · 最多 300 行 · {pending ? '读取中' : error ? '读取失败' : '已读取'} · {server} · {name}</span>
           <div className="online-log-actions">
+            <label className="row docker-log-window">时间范围
+              <select value={since} onChange={(event) => setSince(event.target.value as DockerLogWindow | '')}>
+                <option value="">最近 300 行</option>
+                {dockerLogWindows.map((window) => <option key={window} value={window}>{dockerLogWindowLabels[window]}</option>)}
+              </select>
+            </label>
             <label className="check-row"><input type="checkbox" className="ui-checkbox" checked={poll} onChange={(e) => setPoll(e.target.checked)} />自动刷新</label>
             <Button variant="neutral" size="compact" onClick={reload} disabled={pending}><RefreshCw size={15} />刷新</Button>
           </div>
@@ -134,7 +148,7 @@ export function DockerLogWorkspace({ name, server, request, read, followLogs, on
         {error && <p className="online-log-notice warning" role="alert">{error}</p>}
         <div className="online-log-console docker-container-logs">
           {entries.length ? <VirtualLogs grouped={false} label="容器日志内容" initialFollow={followLogs} entries={entries} />
-            : <div className="online-log-empty" role="status">{pending ? '正在读取容器日志…' : error ? '可刷新重试。' : '最近没有容器日志。'}</div>}
+            : <div className="online-log-empty" role="status">{pending ? '正在读取容器日志…' : error ? '可刷新重试。' : '所选范围内没有容器日志。'}</div>}
         </div>
       </div>
     </div>

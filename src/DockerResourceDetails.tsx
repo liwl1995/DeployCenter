@@ -1,4 +1,4 @@
-import { useId, useState, type ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Copy } from 'lucide-react';
 import { Button } from './design/ui/button';
 import { imageIdValue, type DockerRow } from './docker-management';
@@ -6,17 +6,10 @@ import { imageIdValue, type DockerRow } from './docker-management';
 export const shortDockerId = (value: string) => value.length > 12 ? value.slice(0, 12) + '…' : value;
 
 function DockerId({ label, value, onCopy }: { label: string; value: string; onCopy: (value: string) => Promise<void> }) {
-  const [expanded, setExpanded] = useState(false);
-  const id = useId();
-  const short = shortDockerId(value);
-  if (short === value) return <code>{value}</code>;
   return <span className="docker-detail-id">
-    <code id={id}>{expanded ? value : short.slice(0, -1)}</code>
-    <Button type="button" variant="quiet" size="compact" aria-expanded={expanded} aria-controls={id}
-      title={(expanded ? '收起完整' : '查看完整') + label}
-      aria-label={(expanded ? '收起完整' : '查看完整') + label} onClick={() => setExpanded(!expanded)}>...</Button>
-    {expanded && <Button variant="ghost" size="icon-compact" title={'复制' + label} aria-label={'复制' + label}
-      onClick={() => void onCopy(value)}><Copy size={14} /></Button>}
+    <code>{shortDockerId(value)}</code>
+    <Button type="button" variant="ghost" size="icon-compact" title={'复制完整' + label} aria-label={'复制' + label}
+      onClick={() => void onCopy(value)}><Copy size={14} /></Button>
   </span>;
 }
 
@@ -54,7 +47,7 @@ export function DockerResourceDetails({ row, summary = [], onCopy }: {
     <div>
       {!!facts.length && <dl className="docker-detail-facts">
         {facts.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>
-          {label.endsWith(' ID') || label === '完整卷名'
+          {label.endsWith(' ID') || label === '卷名'
             ? <DockerId label={label} value={label === '镜像 ID' ? imageIdValue(value) : value} onCopy={onCopy} /> : value}
         </dd></div>)}
       </dl>}

@@ -1,7 +1,7 @@
 import { isIP } from 'node:net';
 import { z } from 'zod';
 import { shellQuote as quote } from '../src/model';
-import type { DockerRun } from '../src/docker-management';
+import { dockerLogWindows, type DockerRun } from '../src/docker-management';
 import { createDockerRunSchema, dockerAbsolutePath as absolute, dockerName as name, dockerReference as reference, dockerResource as resource } from '../src/docker-run-validation';
 import type { Transport } from './ssh';
 import { dockerFailureReason } from './docker-output';
@@ -15,7 +15,8 @@ const run = createDockerRunSchema((value) => isIP(value) !== 0);
 export const dockerReadSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('list') }),
   z.object({ kind: z.literal('storage') }),
-  ...(['logs', 'stats', 'top'] as const).map((kind) => z.object({ kind: z.literal(kind), id: containerId })),
+  z.object({ kind: z.literal('logs'), id: containerId, since: z.enum(dockerLogWindows).optional() }),
+  ...(['stats', 'top'] as const).map((kind) => z.object({ kind: z.literal(kind), id: containerId })),
   z.object({ kind: z.literal('compose-config'), id: project }),
   z.object({ kind: z.literal('compose-check'), id: project, yaml: yaml.optional() }),
   z.object({ kind: z.literal('compose-services'), id: project }),
@@ -46,10 +47,10 @@ export const dockerCommand = (args: string[]) => 'docker ' + args.map(quote).joi
 export async function dockerExec(
   transport: Transport,
   args: string[],
-  { input, timeout = 30000, message = 'Docker 操作失败，请核对资源状态和服务器权限' }:
-    { input?: string; timeout?: number; message?: string } = {},
+  { input, timeout = 30000, message = 'Docker 操作失败，请核对资源状态和服务器权限', mergeStderr = false }:
+    { input?: string; timeout?: number; message?: string; mergeStderr?: boolean } = {},
 ) {
-  const { code, stdout, stderr } = await transport.exec(dockerCommand(args), {
+  const { code, stdout, stderr } = await transport.exec(dockerCommand(args) + (mergeStderr ? ' 2>&1' : ''), {
     input, timeout, maxOutput: 8 * 1024 * 1024,
   });
   if (code < 0 || code === 255) throw new Error(message + '。远端连接中断或命令超时');

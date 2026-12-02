@@ -138,20 +138,26 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
             configFiles: ['/srv/compose.yaml', '/srv/override.yaml'], members: ['container-0'], containerCounts: { running: 2, total: 3 } },
         ],
         networks: [{ id: 'bridge', name: 'bridge', state: 'bridge', columns: ['172.29.0.0/24', '0'], protected: '系统默认网络', facts: [] }],
-        volumes: [{ id: 'data', name: 'data', state: 'local', columns: ['未使用', 'local'], protected: '由 Compose 项目管理', facts: [] }],
+        volumes: [
+          { id: 'data', name: 'data', state: 'local', columns: ['未使用', 'local'], protected: '由 Compose 项目管理', facts: [] },
+          { id: 'c'.repeat(64), name: 'c'.repeat(64), state: 'local', columns: ['未使用', 'local'], facts: [] },
+        ],
       },
     };
     await app.evaluate(({ ipcMain }, fixture) => {
       ipcMain.removeHandler('deploy:copy-text');
+      const copies = ['a'.repeat(64), 'b'.repeat(64), 'c'.repeat(64)];
       ipcMain.handle('deploy:copy-text', (_event, value) => {
-        if (value !== 'b'.repeat(64)) throw new Error('复制内容应为没有前缀的完整镜像 ID');
+        if (value !== copies.shift()) throw new Error('复制内容应为没有前缀的完整 ID');
       });
       let job: { id: string; server: string; title: string; status: string; started: number; canCancel: boolean; lines: string[] } | undefined;
       ipcMain.removeHandler('deploy:docker-read');
       ipcMain.removeHandler('deploy:resolve-alias');
       ipcMain.handle('deploy:resolve-alias', () => ({ host: '192.0.2.25', user: 'test', port: 22 }));
       ipcMain.handle('deploy:docker-read', (_event, _server, _secret, request) => {
-        if (request.kind === 'logs') return { kind: 'text', text: '2026-12-02T01:02:03.000000000Z An isolated log line with enough text to check the console width.' };
+        if (request.kind === 'logs') return { kind: 'text', text: request.since === '15m'
+          ? '2026-12-02T01:02:04.000000000Z Filtered fixture'
+          : '2026-12-02T01:02:03.000000000Z An isolated log line with enough text to check the console width.\n  at fixture.source\n2026-12-02T01:02:03.000000000Z A same-time fixture' };
         if (request.kind === 'compose-config') return { kind: 'config', yaml: 'services: {}', revision: 'fixture-revision' };
         if (request.kind === 'compose-services') return { kind: 'services', names: ['api'] };
         if (request.kind === 'storage') return { kind: 'storage', rows: [{ name: 'Local Volumes', total: '1', active: '0', size: '1 MB', reclaimable: '1 MB' }] };
@@ -240,18 +246,23 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
     await expect(drawer.locator('.docker-detail-tags li')).toHaveCount(ports.length);
     await expect(drawer.getByText(mount, { exact: true })).toBeVisible();
     await expect(drawer.getByText(containerId, { exact: true })).toBeHidden();
-    await expect(drawer.getByText('aaaaaaaaaaaa', { exact: true })).toBeVisible();
-    const idDisclosure = button('查看完整容器 ID');
-    await expect(idDisclosure).toHaveText('...');
-    await idDisclosure.click();
-    await expect(drawer.getByText(containerId, { exact: true })).toBeVisible();
-    await button('收起完整容器 ID').click();
-    await expect(drawer.getByText(containerId, { exact: true })).toBeHidden();
+    await expect(drawer.getByText('aaaaaaaaaaaa…', { exact: true })).toBeVisible();
+    await button('复制容器 ID').click();
+    await expect(page.locator('.toast')).toContainText('已复制');
+    await expect(drawer.getByText(containerId, { exact: true })).toHaveCount(0);
+    await button('关闭提示').click();
     await page.screenshot({ path: info.outputPath('container-details.png') });
     await expect(button('查看日志 · ' + containerName)).toHaveCount(0);
     await drawer.getByRole('button', { name: '查看日志', exact: true }).click();
     await expect(page.getByRole('heading', { name: '容器日志 · ' + containerName })).toBeVisible();
     await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(page.getByText(/An isolated log line/)).toBeVisible();
+    const range = page.getByRole('combobox', { name: '时间范围' });
+    await expect(range).toHaveValue('');
+    await range.selectOption('15m');
+    await expect(page.getByText('Filtered fixture', { exact: true })).toBeVisible();
+    await expect(page.getByText(/An isolated log line/)).toHaveCount(0);
+    await range.selectOption('');
     await expect(page.getByText(/An isolated log line/)).toBeVisible();
     await expect.poll(() => page.locator('.docker-container-logs').evaluate((console) => {
       const viewport = console.querySelector('.log-viewport')!;
@@ -273,9 +284,8 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
     const detail = page.getByRole('complementary', { name: 'nginx:alpine' });
     await expect(detail.getByText(containerName, { exact: true })).toBeVisible();
     await expect(detail.getByText('镜像 ID', { exact: true })).toBeVisible();
-    await button('查看完整镜像 ID').press('Enter');
-    await expect(detail.getByText(imageId.slice(7), { exact: true })).toBeVisible();
-    await expect(detail.getByText(imageId, { exact: true })).toHaveCount(0);
+    await expect(detail.getByText('bbbbbbbbbbbb…', { exact: true })).toBeVisible();
+    await expect(detail.getByText(imageId.slice(7), { exact: true })).toHaveCount(0);
     const idField = detail.locator('.docker-detail-id');
     const idBounds = await idField.boundingBox();
     await button('复制镜像 ID').click();
@@ -360,9 +370,16 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
     await button('展开 data 详情').click();
     await expect(page.getByRole('complementary', { name: 'data' })).toBeVisible();
     await button('关闭资源详情').click();
+    await button('展开 cccccccccccc… 详情').click();
+    const volumeDrawer = page.getByRole('complementary', { name: 'cccccccccccc…' });
+    await volumeDrawer.getByRole('button', { name: '复制卷名' }).click();
+    await expect(page.locator('.toast')).toContainText('已复制');
+    await expect(volumeDrawer.getByText('c'.repeat(64), { exact: true })).toHaveCount(0);
+    await button('关闭提示').click();
+    await button('关闭资源详情').click();
     await button('存储与清理').click();
     await expect(page.getByRole('rowheader', { name: '本地数据卷' })).toBeVisible();
-    await expect(page.getByText('有 1 个无引用数据卷。此处的批量清理不包含数据卷。')).toBeVisible();
+    await expect(page.getByText('有 2 个无引用数据卷。此处的批量清理不包含数据卷。')).toBeVisible();
     await button('查看数据卷').click();
     await expect(button('服务与日志 · all-running')).toHaveCount(0);
     await tab('镜像').click();

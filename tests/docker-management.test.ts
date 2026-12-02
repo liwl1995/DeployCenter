@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import { describe, expect, it, vi } from 'vitest';
-import { dockerCommand, dockerExec, dockerRunArgs, dockerWriteSchema } from '../electron/docker-command';
+import { dockerCommand, dockerExec, dockerReadSchema, dockerRunArgs, dockerWriteSchema } from '../electron/docker-command';
 import { DockerManagement } from '../electron/docker-management';
 import type { Transport } from '../electron/ssh';
 import { seed } from '../src/model';
@@ -102,6 +102,22 @@ describe('容器管理命令', () => {
     await expect(dockerExec(transport, ['version'])).rejects.toThrow(
       /^Docker 操作失败，请核对资源状态和服务器权限。当前 SSH 用户没有所需的服务器或 Docker 权限$/,
     );
+  });
+
+  it('容器日志按远端输出顺序保留同时间戳及无时间戳行，限制查询范围', async () => {
+    const db = seed();
+    const id = 'b'.repeat(64);
+    const time = '2026-12-02T01:02:03.000000000Z';
+    const lines = [time + ' zebra', '  at fixture.start', '', time + ' alpha fixture-credential', ''];
+    const exec = vi.fn().mockResolvedValue({ code: 0, stdout: lines.join('\n'), stderr: 'SSH 连接附带信息' });
+    const transport = { connect: vi.fn(), exec, close: vi.fn() } as unknown as Transport;
+    const manager = new DockerManagement(tmpdir(), async () => ({ transport, credential: 'fixture-credential' }), async () => undefined, () => undefined);
+    const request = dockerReadSchema.parse({ kind: 'logs', since: '1h', id });
+    await expect(manager.read(db, db.servers[0], '', request)).resolves.toEqual({
+      kind: 'text', text: lines.join('\n').replace('fixture-credential', '••••••'),
+    });
+    expect(exec).toHaveBeenCalledWith(dockerCommand(['container', 'logs', '--timestamps', '--tail', '300', '--since', '1h', '--', id]) + ' 2>&1', expect.any(Object));
+    expect(dockerReadSchema.safeParse({ kind: 'logs', since: '5m', id }).success).toBe(false);
   });
 
   it('只读刷新只在 inspect 确认可见容器消失时重新列举一次，写操作终止预检', async () => {

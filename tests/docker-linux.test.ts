@@ -100,7 +100,7 @@ it.skipIf(process.platform !== 'win32' || !distro)(
         name: container, image: 'busybox:1.37', network: prefix, restart: 'no', ports: [],
         env: [{ key: 'FIXTURE_VALUE', value: 'fixture-value' }],
         mounts: [{ type: 'volume', source, target: '/test', readonly: false }],
-        args: ['sh', '-c', 'printf "%s" fixture-value > /test/value; echo fixture-value; exec sleep 120'],
+        args: ['sh', '-c', 'printf "%s" fixture-value > /test/value; echo fixture-value; sleep 0.1; echo fixture-stderr >&2; exec sleep 120'],
       };
       await operation({ kind: 'run', config });
       expect(await linux('docker inspect --format ' + q('{{json .Config.Env}}') + ' -- ' + q(container), '核对环境变量'))
@@ -111,8 +111,9 @@ it.skipIf(process.platform !== 'win32' || !distro)(
       expect(snapshot.resources.volumes.find((entry) => entry.name === source)?.createdAt).toBeTruthy();
       const storage = await manager.read(db, server, 'docker-fixture', { kind: 'storage' });
       expect(storage).toMatchObject({ kind: 'storage', rows: expect.arrayContaining([expect.objectContaining({ name: 'Local Volumes' })]) });
-      const logs = await manager.read(db, server, 'docker-fixture', { kind: 'logs', id: row.id });
+      const logs = await manager.read(db, server, 'docker-fixture', { kind: 'logs', id: row.id, since: '15m' });
       expect(logs.kind === 'text' && logs.text).toContain('fixture-value');
+      expect(logs.kind === 'text' && logs.text).toMatch(/fixture-value[\s\S]*fixture-stderr/);
       await operation({ kind: 'container', id: row.id, action: 'stop' });
       await operation({ kind: 'container', id: row.id, action: 'rm' });
       await operation({ kind: 'volume', id: source, action: 'backup' });

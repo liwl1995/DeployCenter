@@ -68,9 +68,14 @@ export type DockerWrite =
   | { kind: 'volume'; id: string; action: 'rm' | 'backup' | 'restore' }
   | { kind: 'cleanup'; entries: { tab: 'containers' | 'images' | 'networks'; id: string }[] };
 
+export const dockerLogWindows = ['15m', '1h', '24h'] as const;
+export type DockerLogWindow = (typeof dockerLogWindows)[number];
+export type DockerLogRead = { kind: 'logs'; id: string; since?: DockerLogWindow };
+
 export type DockerRead =
   | { kind: 'list' | 'storage' }
-  | { kind: 'logs' | 'stats' | 'top'; id: string }
+  | DockerLogRead
+  | { kind: 'stats' | 'top'; id: string }
   | { kind: 'compose-services'; id: string }
   | { kind: 'compose-config' | 'compose-check'; id: string; yaml?: string };
 

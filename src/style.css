@@ -1389,7 +1389,7 @@ p.code,
 .docker-confirm-facts dt { color: var(--text-3); }
 .docker-detail-facts dd,
 .docker-confirm-facts dd { margin: 0; overflow-wrap: anywhere; }
-.docker-detail-id { display: inline-flex; align-items: baseline; gap: var(--space-1); max-width: 100%; }
+.docker-detail-id { display: inline-flex; align-items: center; gap: var(--space-1); max-width: 100%; }
 .docker-detail-id > code { min-width: 0; color: var(--text-1); overflow-wrap: anywhere; }
 .docker-detail-id > button {
   flex: none;
@@ -2899,6 +2899,7 @@ th {
 .online-log-actions {
   margin-inline-start: auto;
 }
+.docker-log-window { white-space: nowrap; }
 .online-log-notice {
   margin: 0;
   padding: var(--space-1) var(--space-2);

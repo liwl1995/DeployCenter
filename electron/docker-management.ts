@@ -190,9 +190,12 @@ export class DockerManagement {
         return { kind: 'text', text: (await dockerExec(t, ['system', 'df'], { timeout })).stdout };
       }
       if (request.kind === 'logs') {
-        const { stdout, stderr } = await dockerExec(t, ['container', 'logs', '--timestamps', '--tail', '300', '--', request.id],
-          { message: '无法读取容器日志，请检查容器状态和日志驱动' });
-        return { kind: 'text', text: redact(stdout + '\n' + stderr).split(/\r?\n/).filter(Boolean).sort().join('\n') };
+        const args = ['container', 'logs', '--timestamps', '--tail', '300'];
+        if (request.since) args.push('--since', request.since);
+        // 远端合并 Docker 的两个输出流，保留同一时间戳和无时间戳行的原始顺序。
+        const { stdout } = await dockerExec(t, [...args, '--', request.id],
+          { message: '无法读取容器日志，请检查容器状态和日志驱动', mergeStderr: true });
+        return { kind: 'text', text: redact(stdout) };
       }
       if (request.kind === 'stats' || request.kind === 'top') {
         const args = request.kind === 'stats' ? ['container', 'stats', '--no-stream', '--', request.id] : ['container', 'top', request.id, '-eo', 'pid,ppid,user,comm'];
