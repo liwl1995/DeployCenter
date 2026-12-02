@@ -1351,7 +1351,7 @@ function ImportImageForm({
               )}
               <ImageTaskLogs key={task.id} api={api} job={task} followLogs={followLogs} />
               {task.status === 'success' && task.remoteImageId && (
-                <p className="note path">{imageIdValue(task.remoteImageId)}</p>
+                <p className="note path">镜像 ID {imageIdValue(task.remoteImageId)}</p>
               )}
             </div>
           )}

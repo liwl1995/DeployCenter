@@ -122,13 +122,17 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
         compose: [
           { id: 'all-running', name: 'all-running', state: '运行中', tone: 'good', columns: ['3', '3'], facts: [], containerCounts: { running: 3, total: 3 } },
           { id: 'part-running', name: 'part-running', state: '部分运行', tone: 'warn', columns: ['3', '3'], facts: [],
-            configFiles: ['/srv/compose.yaml', '/srv/override.yaml'], containerCounts: { running: 2, total: 3 } },
+            configFiles: ['/srv/compose.yaml', '/srv/override.yaml'], members: ['container-0'], containerCounts: { running: 2, total: 3 } },
         ],
         networks: [{ id: 'bridge', name: 'bridge', state: 'bridge', columns: ['172.29.0.0/24', '0'], protected: '系统默认网络', facts: [] }],
         volumes: [{ id: 'data', name: 'data', state: 'local', columns: ['未使用', 'local'], protected: '由 Compose 项目管理', facts: [] }],
       },
     };
     await app.evaluate(({ ipcMain }, fixture) => {
+      ipcMain.removeHandler('deploy:copy-text');
+      ipcMain.handle('deploy:copy-text', (_event, value) => {
+        if (value !== 'b'.repeat(64)) throw new Error('复制内容应为没有前缀的完整镜像 ID');
+      });
       let job: { id: string; server: string; title: string; status: string; started: number; canCancel: boolean; lines: string[] } | undefined;
       ipcMain.removeHandler('deploy:docker-read');
       ipcMain.removeHandler('deploy:resolve-alias');
@@ -255,9 +259,17 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
     await button('展开 nginx:alpine 详情').click();
     const detail = page.getByRole('complementary', { name: 'nginx:alpine' });
     await expect(detail.getByText(containerName, { exact: true })).toBeVisible();
+    await expect(detail.getByText('镜像 ID', { exact: true })).toBeVisible();
     await button('查看完整镜像 ID').press('Enter');
     await expect(detail.getByText(imageId.slice(7), { exact: true })).toBeVisible();
     await expect(detail.getByText(imageId, { exact: true })).toHaveCount(0);
+    const idField = detail.locator('.docker-detail-id');
+    const idBounds = await idField.boundingBox();
+    await button('复制镜像 ID').click();
+    await expect(page.locator('.toast')).toContainText('已复制');
+    await expect(detail.getByText('已复制', { exact: true })).toHaveCount(0);
+    expect(await idField.boundingBox()).toEqual(idBounds);
+    await button('关闭提示').click();
     await tab('Compose 项目').click();
     const composeTable = page.getByRole('table', { name: 'Compose 项目列表' });
     await expect(composeTable.locator('.docker-state-good .docker-state-count')).toHaveText('3/3');
@@ -275,6 +287,14 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
       return Math.max(...top) - Math.min(...top);
     })).toBeLessThanOrEqual(1);
     await expect(page.getByText('api · 未创建', { exact: true })).toBeVisible();
+    await button('服务与日志').click();
+    const memberActions = page.getByRole('dialog', { name: '服务与日志 · part-running' });
+    await expect(memberActions.getByRole('button', { name: '启动', exact: true })).toBeEnabled();
+    await expect(memberActions.getByRole('button', { name: '停止', exact: true })).toBeDisabled();
+    await expect(memberActions.getByRole('button', { name: '重启', exact: true })).toBeDisabled();
+    expect(await memberActions.locator('[data-docker-lifecycle]').evaluateAll((buttons) =>
+      new Set(buttons.map((element) => getComputedStyle(element).backgroundColor)).size)).toBe(3);
+    await page.keyboard.press('Escape');
     await expect(button('应用配置')).toHaveCount(0);
     await button('查看配置').click();
     const composeConfig = page.getByRole('dialog', { name: 'Compose 配置 · part-running' });

@@ -129,6 +129,7 @@ it.skipIf(process.platform !== 'win32' || !distro)(
       if (configRead.kind !== 'config') throw new Error('应返回 Compose 配置');
       await operation({ kind: 'compose', id: project, action: 'save', yaml: yaml.replace('60', '90'), revision: configRead.revision });
       await operation({ kind: 'compose', id: project, action: 'up' });
+      expect(manager.listJobs()[0].lines.some((line) => /已创建|已启动|运行中/.test(line))).toBe(true);
       expect((await read()).resources.compose.find((entry) => entry.id === project)?.state).toBe('运行中');
       await operation({ kind: 'compose', id: project, action: 'rm' }, project);
       expect((await read()).resources.compose.find((entry) => entry.id === project)?.state).toBe('未创建');

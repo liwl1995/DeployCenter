@@ -1,8 +1,9 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { PassThrough } from 'node:stream';
 import { describe, expect, it, vi } from 'vitest';
-import { dockerCommand, dockerRunArgs, dockerWriteSchema } from '../electron/docker-command';
+import { dockerCommand, dockerExec, dockerRunArgs, dockerWriteSchema } from '../electron/docker-command';
 import { DockerManagement } from '../electron/docker-management';
 import type { Transport } from '../electron/ssh';
 import { seed } from '../src/model';
@@ -42,6 +43,9 @@ describe('容器管理命令', () => {
       const inspect = (id: string, name: string) =>
         JSON.stringify({ Id: id, Name: '/' + name, Image: 'sha256:abc', State: { Status: 'exited' } });
       const exec = vi.fn(async (command: string) => {
+        if (command.startsWith("docker 'container' 'start'")) {
+          return { code: 1, stdout: '', stderr: 'port is already allocated; password=fixture-private' };
+        }
         const stdout = command.startsWith("docker 'version'") ? '27.5.1'
           : command === 'docker compose version --short' ? '2.32.4'
           : command === 'docker compose ls --all --format json' ? '[]'
@@ -62,7 +66,68 @@ describe('容器管理命令', () => {
       manager.start(db, server, '', { kind: 'container', action: 'rm', id: normalId }, server.name);
       await vi.waitFor(() => expect(manager.listJobs()[0].status).toBe('done'));
       expect(exec).toHaveBeenCalledWith("docker 'container' 'rm' '--' '" + normalId + "'", expect.any(Object));
+      manager.start(db, server, '', { kind: 'container', action: 'start', id: normalId }, server.name);
+      await vi.waitFor(() => expect(manager.listJobs()[0].status).toBe('failed'));
+      expect(manager.listJobs()[0].lines.at(-1)).toBe('Docker 操作失败：服务器端口已被占用');
     } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('读取 Docker 失败时只显示匹配到的安全诊断', async () => {
+    const exec = vi.fn().mockResolvedValue({
+      code: 1, stdout: '', stderr: 'permission denied while connecting to Docker API. token=fixture-private',
+    });
+    const transport = { exec } as unknown as Transport;
+    await expect(dockerExec(transport, ['version'])).rejects.toThrow(
+      /^Docker 操作失败，请核对资源状态和服务器权限。当前 SSH 用户没有所需的服务器或 Docker 权限$/,
+    );
+  });
+
+  it.each([[1, 'pull'], [255, 'pull'], [1, 'push']] as const)(
+    '在退出前展示镜像层进度并区分 Docker 失败和 SSH 中断（%i，%s）', async (code, action) => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'deploy-docker-stream-'));
+    const input = new PassThrough();
+    const output = new PassThrough();
+    const error = new PassThrough();
+    let exit!: (value: number) => void;
+    const done = new Promise<number>((resolve) => { exit = resolve; });
+    const credential = '123456789abc';
+    const channel = vi.fn().mockResolvedValue({ input, output, error, done, stop: vi.fn() });
+    const transport = { channel, connect: vi.fn(), close: vi.fn(), exec: vi.fn(async (command: string) => ({
+      code: 0, stderr: '',
+      stdout: command.startsWith("docker 'version'") ? '27.5.1' : command.startsWith("docker 'image' 'ls'")
+        ? JSON.stringify({ ID: 'sha256:fixture', Repository: 'nginx', Tag: 'alpine', Size: '4 MB' }) : '',
+    })) } as unknown as Transport;
+    const db = seed();
+    db.targets = [];
+    const manager = new DockerManagement(dir, async () => ({ transport, credential }), async () => undefined, () => undefined);
+    try {
+      manager.start(db, db.servers[0], '', action === 'pull'
+        ? { kind: 'image-pull', name: 'nginx:alpine', platform: '' }
+        : { kind: 'image', action: 'push', id: 'nginx:alpine' }, '');
+      await vi.waitFor(() => expect(input.writableEnded).toBe(true));
+      output.write(Buffer.from('fedcba987654: ' + (action === 'pull' ? 'Downloading' : 'Pushing') + ' [==>] 2'));
+      output.write(Buffer.from('MB/10MB\r'));
+      output.write(Buffer.from(credential.slice(0, 5)));
+      output.write(Buffer.from(credential.slice(5) + ': Pull complete\n'));
+      await vi.waitFor(() => expect(manager.listJobs()[0].lines).toContain(
+        '镜像层 fedcba987654 · ' + (action === 'pull' ? '下载中' : '推送中') + ' 2MB/10MB',
+      ));
+      expect(manager.listJobs()[0]).toMatchObject({ status: 'running', canCancel: false });
+      exit(code);
+      output.end();
+      error.end('manifest unknown: registry-token-hidden');
+      await vi.waitFor(() => expect(manager.busy()).toBe(false));
+      const job = manager.listJobs()[0];
+      expect(job.status).toBe(code === 255 ? 'unknown' : 'failed');
+      expect(job.lines.join('\n')).toContain(code === 255 ? '请刷新列表及远端状态后决定下一步' : '找不到镜像、标签或对应的平台');
+      expect(job.lines.join('\n')).not.toMatch(/123456789abc|registry-token-hidden/);
+      expect(channel).toHaveBeenCalledTimes(1);
+    } finally {
+      exit(code);
+      output.end();
+      error.end();
       await rm(dir, { recursive: true, force: true });
     }
   });

@@ -1,14 +1,12 @@
 import { useId, useState, type ReactNode } from 'react';
 import { Copy } from 'lucide-react';
-import { copyText } from './clipboard';
 import { Button } from './design/ui/button';
 import { imageIdValue, type DockerRow } from './docker-management';
 
 export const shortDockerId = (value: string) => value.length > 12 ? value.slice(0, 12) + '…' : value;
 
-function DockerId({ label, value }: { label: string; value: string }) {
+function DockerId({ label, value, onCopy }: { label: string; value: string; onCopy: (value: string) => Promise<void> }) {
   const [expanded, setExpanded] = useState(false);
-  const [feedback, setFeedback] = useState('');
   const id = useId();
   const short = shortDockerId(value);
   if (short === value) return <code>{value}</code>;
@@ -18,8 +16,7 @@ function DockerId({ label, value }: { label: string; value: string }) {
       title={(expanded ? '收起完整' : '查看完整') + label}
       aria-label={(expanded ? '收起完整' : '查看完整') + label} onClick={() => setExpanded(!expanded)}>...</Button>
     {expanded && <Button variant="ghost" size="icon-compact" title={'复制' + label} aria-label={'复制' + label}
-      onClick={() => void copyText(value).then(() => setFeedback('已复制')).catch(() => setFeedback('复制失败，请手动复制'))}><Copy size={14} /></Button>}
-    <span role="status">{feedback}</span>
+      onClick={() => void onCopy(value)}><Copy size={14} /></Button>}
   </span>;
 }
 
@@ -43,7 +40,11 @@ function DetailGroup({ label, count, children }: { label: string; count?: number
   </section>;
 }
 
-export function DockerResourceDetails({ row, summary = [] }: { row: DockerRow; summary?: [string, string][] }) {
+export function DockerResourceDetails({ row, summary = [], onCopy }: {
+  row: DockerRow;
+  summary?: [string, string][];
+  onCopy: (value: string) => Promise<void>;
+}) {
   const groups = row.lists || [];
   const groupedLabels = new Set(groups.map((group) => group.label));
   if (row.ports) groupedLabels.add('端口映射');
@@ -52,9 +53,9 @@ export function DockerResourceDetails({ row, summary = [] }: { row: DockerRow; s
   return (
     <div>
       {!!facts.length && <dl className="docker-detail-facts">
-        {facts.map(([label, value]) => <div key={label}><dt className={label === '镜像 ID' ? 'sr-only' : undefined}>{label}</dt><dd>
+        {facts.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>
           {label.endsWith(' ID') || label === '完整卷名'
-            ? <DockerId label={label} value={label === '镜像 ID' ? imageIdValue(value) : value} /> : value}
+            ? <DockerId label={label} value={label === '镜像 ID' ? imageIdValue(value) : value} onCopy={onCopy} /> : value}
         </dd></div>)}
       </dl>}
       {row.ports && <DetailGroup label="端口映射" count={row.ports.length}>

@@ -2,13 +2,17 @@ import { randomUUID } from 'node:crypto';
 import { createReadStream, createWriteStream } from 'node:fs';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { pipeline } from 'node:stream/promises';
+import { finished, pipeline } from 'node:stream/promises';
+import { stripVTControlCharacters } from 'node:util';
 import type { Database, Server } from '../src/model';
 import { dockerConfirmation, type DockerJob, type DockerRead, type DockerReadResult, type DockerRow, type DockerTab, type DockerWrite } from '../src/docker-management';
 import type { Transport } from './ssh';
 import { dockerCommand, dockerExec, dockerRunArgs } from './docker-command';
 import { dockerTargets, readDockerSnapshot, type ComposeProject } from './docker-inventory';
 import { composeArgs, findComposeDirectory, putComposeFile, readComposeFile, validateCompose } from './docker-compose-workspace';
+import { dockerFailureReason, dockerProgressLine } from './docker-output';
+import { LogLineBuffer } from './log-redactor';
+import { MemoryCredentials } from './native-capabilities';
 
 type Connect = (server: Server, credential: string, signal?: AbortSignal) => Promise<{ transport: Transport; credential?: string }>;
 type FilePicker = (kind: 'save-image' | 'backup-volume' | 'restore-volume', name: string) => Promise<string | undefined>;
@@ -32,11 +36,79 @@ function titleOf(command: DockerWrite) {
 }
 
 class DockerExit extends Error {}
+const writeTimeout = 10 * 60_000;
+const connectionFailure = '远端连接中断或命令超时';
+function writeFailure(reason?: string) {
+  return new DockerExit(reason ? 'Docker 操作失败：' + reason : 'Docker 返回失败，请刷新列表核实已执行的步骤及服务器权限');
+}
 async function runWrite(transport: Transport, args: string[], input?: string) {
-  const response = await transport.exec(dockerCommand(args), { input, timeout: 10 * 60_000, maxOutput: 4 * 1024 * 1024 });
-  if (response.code < 0 || response.code === 255) throw new Error('远端连接中断或命令超时');
-  if (response.code) throw new DockerExit('Docker 返回失败，请刷新列表核实已执行的步骤及服务器权限');
-  return response.stdout.trim();
+  const response = await transport.exec(dockerCommand(args), { input, timeout: writeTimeout, maxOutput: 4 * 1024 * 1024 });
+  if (response.code < 0 || response.code === 255) throw new Error(connectionFailure);
+  if (response.code) throw writeFailure(dockerFailureReason(response.stderr) || dockerFailureReason(response.stdout));
+}
+
+async function runStreamingWrite(transport: Transport, args: string[], job: Job, credential: string) {
+  const channel = await transport.channel(dockerCommand(args));
+  const secrets = new MemoryCredentials({ active: credential });
+  const reasons: (string | undefined)[] = [];
+  let timedOut = false;
+  let inputFailed = false;
+  const append = (message: string) => {
+    if (job.lines.at(-1) === message) return;
+    // 保留任务开头和最近的进度，避免长任务把 IPC 快照撑得过大。
+    if (job.lines.length >= 200) job.lines.splice(2, 1);
+    job.lines.push(message);
+  };
+  const readers = [channel.output, channel.error].map((stream, index) => {
+    const buffer = new LogLineBuffer();
+    let overflow = false;
+    const consume = (chunk: string) => {
+      for (const raw of chunk.split(/[\r\n]+/)) {
+        const line = stripVTControlCharacters(raw).trim();
+        if (!line) continue;
+        reasons[index] = dockerFailureReason(line) || reasons[index];
+        const progress = dockerProgressLine(secrets.redact(line));
+        if (progress) append(progress);
+      }
+    };
+    const onData = (data: Buffer) => {
+      if (overflow) return;
+      try {
+        // 进度可能用回车刷新，逐行缓冲也能保护跨 SSH 分片的凭据。
+        const chunk = data.includes(13) ? Buffer.from(data) : data;
+        if (chunk !== data) {
+          for (let i = 0; i < chunk.length; i++) if (chunk[i] === 13) chunk[i] = 10;
+        }
+        consume(buffer.write(chunk));
+      } catch {
+        overflow = true;
+        append('部分远端输出超过单行限制，任务继续执行');
+      }
+    };
+    stream.on('data', onData);
+    const drained = finished(stream, { writable: false, cleanup: true });
+    return {
+      drained,
+      flush: () => { if (!overflow) consume(buffer.end()); },
+      close: () => stream.off('data', onData),
+    };
+  });
+  const timer = setTimeout(() => { timedOut = true; channel.stop(); }, writeTimeout);
+  const onInputError = () => { inputFailed = true; channel.stop(); };
+  channel.input.on('error', onInputError);
+  try {
+    channel.input.end();
+    const [result, ...drained] = await Promise.allSettled([channel.done, ...readers.map((reader) => reader.drained)]);
+    for (const reader of readers) reader.flush();
+    if (timedOut || inputFailed || result.status === 'rejected' || drained.some((entry) => entry.status === 'rejected') ||
+        result.value < 0 || result.value === 255) throw new Error(connectionFailure);
+    if (result.value) throw writeFailure(reasons[1] || reasons[0]);
+  } finally {
+    clearTimeout(timer);
+    channel.input.off('error', onInputError);
+    for (const reader of readers) reader.close();
+    secrets.clear();
+  }
 }
 
 export class DockerManagement {
@@ -151,10 +223,10 @@ export class DockerManagement {
       await transport.connect();
       const inventory = await this.inventory(transport, db, server);
       job.abort.signal.throwIfAborted();
-      const perform = await this.prepare(transport, server, inventory, command, job);
+      const perform = await this.prepare(transport, server, inventory, command, job, secret);
       job.abort.signal.throwIfAborted();
       job.canCancel = false;
-      job.lines.push('资源核对通过，正在执行；等待远端返回');
+      job.lines.push('资源核对通过，正在执行远端操作');
       await perform();
       job.status = 'done';
       job.lines.push('操作完成');
@@ -193,7 +265,7 @@ export class DockerManagement {
     if (!row.removable) throw new Error(row.name + ' 正在运行或被引用');
     return [{ containers: 'container', images: 'image', compose: 'compose', networks: 'network', volumes: 'volume' }[tab], 'rm', '--', row.id];
   }
-  private async prepare(t: Transport, server: Server, state: Inventory, command: DockerWrite, job: Job): Promise<() => Promise<unknown>> {
+  private async prepare(t: Transport, server: Server, state: Inventory, command: DockerWrite, job: Job, credential: string): Promise<() => Promise<unknown>> {
     switch (command.kind) {
       case 'run': {
         const config = command.config;
@@ -226,7 +298,7 @@ export class DockerManagement {
         return () => runWrite(t, ['container', command.action, '--', row.id]);
       }
       case 'image-pull':
-        return () => runWrite(t, ['image', 'pull', ...(command.platform ? ['--platform', command.platform] : []), '--', command.name]);
+        return () => runStreamingWrite(t, ['image', 'pull', ...(command.platform ? ['--platform', command.platform] : []), '--', command.name], job, credential);
       case 'image': {
         const row = this.row(state, 'images', command.id);
         if (command.action === 'rm') return () => runWrite(t, this.remove(state, 'images', row.id));
@@ -235,7 +307,7 @@ export class DockerManagement {
             throw new Error('请选择尚未使用的镜像标签');
           return () => runWrite(t, ['image', 'tag', '--', row.facts[0][1], command.name!]);
         }
-        if (command.action === 'push') return () => runWrite(t, ['image', 'push', '--', row.id]);
+        if (command.action === 'push') return () => runStreamingWrite(t, ['image', 'push', '--', row.id], job, credential);
         const file = await this.pick('save-image', row.name);
         if (!file) { job.abort.abort(); job.abort.signal.throwIfAborted(); }
         return () => transfer(t, ['image', 'save', '--', row.id], { output: file });
@@ -271,7 +343,9 @@ export class DockerManagement {
         await validateCompose(t, project, state.targets);
         const args = command.action === 'up' ? ['up', '--detach']
           : command.action === 'rm' ? ['rm', '--stop', '--force'] : [command.action];
-        return () => runWrite(t, [...composeArgs(project), ...args]);
+        const argv = [...composeArgs(project), ...args];
+        if (command.action === 'up' || command.action === 'pull') return () => runStreamingWrite(t, argv, job, credential);
+        return () => runWrite(t, argv);
       }
       case 'network-create':
         this.ensureName(state, 'networks', command.name);

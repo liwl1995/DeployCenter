@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { shellQuote as quote } from '../src/model';
 import type { DockerRun } from '../src/docker-management';
 import type { Transport } from './ssh';
+import { dockerFailureReason } from './docker-output';
 
 const string = z.string().max(4096).refine((value) => !value.includes('\0'));
 const name = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/, '名称格式不正确');
@@ -85,7 +86,11 @@ export async function dockerExec(
   const { code, stdout, stderr } = await transport.exec(dockerCommand(args), {
     input, timeout, maxOutput: 8 * 1024 * 1024,
   });
-  if (code !== 0) throw new Error(message);
+  if (code < 0 || code === 255) throw new Error(message + '。远端连接中断或命令超时');
+  if (code !== 0) {
+    const reason = dockerFailureReason(stderr) || dockerFailureReason(stdout);
+    throw new Error(reason ? message + '。' + reason : message);
+  }
   return { stdout, stderr };
 }
 
