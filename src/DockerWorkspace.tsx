@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronRight, Clock3, Container, Database as DatabaseIcon, Layers, Network, Plus, RefreshCw, Search, Server as ServerIcon, Upload } from 'lucide-react';
-import { Fragment, useCallback, useEffect, useId, useRef, useState } from 'react';
+import { Fragment, lazy, Suspense, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { AppPageHeader } from './design/shell/AppPageHeader';
 import { workspaceIcons } from './design/shell/workspace-icons';
 import { Button } from './design/ui/button';
@@ -9,7 +9,6 @@ import { DockerPortSummary, DockerResourceDetails, shortDockerId } from './Docke
 import { dockerConfirmation, dockerTabs, type DockerJob, type DockerRead, type DockerRow, type DockerRun, type DockerSnapshot, type DockerTab, type DockerWrite } from './docker-management';
 import { DockerRunForm } from './DockerRunForm';
 import { MoreMenu, type MenuAction } from './EntityActions';
-import { ImageWorkspace } from './ImageWorkspace';
 import { VirtualLogs } from './LogViewer';
 import type { Database } from './model';
 import type { DesktopAPI } from './platform';
@@ -29,6 +28,7 @@ type Dialog =
 
 const icons = { containers: Container, images: Layers, compose: Layers, networks: Network, volumes: DatabaseIcon };
 const DockerIcon = workspaceIcons.images;
+const ImageWorkspace = lazy(() => import('./ImageWorkspace').then(({ ImageWorkspace }) => ({ default: ImageWorkspace })));
 const columns: Record<DockerTab, [string, string, string, string]> = {
   containers: ['名称 / 镜像', '状态', '归属', '端口'],
   images: ['镜像', '使用情况', '大小', '镜像 ID'],
@@ -319,8 +319,10 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
       <PageTabs<Page> className="service-workspace-tabs docker-tabs" aria-label="容器管理" value={page} onValueChange={showPage}
         items={tabs} idPrefix={id} controls={(value) => id + '-' + value + '-panel'} />
       {toolsOpened && <div className="docker-tools" id={id + '-tools-panel'} role="tabpanel" aria-labelledby={id + '-tools'} hidden={page !== 'tools'}>
-        <ImageWorkspace api={api} db={db} saved={saved} serviceId={serviceId} dataDir={dataDir} followLogs={followLogs} embedded
-          importServer={importRequest?.server} importSignal={importRequest?.id} />
+        <Suspense fallback={<p className="empty" role="status">正在加载镜像工具…</p>}>
+          <ImageWorkspace api={api} db={db} saved={saved} serviceId={serviceId} dataDir={dataDir} followLogs={followLogs} embedded
+            importServer={importRequest?.server} importSignal={importRequest?.id} />
+        </Suspense>
       </div>}
       {page !== 'tools' && <section ref={resources} className="docker-resources" id={id + '-' + page + '-panel'} role="tabpanel" aria-labelledby={id + '-' + page}>
         {server ? <>

@@ -99,8 +99,16 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
       })).toEqual({ compact: true, nameClipped: true, imageClipped: true, rowFits: true });
       await expect(button(containerName + ' 的更多操作')).toBeInViewport({ ratio: 1 });
     };
-    await button('容器管理').click();
-    await expect(page.getByRole('heading', { name: '容器管理' })).toBeVisible();
+    // 首次进入的首帧就应展示容器管理外壳及选服入口。
+    const firstFrame = await button('容器管理').evaluate(async (entry) => {
+      (entry as HTMLButtonElement).click();
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      return {
+        title: document.querySelector('#content-area h1')?.textContent,
+        server: !!document.querySelector('#content-area select[aria-label="选择服务器"]'),
+      };
+    });
+    expect(firstFrame).toEqual({ title: '容器管理', server: true });
     await expect(button('镜像工具')).toHaveCount(0);
     await chooseServer();
     await expect(page.getByText('Docker 可用')).toBeVisible();

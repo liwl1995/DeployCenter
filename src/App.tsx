@@ -9,7 +9,7 @@ import { ReleaseSchedules, type ScheduleViewState } from './ReleaseSchedules';
 import { ReleaseManifest, type ReleaseDraft } from './ReleaseManifest';
 import type { ReleaseRun } from './serial-release';
 import type { ReleaseSchedule, ReleaseScheduleView } from './schedules';
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   Rocket,
   Box,
@@ -80,6 +80,7 @@ import { releaseHistoryView, TaskHistory, type HistoryViewState } from './TaskHi
 import { useWorkspaceNavigation } from './workspace-navigation';
 import { MoreMenu, DeleteEntity } from './EntityActions';
 import { BuildEnvironment, useBuildEnvironmentChecks } from './BuildEnvironment';
+import { DockerWorkspace } from './DockerWorkspace';
 import { ServersWorkspace, serverIdentity } from './ServersWorkspace';
 import { TargetsWorkspace } from './TargetsWorkspace';
 import { ServicesWorkspace } from './ServicesWorkspace';
@@ -133,7 +134,6 @@ type Dialog =
 const globalPages = ['targets', 'servers', 'tools', 'history', 'schedules', 'release-manifest', 'images'] as const;
 const CurrentTaskIcon = workspaceIcons.task;
 const HistoryIcon = workspaceIcons.history;
-const DockerWorkspace = lazy(() => import('./DockerWorkspace').then((module) => ({ default: module.DockerWorkspace })));
 const uid = () => Math.random().toString(36).slice(2, 10);
 const isActive = (t: Task | null) => !!t && ['running', 'cancelling'].includes(t.status);
 const failedStatuses = ['failed', 'rolledback'];
@@ -1890,11 +1890,9 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
               })} />
           )}
           {page === 'images' && desktop && (
-            <Suspense fallback={<p className="note workspace-panel" role="status">正在打开容器管理…</p>}>
-              <DockerWorkspace api={desktop} db={db} serviceId={serviceId} saved={saved}
-                followLogs={desktopPreferences.followLogs} dataDir={boot?.dataDir || ''}
-                serverId={dockerServer} onServer={setDockerServer} onOpenServers={() => setPage('servers')} />
-            </Suspense>
+            <DockerWorkspace api={desktop} db={db} serviceId={serviceId} saved={saved}
+              followLogs={desktopPreferences.followLogs} dataDir={boot?.dataDir || ''}
+              serverId={dockerServer} onServer={setDockerServer} onOpenServers={() => setPage('servers')} />
           )}
           {page === 'settings' && (
             <SettingsWorkspace
