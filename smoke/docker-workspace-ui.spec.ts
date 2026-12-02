@@ -5,6 +5,7 @@ import path from 'node:path';
 import ssh2 from 'ssh2';
 import { seed } from '../src/model';
 import type { DockerJob, DockerSnapshot, DockerWrite } from '../src/docker-management';
+import type { ImageJob } from '../src/images';
 import { expectViewport } from './window-size';
 
 test.skip(process.platform !== 'win32', '桌面验收在 Windows 运行');
@@ -207,6 +208,7 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
         if (value !== copies.shift()) throw new Error('复制内容应为没有前缀的完整 ID');
       });
       let job: DockerJob | undefined;
+      let imageLists = 0;
       let automaticReads = 0;
       let retriedConfig = false;
       const records: DockerJob[] = [
@@ -252,6 +254,19 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
       });
       ipcMain.removeHandler('deploy:docker-jobs');
       ipcMain.handle('deploy:docker-jobs', () => job ? [job, ...records] : records);
+      ipcMain.removeHandler('deploy:image-list');
+      ipcMain.handle('deploy:image-list', () => {
+        if (++imageLists === 1) throw new Error('模拟镜像任务读取失败');
+        const jobs: ImageJob[] = [
+          { id: 'recent-unknown', name: '验收本机构建', kind: 'build', status: 'interrupted', started: 2, finished: 3,
+            stages: [{ name: '构建阶段夹具', status: 'failed' }] },
+          { id: 'import-fixture', name: '验收镜像导入', kind: 'import', status: 'success', started: 1, finished: 2,
+            stages: [], server: 'Docker 验收服务器', remoteImageId: 'sha256:' + 'b'.repeat(64) },
+        ];
+        return { jobs, directory: 'data/images' };
+      });
+      ipcMain.removeHandler('deploy:image-logs');
+      ipcMain.handle('deploy:image-logs', () => [{ offset: 0, text: '验收镜像任务日志\n', time: Date.now(), step: '构建阶段夹具' }]);
     }, snapshot);
     await page.reload();
     const button = (name: string) => page.getByRole('button', { name, exact: true });
@@ -302,8 +317,27 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
     const jobList = page.getByRole('dialog', { name: '任务记录', exact: true });
     const jobServer = jobList.getByRole('combobox', { name: '服务器', exact: true });
     const jobResult = jobList.getByRole('combobox', { name: '执行结果', exact: true });
+    const jobKind = jobList.getByRole('combobox', { name: '类型', exact: true });
     const jobSearch = jobList.getByRole('searchbox', { name: '搜索任务' });
     await expect(jobList.getByText('另一台服务器的任务', { exact: true })).toBeVisible();
+    await expect(jobList.getByRole('alert')).toContainText('模拟镜像任务读取失败');
+    await jobList.getByRole('button', { name: '重新读取镜像任务' }).click();
+    await expect(jobList.getByText('验收镜像导入', { exact: true })).toBeVisible();
+    await jobKind.selectOption('build');
+    await jobResult.selectOption('interrupted');
+    await jobSearch.fill('本机构建');
+    const buildTask = jobList.getByRole('button', { name: '查看详情', exact: true });
+    await expect(buildTask).toHaveCount(1);
+    await buildTask.press('Enter');
+    const buildDetail = page.getByRole('dialog', { name: '验收本机构建' });
+    await expect(buildDetail.getByText('构建阶段夹具', { exact: true })).toBeVisible();
+    await expect(buildDetail.getByText('验收镜像任务日志', { exact: true })).toBeVisible();
+    await buildDetail.getByRole('button', { name: '返回任务记录' }).press('Enter');
+    await expect(buildTask).toBeFocused();
+    await expect(jobKind).toHaveValue('build');
+    await expect(jobResult).toHaveValue('interrupted');
+    await expect(jobSearch).toHaveValue('本机构建');
+    await jobList.getByRole('button', { name: '清空筛选' }).click();
     await jobServer.selectOption('Docker 验收服务器');
     await jobResult.selectOption('unknown');
     await jobSearch.fill(' FIXTURE-STACK ');
@@ -322,7 +356,7 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
     await expect(jobList.getByText('没有符合筛选条件的任务。')).toBeVisible();
     await jobList.getByRole('button', { name: '清空筛选' }).click();
     await expect(jobSearch).toBeFocused();
-    await expect(viewJob).toHaveCount(3);
+    await expect(viewJob).toHaveCount(5);
     await jobList.getByRole('button', { name: '关闭', exact: true }).click();
     const tableScroll = page.locator('.docker-table-wrap');
     await tableScroll.evaluate((scroll) => { scroll.scrollTop = 300; });

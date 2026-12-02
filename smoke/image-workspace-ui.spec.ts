@@ -289,7 +289,18 @@ test('镜像紧凑列表、返回位置、输入控件与固定操作栏', async
         await expect(table.getByRole('row', { name: /正在导入夹具/ })).toBeFocused();
       }
     }
-    await button('取消上传').press('Enter');
+    const taskEntry = button('任务记录');
+    await expect(taskEntry).toHaveAccessibleDescription('有任务执行中');
+    await taskEntry.press('Enter');
+    const history = page.getByRole('dialog', { name: '任务记录', exact: true });
+    await history.getByRole('combobox', { name: '类型' }).selectOption('import');
+    await history.getByRole('button', { name: '查看详情' }).press('Enter');
+    const importDetail = page.getByRole('dialog', { name: '正在导入夹具' });
+    await expect(importDetail.getByRole('progressbar', { name: '文件上传进度' })).toHaveAttribute('aria-valuenow', '50');
+    await expect(importDetail.getByRole('button', { name: '取消上传' })).toBeInViewport({ ratio: 1 });
+    await importDetail.getByRole('button', { name: '取消上传' }).press('Enter');
+    await expect(importDetail.getByRole('status').filter({ hasText: '已取消' })).toBeVisible();
+    await importDetail.getByRole('button', { name: '关闭', exact: true }).last().click();
     await expect(page.getByText('已取消', { exact: true })).toBeVisible();
     await expect(button('取消上传')).toHaveCount(0);
     await app.evaluate(({ BrowserWindow, ipcMain }, fixture) => {

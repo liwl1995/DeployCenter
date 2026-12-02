@@ -8,11 +8,12 @@ import { DockerActionForm, DockerCleanup, DockerComposeEditor, DockerLogWorkspac
 import { DockerPortSummary, DockerResourceDetails, shortDockerId } from './DockerResourceDetails';
 import { dockerConfirmation, dockerDefaultPortBinding, dockerLogServerKey, dockerTabs, imageIdValue, type DockerJob, type DockerLogRead, type DockerRead, type DockerRow, type DockerRun, type DockerSnapshot, type DockerTab, type DockerWrite } from './docker-management';
 import { MoreMenu, type MenuAction } from './EntityActions';
-import { VirtualLogs } from './LogViewer';
+import { DockerTaskHistory, type DockerTaskKey } from './DockerTaskHistory';
 import { operationLabels } from './operations';
 import type { Database } from './model';
 import type { DesktopAPI } from './platform';
 import { Badge, Field, Modal } from './ui';
+import { useImageJobs } from './use-image-jobs';
 
 type Page = DockerTab | 'tools';
 type EditableDialog =
@@ -25,7 +26,7 @@ type Dialog = EditableDialog
   | { kind: 'read'; title: string; request: DockerRead }
   | { kind: 'members'; row: DockerRow }
   | { kind: 'cleanup' }
-  | { kind: 'jobs'; id?: string };
+  | { kind: 'jobs'; key?: DockerTaskKey };
 
 const icons = { containers: Container, images: Layers, compose: Layers, networks: Network, volumes: DatabaseIcon };
 const DockerIcon = workspaceIcons.images;
@@ -37,9 +38,6 @@ const columns: Record<DockerTab, [string, string, string, string]> = {
   compose: ['项目 / 目录', '状态', '服务', '容器'],
   networks: ['名称', '驱动', '子网', '连接容器'],
   volumes: ['名称', '驱动', '使用情况', '范围'],
-};
-const statuses: Record<DockerJob['status'], string> = {
-  running: '执行中', done: '已完成', failed: '失败', unknown: '结果待核实', cancelled: '已取消',
 };
 const tabs = [...dockerTabs, { value: 'tools' as const, label: <span className="row"><Layers size={14} />镜像工具</span> }];
 
@@ -115,12 +113,10 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
   const [working, setWorking] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [updated, setUpdated] = useState<Record<string, number>>({});
-  const [imageTasksRequest, setImageTasksRequest] = useState(0);
   const [composeServices, setComposeServices] = useState<{ key: string; names?: string[]; error?: string }>();
   const [jobs, setJobs] = useState<DockerJob[]>([]);
-  const [jobQuery, setJobQuery] = useState('');
-  const [jobServer, setJobServer] = useState('');
-  const [jobResult, setJobResult] = useState<DockerJob['status'] | ''>('');
+  const [jobError, setJobError] = useState<string>();
+  const imageHistory = useImageJobs(api);
   const [dialogError, setDialogError] = useState('');
   const [confirmation, setConfirmation] = useState('');
   const [credentials, setCredentials] = useState('');
@@ -134,9 +130,6 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
   const scrollPositions = useRef(new Map<string, number>());
   const selectedTrigger = useRef<HTMLButtonElement>(null);
   const drawerClose = useRef<HTMLButtonElement>(null);
-  const jobList = useRef<HTMLDivElement>(null);
-  const jobBack = useRef<HTMLButtonElement>(null);
-  const jobListOrigin = useRef<{ id: string; scrollTop: number }>(undefined);
   const membersList = useRef<HTMLDivElement>(null);
   const logOrigin = useRef<{ scrollTop: number; focus: HTMLElement | null;
     member?: { dialog: Extract<Dialog, { kind: 'members' }>; id: string; scrollTop: number } }>(undefined);
@@ -155,6 +148,7 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
   const snapshot = currentId ? result[currentId] : undefined;
   const isProduction = !!server && (snapshot?.production || db.targets.some((target) => target.serverId === currentId && target.production));
   const busy = jobs.some((job) => job.status === 'running');
+  const taskRunning = busy || imageHistory.jobs?.some((job) => job.status === 'running');
   const locked = working || busy || !!error || !!snapshot?.registrationWarning;
   const lockReason = working ? '正在读取或提交，请稍候。' : busy ? '请等待当前容器任务完成。'
     : error ? '请先刷新服务器资源。' : snapshot?.registrationWarning ? '请修复 Compose 登记后刷新。' : undefined;
@@ -236,6 +230,7 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
         const items = await api.dockerJobs();
         if (!alive) return;
         setJobs(items);
+        setJobError('');
         let refreshCurrent = !!running && !items.some((job) => job.id === running && job.status === 'running');
         for (const job of items) if (job.status !== 'running' && refreshAfterJob.current.has(job.id)) {
           refreshCurrent ||= refreshAfterJob.current.get(job.id) === currentId;
@@ -245,7 +240,9 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
           if (currentId && (secrets.current.has(currentId) || !requiresPassword)) void load(currentId, secrets.current.get(currentId));
         }
         running = items.find((job) => job.status === 'running')?.id || '';
-      } catch { /* 例如数据迁移期间，任务视图保持最后一次有效状态。 */ }
+      } catch (reason) {
+        if (alive) setJobError(dockerError(reason));
+      }
       if (alive) timer = setTimeout(check, running ? 700 : 1400);
     };
     void check();
@@ -257,7 +254,7 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
   }), [api, currentId, load, requiresPassword, server?.name]);
 
   const open = (next: Dialog) => { setDialogError(''); setDialog(next); };
-  const close = () => { jobListOrigin.current = undefined; setCredentials(''); setDialog(undefined); setDialogError(''); };
+  const close = () => { setCredentials(''); setDialog(undefined); setDialogError(''); };
   const showPage = (next: Page) => {
     if (next === 'tools') setToolsOpened(true);
     setPage(next);
@@ -306,7 +303,7 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
       const job = await api.dockerStart(currentId, secrets.current.get(currentId) || '', command, confirmation);
       refreshAfterJob.current.set(job.id, currentId);
       setJobs((previous) => [job, ...previous.filter((entry) => entry.id !== job.id)]);
-      open({ kind: 'jobs', id: job.id });
+      open({ kind: 'jobs', key: `docker:${job.id}` });
     } catch (reason) {
       setDialogError(dockerError(reason));
     } finally {
@@ -470,28 +467,6 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
   }
   const version = snapshot ? 'Docker ' + snapshot.engine + (snapshot.compose ? ' · Compose ' + snapshot.compose : '') : '';
   const lastUpdated = currentId && updated[currentId] ? new Date(updated[currentId]).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
-  const activeJob = dialog?.kind === 'jobs' ? jobs.find((job) => job.id === dialog.id) : undefined;
-  const activeJobId = activeJob?.id;
-  const jobServers = [...new Set([...jobs.map((job) => job.server), jobServer].filter(Boolean))].sort((left, right) => left.localeCompare(right));
-  const jobTerm = jobQuery.trim().toLocaleLowerCase();
-  const jobFilterActive = !!(jobServer || jobResult || jobTerm);
-  const visibleJobs = jobs.filter((job) => (!jobServer || job.server === jobServer) && (!jobResult || job.status === jobResult) &&
-    (!jobTerm || [job.title, job.target, job.server].some((value) => value?.toLocaleLowerCase().includes(jobTerm))));
-  useLayoutEffect(() => {
-    if (activeJobId) {
-      jobBack.current?.focus();
-      return;
-    }
-    const list = jobList.current;
-    const origin = jobListOrigin.current;
-    if (dialog?.kind !== 'jobs' || !list || !origin) return;
-    jobListOrigin.current = undefined;
-    const scroll = list.closest('.modal-content');
-    if (scroll) scroll.scrollTop = origin.scrollTop;
-    const button = [...list.querySelectorAll<HTMLElement>('[data-docker-job]')].find((entry) => entry.dataset.dockerJob === origin.id);
-    if (button) button.focus({ preventScroll: true });
-    else list.querySelector('select')?.focus({ preventScroll: true });
-  }, [activeJobId, dialog?.kind]);
   const proof = dialog?.kind === 'confirm' && server ? dockerConfirmation(dialog.command, server.name, !!isProduction) : '';
   return (<>
     {activeLogs && server && <DockerLogWorkspace name={activeLogs.name} server={server.name} request={activeLogs.request}
@@ -517,17 +492,17 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
         </div>}
         actions={<>
           {page !== 'tools' && snapshot && <Button variant="ghost" size="icon-compact" title="存储与清理" aria-label="存储与清理" onClick={() => open({ kind: 'cleanup' })}><DatabaseIcon size={16} /></Button>}
-          <Button variant="ghost" size="icon-compact" className="docker-jobs-button" title={busy ? '任务记录 · 执行中' : '任务记录'} aria-label={busy ? '任务记录 · 执行中' : '任务记录'}
-            onClick={() => open({ kind: 'jobs' })}><Clock3 size={16} />{busy && <i />}</Button>
+          <Button variant="ghost" size="icon-compact" className="docker-jobs-button" title={taskRunning ? '任务记录 · 执行中' : '任务记录'} aria-label="任务记录"
+            aria-description={taskRunning ? '有任务执行中' : undefined}
+            onClick={() => open({ kind: 'jobs' })}><Clock3 size={16} />{taskRunning && <i />}</Button>
         </>} />
       <PageTabs<Page> className="service-workspace-tabs docker-tabs" aria-label="容器管理" value={page} onValueChange={showPage}
         items={tabs} idPrefix={id} controls={(value) => id + '-' + value + '-panel'} />
       {toolsOpened && <div className="docker-tools" id={id + '-tools-panel'} role="tabpanel" aria-labelledby={id + '-tools'} hidden={page !== 'tools'}>
         <Suspense fallback={<p className="empty" role="status">正在加载镜像工具…</p>}>
           <ImageWorkspace api={api} db={db} saved={saved} serviceId={serviceId} dataDir={dataDir} followLogs={followLogs} embedded
-            importServer={importRequest?.server} importSignal={importRequest?.id} jobsSignal={imageTasksRequest}
-            onBackToImages={importRequest ? () => showPage('images') : undefined}
-            onOpenDockerJobs={() => open({ kind: 'jobs' })} />
+            history={imageHistory} importServer={importRequest?.server} importSignal={importRequest?.id}
+            onBackToImages={importRequest ? () => showPage('images') : undefined} />
         </Suspense>
       </div>}
       {page !== 'tools' && <section className="docker-resource-panel" id={id + '-' + page + '-panel'} role="tabpanel" aria-labelledby={id + '-' + page}>
@@ -761,58 +736,9 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
       </Modal>}
       {dialog?.kind === 'cleanup' && snapshot && <DockerCleanup snapshot={snapshot} read={read} onClose={close} onVolumes={() => { close(); showPage('volumes'); }}
         onReview={(entries, names) => confirm('确认清理资源', { kind: 'cleanup', entries }, [['清理对象', names.join('、')]], '执行前会再次核对状态和引用关系。')} />}
-      {dialog?.kind === 'jobs' && <Modal title={activeJob?.title || '任务记录'} wide onClose={close} footer={<>
-        {activeJob && <Button ref={jobBack} variant="neutral" onClick={() => open({ kind: 'jobs' })}>返回任务记录</Button>}
-        {activeJob?.canCancel && <Button variant="neutral" onClick={() => void api.dockerCancel(activeJob.id).catch((reason) => setDialogError(dockerError(reason)))}>取消任务</Button>}
-        <Button variant="neutral" onClick={close}>{activeJob?.status === 'running' ? '后台执行' : '关闭'}</Button>
-      </>}>
-        <div className="docker-modal-stack">
-          {activeJob ? <>
-            <p className="note" role="status">{activeJob.server} · {statuses[activeJob.status]}{activeJob.status === 'running' && !activeJob.canCancel ? ' · 正在执行远端操作' : ''}</p>
-            <p className="note">开始于 {new Date(activeJob.started).toLocaleString()}{activeJob.finished && ' · 结束于 ' + new Date(activeJob.finished).toLocaleString()}</p>
-            {activeJob.target && <p className="note">资源 · {activeJob.target}</p>}
-            <div className="docker-log-body"><VirtualLogs compact grouped={false} initialFollow={followLogs} entries={activeJob.lines.map((text, index) => ({ text, id: String(index) }))} /></div>
-          </> : <div ref={jobList} className="docker-modal-stack">
-            <div className="row wrap docker-job-filters">
-              <input type="search" aria-label="搜索任务" placeholder="搜索任务、资源或服务器" value={jobQuery}
-                onChange={(event) => setJobQuery(event.target.value)} />
-              <label className="row">服务器
-                <select value={jobServer} onChange={(event) => setJobServer(event.target.value)}>
-                  <option value="">全部服务器</option>
-                  {jobServers.map((name) => <option key={name} value={name}>{name}</option>)}
-                </select>
-              </label>
-              <label className="row">执行结果
-                <select value={jobResult} onChange={(event) => setJobResult(event.target.value as DockerJob['status'] | '')}>
-                  <option value="">全部结果</option>
-                  {Object.entries(statuses).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-                </select>
-              </label>
-              {jobFilterActive && <Button variant="quiet" size="compact" onClick={() => {
-                setJobQuery('');
-                setJobServer('');
-                setJobResult('');
-                jobList.current?.querySelector('input')?.focus({ preventScroll: true });
-              }}>清空筛选</Button>}
-            </div>
-            {jobFilterActive && !!visibleJobs.length && <p className="note" role="status">匹配 {visibleJobs.length} 条任务</p>}
-            {!visibleJobs.length && <p className="note" role="status">{jobFilterActive ? '没有符合筛选条件的任务。' : '暂无容器任务记录。'}</p>}
-            {visibleJobs.map((job) => <div className="row spread wrap docker-task-row" key={job.id}>
-              <div className="docker-task-summary">
-                <span>{job.title}{job.target && ' · ' + job.target}</span>
-                <p className="note">{job.server} · {new Date(job.started).toLocaleString()}</p>
-              </div>
-              <div className="row">{statuses[job.status]}<Button variant="neutral" size="compact" data-docker-job={job.id}
-                onClick={(event) => {
-                  jobListOrigin.current = { id: job.id, scrollTop: event.currentTarget.closest('.modal-content')?.scrollTop || 0 };
-                  open({ kind: 'jobs', id: job.id });
-                }}>查看详情</Button></div>
-            </div>)}
-            <Button variant="neutral" size="compact" onClick={() => { close(); setImageTasksRequest((value) => value + 1); showPage('tools'); }}>查看镜像包任务</Button>
-          </div>}
-          {dialogError && <p className="warning" role="alert">{dialogError}</p>}
-        </div>
-      </Modal>}
+      <DockerTaskHistory api={api} open={dialog?.kind === 'jobs'} selectedKey={dialog?.kind === 'jobs' ? dialog.key : undefined}
+        dockerJobs={jobs} dockerError={jobError} imageHistory={imageHistory} followLogs={followLogs}
+        onSelect={(key) => open({ kind: 'jobs', key })} onClose={close} />
     </section>
   </>);
 }

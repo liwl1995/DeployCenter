@@ -54,6 +54,9 @@ export type ImageCheck = {
 
 export type ImageLogChunk = { offset: number; text: string; time: number; step: string };
 
+export const canCancelImageUpload = (job: ImageJob) =>
+  job.kind === 'import' && job.status === 'running' && job.stages[1]?.status === 'running';
+
 export const imageIdentities = (archive: ImagePackage) => [
   archive.imageId,
   ...(archive.manifestIds || []),

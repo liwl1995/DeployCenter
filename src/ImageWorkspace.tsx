@@ -15,6 +15,7 @@ import {
   type ImageLogChunk,
   type ImagePackage,
   type ImageSource,
+  canCancelImageUpload as uploading,
   imageSize,
 } from './images';
 import { LogAccumulator, type LogLine } from './log-model';
@@ -23,6 +24,7 @@ import { fmtTime, localJar, seconds, type Artifact, type Database, type Service 
 import { type DesktopAPI } from './platform';
 import { Badge, Field, Modal, PathInput } from './ui';
 import { UploadProgress } from './UploadProgress';
+import { imageErrorMessage as message, type ImageJobHistory } from './use-image-jobs';
 
 type ImageTab = 'build' | 'packages' | 'import';
 type PackageFilter = 'running' | 'finished' | 'all';
@@ -58,14 +60,6 @@ const stageStatus = {
   skipped: '已跳过',
 };
 const stageIcons = { running: Loader2, success: Check, failed: X, pending: Circle, skipped: Minus };
-const message = (error: unknown) =>
-  (error instanceof Error ? error.message : String(error)).replace(
-    /^Error invoking remote method '[^']+': Error:\s*/,
-    '',
-  );
-const uploading = (job: ImageJob) =>
-  job.kind === 'import' && job.status === 'running' && job.stages[1]?.status === 'running';
-
 export function ImageWorkspace({
   api,
   db,
@@ -73,12 +67,11 @@ export function ImageWorkspace({
   saved,
   followLogs,
   dataDir,
+  history,
   embedded = false,
   importServer,
   importSignal,
-  jobsSignal,
   onBackToImages,
-  onOpenDockerJobs,
 }: {
   api: DesktopAPI;
   db: Database;
@@ -86,21 +79,18 @@ export function ImageWorkspace({
   saved: string[];
   followLogs: boolean;
   dataDir: string;
+  history: ImageJobHistory;
   embedded?: boolean;
   importServer?: string;
   importSignal?: number;
-  jobsSignal?: number;
   onBackToImages?: () => void;
-  onOpenDockerJobs?: () => void;
 }) {
   const [page, setPage] = useState<ImageTab>(importServer ? 'import' : 'build');
   const [packageFilter, setPackageFilter] = useState<PackageFilter>('running');
   const [packageQuery, setPackageQuery] = useState('');
-  const [jobs, setJobs] = useState<ImageJob[]>();
-  const [error, setError] = useState('');
+  const { jobs, error, reload, record } = history;
+  const directory = history.directory || dataDir + '\\images';
   const [cancelError, setCancelError] = useState('');
-  const [reload, setReload] = useState(0);
-  const [directory, setDirectory] = useState(dataDir + '\\images');
   const [taskId, setTaskId] = useState('');
   const tabsId = useId();
   const packageScroll = useRef<HTMLDivElement>(null);
@@ -117,48 +107,6 @@ export function ImageWorkspace({
     setTaskId('');
     setPage('import');
   }, [importSignal]);
-  useEffect(() => {
-    if (!jobsSignal) return;
-    setTaskId('');
-    setPackageFilter('all');
-    setPackageQuery('');
-    setPage('packages');
-  }, [jobsSignal]);
-  const record = (job: ImageJob, started = false) => {
-    setJobs((previous) => {
-      // IPC 启动响应可能晚于任务事件，不能用旧的初始状态覆盖已收到的进度或结果。
-      if (started && previous?.some((item) => item.id === job.id)) return previous;
-      return [job, ...(previous || []).filter((item) => item.id !== job.id)].sort((a, b) => b.started - a.started);
-    });
-  };
-  useEffect(() => {
-    let alive = true;
-    const live = new Map<string, ImageJob>();
-    setError('');
-    const stop = api.onEvent((event) => {
-      if (event.kind !== 'image-job') return;
-      live.set(event.job.id, event.job);
-      record(event.job);
-    });
-    void api
-      .listImageJobs()
-      .then(({ directory, jobs }) => {
-        if (!alive) return;
-        setDirectory(directory);
-        setJobs(
-          [...live.values(), ...jobs.filter((job) => !live.has(job.id))].sort(
-            (a, b) => b.started - a.started,
-          ),
-        );
-      })
-      .catch((error) => {
-        if (alive) setError(message(error));
-      });
-    return () => {
-      alive = false;
-      stop();
-    };
-  }, [api, reload]);
   useLayoutEffect(() => {
     const saved = packageReturn.current;
     const list = packageScroll.current;
@@ -222,14 +170,13 @@ export function ImageWorkspace({
             controls={(value) => tabsId + '-panel-' + value}
             trailing={embedded ? <>
               {page === 'import' && onBackToImages && <Button variant="quiet" size="compact" onClick={onBackToImages}>返回镜像</Button>}
-              {page === 'packages' && onOpenDockerJobs && <Button variant="quiet" size="compact" onClick={onOpenDockerJobs}>容器任务记录</Button>}
               {actions}
             </> : undefined}
           />
           {error && (
             <div className="image-list-error warning row spread" role="alert">
               {error}
-              <Button variant="neutral" size="compact" onClick={() => setReload(reload + 1)}>
+              <Button variant="neutral" size="compact" onClick={reload}>
                 重新读取
               </Button>
             </div>
@@ -903,18 +850,20 @@ function ImageTaskActions({
   );
 }
 
-function ImageTask({
+export function ImageTask({
   api,
   job,
   followLogs,
+  inHistory = false,
 }: {
   api: DesktopAPI;
   job: ImageJob;
   followLogs: boolean;
+  inHistory?: boolean;
 }) {
   const [focus, setFocus] = useState<{ name: string; nonce: number }>();
   return (
-    <div className="task-page image-task">
+    <div className={inHistory ? 'image-import-task' : 'task-page image-task'}>
       <ImageStages job={job} onStage={(name) => setFocus({ name, nonce: Date.now() })} />
       {job.message && (
         <p
@@ -925,6 +874,8 @@ function ImageTask({
         </p>
       )}
       <ImageTaskLogs api={api} job={job} followLogs={followLogs} focus={focus} />
+      {inHistory && job.kind === 'import' && job.remoteFile && <p className="note path">远程临时包 {job.remoteFile}</p>}
+      {inHistory && job.kind === 'import' && job.remoteImageId && <p className="note path">镜像 ID {imageIdValue(job.remoteImageId)}</p>}
       {job.archive && job.kind === 'build' && (
         <div className="image-result">
           <strong className="task-tone-success">
