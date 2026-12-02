@@ -1,5 +1,5 @@
 import { test, expect, _electron as electron } from '@playwright/test';
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import ssh2 from 'ssh2';
@@ -73,6 +73,19 @@ test('容器管理仅保存验证成功的 SSH 密码，重新进入自动连接
       const action = row.querySelector('.docker-jobs-button')!.getBoundingClientRect();
       return Math.abs((select.top + select.bottom) - (action.top + action.bottom));
     })).toBeLessThanOrEqual(2);
+    const registrationDir = path.join(dir, 'docker-management');
+    await mkdir(registrationDir);
+    const registrationFile = path.join(registrationDir, 'compose.json');
+    await writeFile(registrationFile, '{broken');
+    await page.getByRole('tab', { name: '网络', exact: true }).click();
+    await button('刷新').click();
+    await expect(page.getByRole('alert')).toContainText('容器管理暂时只读');
+    await expect(page.getByRole('table', { name: '网络列表' })).toBeVisible();
+    await expect(button('创建网络')).toBeDisabled();
+    await writeFile(registrationFile, '{}');
+    await button('刷新').click();
+    await expect(page.getByRole('alert')).toHaveCount(0);
+    await expect(button('创建网络')).toBeEnabled();
   } finally {
     await app?.close();
     for (const client of clients) client.end();
@@ -294,6 +307,8 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
     await expect(memberActions.getByRole('button', { name: '重启', exact: true })).toBeDisabled();
     expect(await memberActions.locator('[data-docker-lifecycle]').evaluateAll((buttons) =>
       new Set(buttons.map((element) => getComputedStyle(element).backgroundColor)).size)).toBe(3);
+    expect(await memberActions.locator('[data-docker-lifecycle]').evaluateAll((buttons) =>
+      buttons.map((element) => getComputedStyle(element).color))).toEqual(Array(3).fill('rgb(255, 255, 255)'));
     await page.keyboard.press('Escape');
     await expect(button('应用配置')).toHaveCount(0);
     await button('查看配置').click();
@@ -312,7 +327,7 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
     await button('展开 bridge 详情').click();
     await expect(page.getByRole('complementary', { name: 'bridge' })).toBeVisible();
     await tab('数据卷').click();
-    await expect(page.getByRole('combobox', { name: '筛选状态' }).locator('option')).toHaveText(['全部 1', '无引用 1', '受保护 1']);
+    await expect(page.getByRole('combobox', { name: '筛选状态' }).locator('option')).toHaveText(['全部', '无引用', '受保护']);
     await expect(page.getByText('Compose 管理', { exact: true })).toBeVisible();
     await button('展开 data 详情').click();
     await expect(page.getByRole('complementary', { name: 'data' })).toBeVisible();

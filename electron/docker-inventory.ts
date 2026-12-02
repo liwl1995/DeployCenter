@@ -2,6 +2,7 @@ import type { Database, Server } from '../src/model';
 import type { DockerRow, DockerSnapshot } from '../src/docker-management';
 import type { Transport } from './ssh';
 import { dockerCommand, dockerExec } from './docker-command';
+import { dockerFailureReason } from './docker-output';
 
 type Container = {
   Id: string;
@@ -45,7 +46,9 @@ export function protectedContainer(container: Container, targets: Set<string>) {
     .some((name) => targets.has(name));
 }
 
-export async function inspectContainers(transport: Transport) {
+class StaleContainerList extends Error {}
+
+async function inspectContainerList(transport: Transport) {
   const list = await dockerExec(transport, ['container', 'ls', '--all', '--quiet', '--no-trunc']);
   const ids = list.stdout.trim().split(/\s+/).filter(Boolean);
   if (ids.some((id) => !/^[a-f0-9]{64}$/.test(id)) || ids.length > 8000)
@@ -54,19 +57,41 @@ export async function inspectContainers(transport: Transport) {
   for (let at = 0; at < ids.length; at += 50) {
     // 只传回界面需要的字段。环境变量、健康检查脚本等保留在服务器。
     const fields = '{"Id":{{json .Id}},"Name":{{json .Name}},"Image":{{json .Image}},"Config":{"Image":{{json .Config.Image}},"Labels":{"com.docker.compose.project":{{json (index .Config.Labels "com.docker.compose.project")}},"com.docker.compose.project.working_dir":{{json (index .Config.Labels "com.docker.compose.project.working_dir")}},"com.docker.compose.project.config_files":{{json (index .Config.Labels "com.docker.compose.project.config_files")}},"com.docker.compose.service":{{json (index .Config.Labels "com.docker.compose.service")}}}},"State":{"Status":{{json .State.Status}},"StartedAt":{{json .State.StartedAt}},"ExitCode":{{json .State.ExitCode}},"Health":{{with index .State "Health"}}{{json .Status}}{{else}}null{{end}}},"HostConfig":{"RestartPolicy":{{json .HostConfig.RestartPolicy}}},"Mounts":{{json .Mounts}},"NetworkSettings":{"Networks":{{json .NetworkSettings.Networks}},"Ports":{{json .NetworkSettings.Ports}}}}';
-    const batch = await dockerExec(transport, ['container', 'inspect', '--format', fields, '--', ...ids.slice(at, at + 50)]);
-    result.push(...lines<Container>(batch.stdout));
+    const requested = ids.slice(at, at + 50);
+    const batch = await transport.exec(dockerCommand(['container', 'inspect', '--format', fields, '--', ...requested]),
+      { timeout: 30000, maxOutput: 8 * 1024 * 1024 });
+    if (batch.code) {
+      const errors = batch.stderr.trim().split(/\r?\n/);
+      if (batch.code === 1 && errors.every((line) => {
+        const missing = /^(?:Error(?: response from daemon)?:\s*)?No such (?:container|object):\s*([a-f0-9]{64})$/i.exec(line.trim())?.[1];
+        return missing !== undefined && requested.includes(missing.toLowerCase());
+      })) throw new StaleContainerList('容器列表在读取期间已变化，请刷新后重试');
+      const reason = batch.code < 0 || batch.code === 255
+        ? '远端连接中断或命令超时' : dockerFailureReason(batch.stderr) || dockerFailureReason(batch.stdout);
+      throw new Error(reason ? '无法读取容器详情。' + reason : '无法读取容器详情，请刷新后重试');
+    }
+    const containers = lines<Container>(batch.stdout);
+    const received = new Set(containers.map((entry) => entry?.Id));
+    if (containers.length !== requested.length || requested.some((id) => !received.has(id))) {
+      throw new Error('容器详情返回不完整，请刷新后重试');
+    }
+    result.push(...containers);
   }
   return result;
 }
 
-export async function readDockerSnapshot(transport: Transport, db: Database, server: Server, linked: ComposeProject[], includeVolumeDates = false) {
+export async function readDockerSnapshot(transport: Transport, db: Database, server: Server, linked: ComposeProject[],
+  { includeVolumeDates = false, retryMissingContainer = false } = {}) {
   const engine = (await dockerExec(transport, ['version', '--format', '{{.Server.Version}}'], {
     message: '无法读取服务器 Docker 版本，请检查 Docker 服务及 SSH 用户权限',
   })).stdout.trim();
   const composeResult = await transport.exec("docker compose version --short", { timeout: 10000 });
   const compose = composeResult.code === 0 ? composeResult.stdout.trim() : '';
-  const containers = await inspectContainers(transport);
+  const containers = await inspectContainerList(transport).catch((error) => {
+    // 只读清单重新列举一次，写操作始终拒绝使用存在竞态的快照。
+    if (retryMissingContainer && error instanceof StaleContainerList) return inspectContainerList(transport);
+    throw error;
+  });
   const images = lines<Image>((await dockerExec(transport, ['image', 'ls', '--no-trunc', '--format', format])).stdout);
   const networks = lines<Network>((await dockerExec(transport, ['network', 'ls', '--no-trunc', '--format', format])).stdout);
   const subnets = new Map<string, string>();

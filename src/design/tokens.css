@@ -57,8 +57,10 @@
     --danger: #dc2626;
     --danger-text: #b91c1c;
     --danger-soft: #fee2e2;
-    --docker-restart-bg: #eab308;
-    --docker-restart-fg: #18181b;
+    --docker-start-bg: #157638;
+    --docker-stop-bg: #c32222;
+    --docker-restart-bg: #916200;
+    --docker-action-fg: #ffffff;
     --chart-1: #0891b2;
     /* 用量页的趋势图和热力图。暂时沿用 chart-1（深色下跟着 chart-1 变）；
        单独留一个变量，以后换用量图配色不牵动额度条等其他用 chart-1 的地方 */

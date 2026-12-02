@@ -230,7 +230,8 @@ export function DockerCleanup({ snapshot, read, onClose, onReview, onVolumes }: 
   return (
     <Modal title="存储与清理" wide onClose={onClose} footer={<>
       <Button variant="neutral" onClick={onClose}>取消</Button>
-      <Button disabled={!selected.length} onClick={() => onReview(selected.map(({ tab, id }) => ({ tab, id })), selected.map(({ name }) => name))}>核对所选</Button>
+      <Button disabled={!selected.length || !!snapshot.registrationWarning}
+        onClick={() => onReview(selected.map(({ tab, id }) => ({ tab, id })), selected.map(({ name }) => name))}>核对所选</Button>
     </>}>
       <div className="docker-modal-stack">
         {Array.isArray(storage) ? <table className="docker-storage-summary">

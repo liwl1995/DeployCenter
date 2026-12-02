@@ -132,7 +132,7 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
   const snapshot = currentId ? result[currentId] : undefined;
   const isProduction = !!server && (snapshot?.production || db.targets.some((target) => target.serverId === currentId && target.production));
   const busy = jobs.some((job) => job.status === 'running');
-  const locked = working || busy || !!error;
+  const locked = working || busy || !!error || !!snapshot?.registrationWarning;
   const activeViewKey = currentId + ':' + page;
   const activeView = view[activeViewKey] || { query: '', filter: '' };
   const setActiveView = (patch: Partial<(typeof view)[string]>) =>
@@ -350,11 +350,8 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
   };
 
   const items = page === 'tools' ? [] : snapshot?.resources[page] || [];
-  const filterCounts = new Map<string, number>();
-  for (const row of items) for (const filter of resourceFilters(page, row)) {
-    filterCounts.set(filter, (filterCounts.get(filter) || 0) + 1);
-  }
-  const activeFilter = filterCounts.has(activeView.filter) ? activeView.filter : '';
+  const availableFilters = new Set(items.flatMap((row) => resourceFilters(page, row)));
+  const activeFilter = availableFilters.has(activeView.filter) ? activeView.filter : '';
   const query = activeView.query.trim().toLowerCase();
   const filtered = items.filter((row) => {
     return (!activeFilter || resourceFilters(page, row).includes(activeFilter)) &&
@@ -441,13 +438,14 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
           {!snapshot && <p className="empty" role="status">{working ? '正在连接服务器并读取 Docker 资源…' : requiresPassword ? '请输入 SSH 登录密码后读取 Docker 资源。' : error ? '检查连接和服务器 Docker 权限后重试。' : '正在准备读取 Docker 资源…'}</p>}
           {allowCredential && !error && <div className="row docker-credential-action"><Button variant="neutral" size="compact" onClick={() => open({ kind: 'credential' })}><KeyRound size={14} />输入 SSH 凭据</Button></div>}
           {snapshot && <>
+            {snapshot.registrationWarning && <p className="warning" role="alert">{snapshot.registrationWarning}</p>}
             <div className="row spread wrap docker-toolbar">
               <div className="row wrap">
                 <label className="search-box"><Search size={15} /><input type="search" aria-label={'搜索' + (dockerTabs.find((item) => item.value === page)?.label || '资源')}
                   placeholder={'搜索' + (dockerTabs.find((item) => item.value === page)?.label || '资源')}
                   value={activeView.query} onChange={(e) => setActiveView({ query: e.target.value })} /></label>
                 <select value={activeFilter} aria-label="筛选状态" onChange={(e) => setActiveView({ filter: e.target.value })}>
-                  <option value="">全部 {items.length}</option>{[...filterCounts].map(([state, count]) => <option value={state} key={state}>{state} {count}</option>)}
+                  <option value="">全部</option>{[...availableFilters].map((state) => <option key={state} value={state}>{state}</option>)}
                 </select>
                 {page === 'containers' && <label className="row docker-group-option"><input type="checkbox" checked={!!activeView.grouped}
                   onChange={(e) => setActiveView({ grouped: e.target.checked })} />按项目分组</label>}

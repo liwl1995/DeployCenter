@@ -37,6 +37,7 @@ export type DockerSnapshot = {
   engine: string;
   compose: string;
   production: boolean;
+  registrationWarning?: string;
   resources: Record<DockerTab, DockerRow[]>;
 };
 

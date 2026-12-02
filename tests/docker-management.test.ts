@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -83,6 +83,84 @@ describe('容器管理命令', () => {
       /^Docker 操作失败，请核对资源状态和服务器权限。当前 SSH 用户没有所需的服务器或 Docker 权限$/,
     );
   });
+
+  it('只读刷新只在 inspect 确认可见容器消失时重新列举一次，写操作终止预检', async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'deploy-docker-race-'));
+    const db = seed();
+    db.targets = [];
+    const server = db.servers[0];
+    const gone = 'a'.repeat(64), current = 'b'.repeat(64);
+    const currentDetails = JSON.stringify({ Id: current, Name: '/still-running', Image: 'sha256:fixture' });
+    let lists = 0;
+    let failure = 'Error: No such object: ' + gone;
+    const exec = vi.fn(async (command: string) => {
+      if (command.startsWith("docker 'container' 'ls'")) {
+        return { code: 0, stdout: ++lists === 1 ? gone + '\n' + current : current, stderr: '' };
+      }
+      if (command.startsWith("docker 'container' 'inspect'")) {
+        const missing = command.endsWith("'" + gone + "' '" + current + "'");
+        return { code: missing ? 1 : 0, stdout: currentDetails, stderr: missing ? failure : '' };
+      }
+      return { code: 0, stdout: '', stderr: '' };
+    });
+    const transport = { connect: vi.fn(), exec, close: vi.fn() } as unknown as Transport;
+    const manager = new DockerManagement(dir, async () => ({ transport }), async () => undefined, () => undefined);
+    try {
+      const result = await manager.read(db, server, '', { kind: 'list' });
+      expect(result.kind === 'list' && result.snapshot.resources.containers.map((row) => row.id)).toEqual([current]);
+      expect(lists).toBe(2);
+      lists = 0;
+      manager.start(db, server, '', { kind: 'network-create', name: 'fixture' }, '');
+      await vi.waitFor(() => expect(manager.listJobs()[0].status).toBe('failed'));
+      expect(manager.listJobs()[0].lines.at(-1)).toContain('容器列表在读取期间已变化');
+      expect(lists).toBe(1);
+      expect(exec.mock.calls.some(([command]) => command.startsWith("docker 'network' 'create'"))).toBe(false);
+      lists = 0;
+      failure += '\npermission denied';
+      await expect(manager.read(db, server, '', { kind: 'list' })).rejects.toThrow('没有所需的服务器或 Docker 权限');
+      expect(lists).toBe(1);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it.each(['{broken', '{"server":[],"unrelated":[{"name":"project","files":null}]}'])(
+    'Compose 登记损坏时只读降级，保留文件并阻止写入（%s）', async (invalid) => {
+      const dir = await mkdtemp(path.join(tmpdir(), 'deploy-docker-registration-'));
+      const db = seed();
+      db.targets = [];
+      const server = db.servers[0];
+      const exec = vi.fn(async (command: string) => ({
+        code: 0, stderr: '',
+        stdout: command === 'docker compose version --short' ? '2.32.4'
+          : command === 'docker compose ls --all --format json' ? '[{"Name":"remote-project","ConfigFiles":"/srv/compose.yaml"}]' : '',
+      }));
+      const transport = { connect: vi.fn(), exec, close: vi.fn() } as unknown as Transport;
+      const manager = new DockerManagement(dir, async () => ({ transport }), async () => undefined, () => undefined);
+      try {
+        const registrationDir = path.join(dir, 'docker-management');
+        await mkdir(registrationDir);
+        const file = path.join(registrationDir, 'compose.json');
+        await writeFile(file, invalid);
+        const result = await manager.read(db, server, '', { kind: 'list' });
+        expect(result).toMatchObject({ kind: 'list', snapshot: {
+          registrationWarning: expect.stringContaining('容器管理暂时只读'),
+          resources: { compose: [expect.objectContaining({ name: 'remote-project' })] },
+        } });
+        exec.mockClear();
+        manager.start(db, server, '', { kind: 'network-create', name: 'fixture' }, '');
+        await vi.waitFor(() => expect(manager.listJobs()[0].status).toBe('failed'));
+        expect(exec).not.toHaveBeenCalled();
+        expect(await readFile(file, 'utf8')).toBe(invalid);
+        await writeFile(file, '{}');
+        await expect(manager.read(db, server, '', { kind: 'list' })).resolves.toMatchObject({
+          kind: 'list', snapshot: { resources: { compose: [expect.objectContaining({ name: 'remote-project' })] } },
+        });
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
+    },
+  );
 
   it.each([[1, 'pull'], [255, 'pull'], [1, 'push']] as const)(
     '在退出前展示镜像层进度并区分 Docker 失败和 SSH 中断（%i，%s）', async (code, action) => {

@@ -4,6 +4,7 @@ import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { finished, pipeline } from 'node:stream/promises';
 import { stripVTControlCharacters } from 'node:util';
+import { z } from 'zod';
 import type { Database, Server } from '../src/model';
 import { dockerConfirmation, type DockerJob, type DockerRead, type DockerReadResult, type DockerRow, type DockerTab, type DockerWrite } from '../src/docker-management';
 import type { Transport } from './ssh';
@@ -36,6 +37,14 @@ function titleOf(command: DockerWrite) {
 }
 
 class DockerExit extends Error {}
+class ComposeRegistrationsUnavailable extends Error {}
+const registrationPath = z.string().refine((value) => path.posix.isAbsolute(value) && !/[\0\r\n]/.test(value));
+const registrationFile = z.record(z.string(), z.array(z.object({
+  name: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,62}$/),
+  files: z.array(registrationPath).min(1),
+  directory: registrationPath.optional(),
+}).passthrough()).refine((projects) => new Set(projects.map((project) => project.name)).size === projects.length));
+const registrationWarning = '无法读取本机 Compose 登记文件 compose.json。当前仅显示服务器可发现的资源，容器管理暂时只读。请检查数据目录中的登记文件后刷新。';
 const writeTimeout = 10 * 60_000;
 const connectionFailure = '远端连接中断或命令超时';
 function writeFailure(reason?: string) {
@@ -130,17 +139,27 @@ export class DockerManagement {
   private key(server: Server) {
     return JSON.stringify([server.id, server.host, server.port, server.user, server.auth, server.alias, server.sshConfigFile]);
   }
-  private async registrations() {
+  private async registrations(): Promise<Record<string, ComposeProject[]>> {
     try {
-      return JSON.parse(await readFile(this.file, 'utf8')) as Record<string, ComposeProject[]>;
+      return registrationFile.parse(JSON.parse(await readFile(this.file, 'utf8')));
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return {};
-      throw new Error('无法读取本机 Compose 项目列表');
+      throw new ComposeRegistrationsUnavailable(registrationWarning);
     }
   }
-  private async inventory(transport: Transport, db: Database, server: Server, includeVolumeDates = false) {
-    const registered = await this.registrations();
-    return readDockerSnapshot(transport, db, server, registered[this.key(server)] || [], includeVolumeDates);
+  private async inventory(transport: Transport, db: Database, server: Server, mode: 'write' | 'read' | 'list' = 'write') {
+    let warning: string | undefined;
+    const registered = await this.registrations().catch((error) => {
+      if (mode === 'write' || !(error instanceof ComposeRegistrationsUnavailable)) throw error;
+      warning = error.message;
+      return undefined;
+    });
+    const inventory = await readDockerSnapshot(transport, db, server, registered?.[this.key(server)] || [], {
+      includeVolumeDates: mode === 'list',
+      retryMissingContainer: mode !== 'write',
+    });
+    if (warning) inventory.snapshot.registrationWarning = warning;
+    return inventory;
   }
   async read(db: Database, server: Server, supplied: string, request: DockerRead): Promise<DockerReadResult> {
     const session = await this.connect(server, supplied);
@@ -148,7 +167,7 @@ export class DockerManagement {
       await session.transport.connect();
       const redact = (text: string) => session.credential ? text.split(session.credential).join('••••••') : text;
       const t = session.transport;
-      if (request.kind === 'list') return { kind: 'list', snapshot: (await this.inventory(t, db, server, true)).snapshot };
+      if (request.kind === 'list') return { kind: 'list', snapshot: (await this.inventory(t, db, server, 'list')).snapshot };
       if (request.kind === 'storage') {
         // 磁盘统计需要遍历镜像层和数据卷，大仓库可能超过普通只读命令的时限。
         const timeout = 90_000;
@@ -180,7 +199,7 @@ export class DockerManagement {
         return { kind: 'text', text: redact((await dockerExec(t, args, { message: '无法读取运行资源，请确认容器正在运行' })).stdout) };
       }
       if (request.kind === 'compose-config' || request.kind === 'compose-check' || request.kind === 'compose-services') {
-        const inventory = await this.inventory(t, db, server);
+        const inventory = await this.inventory(t, db, server, 'read');
         const project = this.project(inventory, request.id);
         if (request.kind === 'compose-config')
           return { kind: 'config', ...(await readComposeFile(t, project)) };
@@ -235,7 +254,7 @@ export class DockerManagement {
         job.status = 'cancelled';
         job.lines.push('已取消，未执行远端写操作');
       } else {
-        job.status = job.canCancel || error instanceof DockerExit ? 'failed' : 'unknown';
+        job.status = job.canCancel || error instanceof DockerExit || error instanceof ComposeRegistrationsUnavailable ? 'failed' : 'unknown';
         const message = error instanceof Error ? error.message : '操作失败';
         job.lines.push(secret ? message.split(secret).join('••••••') : message);
         if (job.status === 'unknown') job.lines.push('请刷新列表及远端状态后决定下一步');
@@ -318,8 +337,8 @@ export class DockerManagement {
         const project = await findComposeDirectory(t, command.name, command.directory, command.yaml !== undefined);
         await validateCompose(t, project, state.targets, command.yaml);
         return async () => {
-          if (command.yaml !== undefined) await putComposeFile(t, project, command.yaml);
           const entries = await this.registrations();
+          if (command.yaml !== undefined) await putComposeFile(t, project, command.yaml);
           const key = this.key(server);
           entries[key] = [...(entries[key] || []), project];
           await mkdir(path.dirname(this.file), { recursive: true });

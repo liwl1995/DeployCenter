@@ -1491,24 +1491,20 @@ p.code,
 .docker-drawer > footer { border-top: 1px solid var(--line); }
 .docker-drawer-actions { flex-wrap: nowrap; overflow-x: auto; gap: var(--space-1); }
 .docker-drawer-actions button { flex: none; white-space: nowrap; }
-[data-docker-lifecycle='start'] { --docker-action-color: var(--success-text); }
-[data-docker-lifecycle='stop'] { --docker-action-color: var(--danger); }
-[data-docker-lifecycle='restart'] {
-  --docker-action-color: var(--docker-restart-bg);
-  --docker-action-fg: var(--docker-restart-fg);
-}
+[data-docker-lifecycle='start'] { --docker-action-color: var(--docker-start-bg); }
+[data-docker-lifecycle='stop'] { --docker-action-color: var(--docker-stop-bg); }
+[data-docker-lifecycle='restart'] { --docker-action-color: var(--docker-restart-bg); }
 .button[data-docker-lifecycle] {
-  color: var(--docker-action-fg, var(--bg-app));
+  color: var(--docker-action-fg);
   background: var(--docker-action-color);
   border-color: transparent;
 }
 .button[data-docker-lifecycle]:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--docker-action-color) 87%, var(--bg-app));
+  background: color-mix(in srgb, var(--docker-action-color) 92%, var(--docker-action-fg));
 }
 .button[data-docker-lifecycle]:disabled {
   opacity: 1;
-  color: var(--text-2);
-  background: color-mix(in srgb, var(--docker-action-color) 32%, var(--bg-card));
+  background: color-mix(in srgb, var(--docker-action-color) 42%, var(--text-3));
   border-color: transparent;
 }
 .docker-drawer-heading { min-width: 0; }
