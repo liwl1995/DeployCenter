@@ -64,7 +64,8 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
         if (request.kind !== 'run' || request.config.name !== 'preview-fixture' || confirmation !== 'Docker 验收服务器')
           throw new Error('断言容器配置与正式服务器确认');
         job = { id: 'job', server: 'Docker 验收服务器', title: '运行容器 · preview-fixture',
-          status: 'done', started: Date.now(), canCancel: false, lines: ['配置已验证'] };
+          status: 'done', started: Date.now(), canCancel: false,
+          lines: ['资源核对通过，操作已执行，远端状态已返回。', '操作完成'] };
         return job;
       });
       ipcMain.removeHandler('deploy:docker-jobs');
@@ -218,7 +219,29 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
       if (theme === 'light') await page.keyboard.press('Escape');
       else {
         await execute.click();
-        await expect(page.getByRole('dialog', { name: '运行容器 · preview-fixture' })).toContainText('已完成');
+        const task = page.getByRole('dialog', { name: '运行容器 · preview-fixture' });
+        await expect(task).toContainText('已完成');
+        const checkTaskLogLayout = async () => {
+          await expect.poll(() => task.evaluate((dialog) => {
+            const body = dialog.querySelector('.docker-log-body')!.getBoundingClientRect();
+            const viewport = dialog.querySelector('.log-viewport')!.getBoundingClientRect();
+            return {
+              fillsWidth: Math.abs(body.width - viewport.width) <= 1,
+              fitsHeight: viewport.bottom <= body.bottom + 1,
+            };
+          })).toEqual({ fillsWidth: true, fitsHeight: true });
+          await expect(task.getByText('操作完成', { exact: true })).toBeInViewport();
+          await expect(task.getByRole('button', { name: '关闭', exact: true })).toBeInViewport();
+        };
+        await checkTaskLogLayout();
+        await app.evaluate(({ BrowserWindow }) => {
+          const window = BrowserWindow.getAllWindows()[0];
+          window.webContents.setZoomFactor(1);
+          window.setContentSize(1000, 650);
+        });
+        await expectViewport(page, 1000, 650);
+        await checkTaskLogLayout();
+        await page.screenshot({ path: info.outputPath('container-task-log.png') });
       }
     }
   } finally {

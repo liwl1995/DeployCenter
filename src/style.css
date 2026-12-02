@@ -1446,6 +1446,14 @@ p.code,
   border-radius: var(--radius-control);
 }
 .docker-log-body { height: min(360px, 44vh); display: flex; min-width: 0; }
+.docker-log-body > .log-viewer {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.docker-log-body .log-viewport { flex: 1; height: auto; }
 .docker-task-row { padding-block: var(--space-2); border-bottom: 1px solid var(--line); }
 .docker-cleanup-group label { padding-top: var(--space-2); overflow-wrap: anywhere; }
 @media (max-width: 960px) {
