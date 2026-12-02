@@ -187,10 +187,16 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
           { id: 'part-running', name: 'part-running', state: '部分运行', tone: 'warn', columns: ['3', '3'], facts: [],
             configFiles: ['/srv/compose.yaml', '/srv/override.yaml'], members: ['container-0'], containerCounts: { running: 2, total: 3 } },
         ],
-        networks: [{ id: 'bridge', name: 'bridge', state: 'bridge', columns: ['172.29.0.0/24', '0'], protected: '系统默认网络', facts: [] }],
+        networks: [
+          { id: 'bridge', name: 'bridge', state: 'bridge', columns: ['172.29.0.0/24', '0'], protected: '系统默认网络', facts: [] },
+          { id: 'fixture-net', name: 'fixture-net', state: 'bridge', columns: ['192.168.128.0/24', '1'],
+            members: ['container-1'], facts: [['子网', '192.168.128.0/24']] },
+        ],
         volumes: [
           { id: 'data', name: 'data', state: 'local', columns: ['未使用', 'local'], protected: '由 Compose 项目管理', facts: [] },
-          { id: 'c'.repeat(64), name: 'c'.repeat(64), state: 'local', columns: ['未使用', 'local'], facts: [] },
+          { id: 'c'.repeat(64), name: 'c'.repeat(64), state: 'local', columns: ['未使用', 'local'], removable: true, facts: [] },
+          { id: 'volume-used', name: 'volume-used', state: 'local', columns: ['使用中', 'local'], members: ['container-1'],
+            lists: [{ label: '引用容器', values: ['fixture-container-1'] }], facts: [] },
         ],
       },
     };
@@ -202,6 +208,7 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
       });
       let job: DockerJob | undefined;
       let automaticReads = 0;
+      let retriedConfig = false;
       const records: DockerJob[] = [
         { id: 'recent-done', server: 'Docker 验收服务器', title: '拉取验收镜像', status: 'done', started: 1, canCancel: false, lines: [] },
         { id: 'recent-unknown', server: 'Docker 验收服务器', title: '验收应用配置', target: 'fixture-stack', status: 'unknown', started: 1, canCancel: false, lines: [] },
@@ -224,7 +231,10 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
         if (request.kind === 'logs') return { kind: 'text', text: request.since === '15m'
           ? '2026-12-02T01:02:04.000000000Z Filtered fixture'
           : '2026-12-02T01:02:03.000000000Z An isolated log line with enough text to check the console width.\n  at fixture.source\n2026-12-02T01:02:03.000000000Z A same-time fixture' };
-        if (request.kind === 'compose-config') return { kind: 'config', yaml: 'services: {}', revision: 'fixture-revision' };
+        if (request.kind === 'compose-config') {
+          if (!retriedConfig) { retriedConfig = true; throw new Error('模拟读取配置失败'); }
+          return { kind: 'config', yaml: 'services: {}', revision: 'fixture-revision' };
+        }
         if (request.kind === 'compose-services') return { kind: 'services', names: ['api'] };
         if (request.kind === 'storage') return { kind: 'storage', rows: [{ name: 'Local Volumes', total: '1', active: '0', size: '1 MB', reclaimable: '1 MB' }] };
         return { kind: 'list', snapshot: fixture };
@@ -413,6 +423,13 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
     await expect(detail.getByText('镜像 ID', { exact: true })).toBeVisible();
     await expect(detail.getByText('bbbbbbbbbbbb…', { exact: true })).toBeVisible();
     await expect(detail.getByText(imageId.slice(7), { exact: true })).toHaveCount(0);
+    await detail.getByRole('button', { name: '运行容器', exact: true }).click();
+    const imageRunForm = page.getByRole('dialog', { name: '运行容器', exact: true });
+    await expect(imageRunForm.getByRole('combobox', { name: '镜像' })).toHaveValue('nginx:alpine');
+    await imageRunForm.getByRole('button', { name: '取消' }).click();
+    await detail.getByRole('button', { name: '更多操作' }).press('Enter');
+    await expect(page.getByRole('menuitem', { name: '删除镜像' })).toHaveAccessibleDescription('镜像仍被容器引用。');
+    await page.keyboard.press('Escape');
     const idField = detail.locator('.docker-detail-id');
     const idBounds = await idField.boundingBox();
     await button('复制镜像 ID').click();
@@ -448,6 +465,9 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
     await button('展开 all-running 详情').click();
     await button('查看配置').click();
     const editableConfig = page.getByRole('dialog', { name: 'Compose 配置 · all-running' });
+    await expect(editableConfig.getByRole('alert')).toContainText('模拟读取配置失败');
+    await expect(editableConfig.getByRole('button', { name: '应用配置', exact: true })).toBeDisabled();
+    await editableConfig.getByRole('button', { name: '重试读取' }).click();
     await editableConfig.getByRole('textbox', { name: '配置文件' }).fill(composeYaml);
     await expect(editableConfig.getByRole('button', { name: '应用配置', exact: true })).toBeDisabled();
     await expect(editableConfig.getByRole('button', { name: '保存配置', exact: true })).toBeEnabled();
@@ -472,6 +492,10 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
       new Set(buttons.map((element) => getComputedStyle(element).backgroundColor)).size)).toBe(3);
     expect(await memberActions.locator('[data-docker-lifecycle]').evaluateAll((buttons) =>
       buttons.map((element) => getComputedStyle(element).color))).toEqual(Array(3).fill('rgb(255, 255, 255)'));
+    await memberActions.getByRole('button', { name: '日志', exact: true }).press('Enter');
+    await expect(page.getByRole('heading', { name: '容器日志 · fixture-container-0' })).toBeVisible();
+    await button('返回列表').press('Enter');
+    await expect(memberActions.getByRole('button', { name: '日志', exact: true })).toBeFocused();
     await page.keyboard.press('Escape');
     await expect(button('应用配置')).toHaveCount(0);
     await button('查看配置').click();
@@ -484,21 +508,41 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
     await composeConfig.getByRole('button', { name: '关闭', exact: true }).last().click();
     await button('关闭资源详情').click();
     await tab('网络').click();
-    await expect.poll(() => page.locator('.docker-identity-line').evaluate((line) => {
+    await expect.poll(() => button('展开 bridge 详情').locator('.docker-identity-line').evaluate((line) => {
       const name = line.querySelector('strong')!.getBoundingClientRect();
       const badge = line.querySelector('small')!.getBoundingClientRect();
       return Math.abs((name.top + name.bottom) - (badge.top + badge.bottom));
     })).toBeLessThanOrEqual(2);
     await button('展开 bridge 详情').click();
-    await expect(page.getByRole('complementary', { name: 'bridge' })).toBeVisible();
+    const bridgeDrawer = page.getByRole('complementary', { name: 'bridge' });
+    await expect(bridgeDrawer.getByRole('button', { name: '连接容器' })).toBeDisabled();
+    await expect(bridgeDrawer.getByRole('button', { name: '连接容器' })).toHaveAccessibleDescription('系统默认网络');
+    await button('展开 fixture-net 详情').press('Enter');
+    const networkDrawer = page.getByRole('complementary', { name: 'fixture-net' });
+    await networkDrawer.getByRole('button', { name: '断开容器' }).click();
+    const disconnect = page.getByRole('dialog', { name: '断开容器' });
+    await expect(disconnect.getByRole('combobox', { name: '容器' }).locator('option').last()).toHaveText('fixture-container-1');
+    await disconnect.getByRole('button', { name: '下一步' }).click();
+    const disconnectReview = page.getByRole('dialog', { name: '确认断开容器' });
+    await expect(disconnectReview.getByText('网络 · fixture-net')).toBeVisible();
+    await expect(disconnectReview.getByRole('button', { name: '确认执行' })).toBeDisabled();
+    await page.keyboard.press('Escape');
     await tab('数据卷').click();
-    await expect(page.getByRole('combobox', { name: '筛选状态' }).locator('option')).toHaveText(['全部', '无引用', '受保护']);
+    const volumeFilter = page.getByRole('combobox', { name: '筛选状态' });
+    await expect(volumeFilter.locator('option')).toHaveText(['全部', '有引用', '无引用', '受保护']);
+    await volumeFilter.selectOption('有引用');
+    await expect(page.getByRole('button', { name: '展开 volume-used 详情' })).toBeVisible();
+    await expect(page.getByRole('button', { name: '展开 data 详情' })).toHaveCount(0);
+    await volumeFilter.selectOption('无引用');
+    await expect(page.getByRole('button', { name: '展开 volume-used 详情' })).toHaveCount(0);
     await expect(page.getByText('Compose 管理', { exact: true })).toBeVisible();
     await button('展开 data 详情').click();
     await expect(page.getByRole('complementary', { name: 'data' })).toBeVisible();
     await button('关闭资源详情').click();
     await button('展开 cccccccccccc… 详情').click();
     const volumeDrawer = page.getByRole('complementary', { name: 'cccccccccccc…' });
+    await expect(volumeDrawer.getByRole('button', { name: '备份到本机' })).toBeDisabled();
+    await expect(volumeDrawer.getByText('请先在镜像页拉取 busybox:1.37。')).toBeVisible();
     await volumeDrawer.getByRole('button', { name: '复制卷名' }).click();
     await expect(page.locator('.toast')).toContainText('已复制');
     await expect(volumeDrawer.getByText('c'.repeat(64), { exact: true })).toHaveCount(0);
@@ -561,6 +605,31 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
       await button('返回列表').press('Enter');
       await expect(drawer.getByRole('button', { name: '查看日志', exact: true })).toBeFocused();
       await page.keyboard.press('Escape');
+      for (const [pageTitle, resource, action] of [
+        ['镜像', 'nginx:alpine', '运行容器'],
+        ['Compose 项目', 'part-running', '查看配置'],
+        ['网络', 'fixture-net', '断开容器'],
+        ['数据卷', 'cccccccccccc…', '备份到本机'],
+      ]) {
+        await tab(pageTitle).click();
+        const resourceTable = page.getByRole('table', { name: pageTitle + '列表' });
+        await expect.poll(() => resourceTable.evaluate((table) => {
+          const scroll = table.closest('.docker-table-wrap')!;
+          const lastCell = table.querySelector('tr > th:last-child')!;
+          return table.scrollWidth <= scroll.clientWidth + 1 &&
+            lastCell.getBoundingClientRect().right <= scroll.getBoundingClientRect().right + 1;
+        })).toBe(true);
+        if (pageTitle === '网络') await expect.poll(() => resourceTable.getByText('192.168.128.0/24', { exact: true })
+          .evaluate((cell) => cell.scrollWidth <= cell.clientWidth)).toBe(true);
+        const rowButton = button('展开 ' + resource + ' 详情');
+        await rowButton.press('Enter');
+        const resourceDrawer = page.getByRole('complementary', { name: resource, exact: true });
+        await expect(resourceDrawer.getByRole('button', { name: action, exact: true })).toBeInViewport({ ratio: 1 });
+        await expect(resourceDrawer.getByRole('button', { name: '更多操作', exact: true })).toBeInViewport({ ratio: 1 });
+        await page.keyboard.press('Escape');
+        await expect(rowButton).toBeFocused();
+      }
+      await tab('容器').click();
       await expect(button('运行容器')).toBeInViewport({ ratio: 1 });
       await button('运行容器').press('Enter');
       const form = page.getByRole('dialog', { name: '运行容器' });

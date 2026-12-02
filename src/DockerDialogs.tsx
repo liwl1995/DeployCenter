@@ -244,21 +244,24 @@ export function DockerComposeEditor({ name, files, read, locked, draft, onClose,
   const [value, setValue] = useState<DockerComposeDraft>(draft ?? { yaml: '', initialYaml: '', revision: '' });
   const { yaml, initialYaml, revision } = value;
   const [pending, setPending] = useState(!manifestOnly && !draft);
+  const [readAttempt, setReadAttempt] = useState(0);
   const [feedback, setFeedback] = useState<{ text: string; error: boolean }>();
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
     // 保留最初读取的版本，返回编辑时不会用新读取的配置覆盖草稿或跳过保存时的版本校验。
     if (manifestOnly || draft) return () => { alive.current = false; };
+    let active = true;
     void read({ kind: 'compose-config', id: name }).then((result) => {
-      if (alive.current && result.kind === 'config') {
+      if (result.kind !== 'config') throw new Error('服务器未返回有效的 Compose 配置。');
+      if (active) {
         setValue({ yaml: result.yaml, initialYaml: result.yaml, revision: result.revision });
       }
     }).catch((error) => {
-      if (alive.current) setFeedback({ text: dockerError(error), error: true });
-    }).finally(() => { if (alive.current) setPending(false); });
-    return () => { alive.current = false; };
-  }, [name, read, manifestOnly, draft]);
+      if (active) setFeedback({ text: dockerError(error), error: true });
+    }).finally(() => { if (active) setPending(false); });
+    return () => { active = false; alive.current = false; };
+  }, [name, read, manifestOnly, draft, readAttempt]);
   const validate = async () => {
     setPending(true);
     try {
@@ -274,7 +277,8 @@ export function DockerComposeEditor({ name, files, read, locked, draft, onClose,
       <Button variant="neutral" onClick={onClose}>关闭</Button>
       <Button variant="neutral" onClick={() => void validate()} disabled={(!revision && !canValidateGroup) || pending}>校验配置</Button>
       {!locked && !manifestOnly && <Button variant={edited ? 'default' : 'neutral'} onClick={() => onSave(value)} disabled={!edited || !yaml.trim() || !revision || pending}>保存配置</Button>}
-      <Button variant={edited ? 'neutral' : 'default'} onClick={() => onApply(revision ? value : undefined)} disabled={locked || edited || pending || files?.length === 0}>应用配置</Button>
+      <Button variant={edited ? 'neutral' : 'default'} onClick={() => onApply(revision ? value : undefined)}
+        disabled={locked || edited || pending || (!revision && !canValidateGroup)}>应用配置</Button>
     </>}>
       <div className="docker-modal-stack">
         {revision && <Field label="配置文件"><textarea className="docker-yaml" rows={15} spellCheck={false} readOnly={locked} value={yaml}
@@ -285,6 +289,11 @@ export function DockerComposeEditor({ name, files, read, locked, draft, onClose,
         </> : <p className="note">未找到服务器上的配置文件。请先关联 Compose 项目目录。</p>)}
         {pending && <p className="note" role="status">正在读取或校验服务器配置…</p>}
         {feedback && <p className={feedback.error ? 'warning' : 'note'} role={feedback.error ? 'alert' : 'status'}>{feedback.text}</p>}
+        {!manifestOnly && !revision && feedback?.error && <div className="row"><Button variant="neutral" size="compact" onClick={() => {
+          setFeedback(undefined);
+          setPending(true);
+          setReadAttempt((previous) => previous + 1);
+        }}>重试读取</Button></div>}
         {edited && <p className="note">请先保存修改，再应用配置。</p>}
       </div>
     </Modal>

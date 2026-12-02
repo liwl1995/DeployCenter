@@ -1455,13 +1455,20 @@ p.code,
   .docker-table[data-resource] .docker-status-column { width: 76px; }
   .docker-table[data-resource] .docker-meta-column { width: 82px; }
   .docker-table[data-resource] .docker-value-column { width: 18%; }
+  .docker-table[data-resource='compose'] .docker-status-column { width: 106px; }
+  .docker-table[data-resource='images'] .docker-meta-column { width: 62px; }
+  .docker-table[data-resource='networks'] .docker-status-column,
+  .docker-table[data-resource='volumes'] .docker-status-column { width: 64px; }
+  .docker-table[data-resource='networks'] .docker-meta-column { width: clamp(98px, 35cqi, 132px); }
+  .docker-table[data-resource='volumes'] .docker-meta-column { width: 70px; }
 }
 @container (max-width: 480px) {
-  /* 窄内容区优先给名称与操作留空间，完整数据仍在行内详情。 */
+  /* 窄内容区给名称与操作留空间，其余信息可在抽屉查看。 */
   .docker-table[data-resource] .docker-value-column { width: 0; }
   .docker-table th:nth-child(4),
   .docker-record > td:nth-child(4) { visibility: hidden; padding-inline: 0; }
   .docker-updated { display: none; }
+  .docker-resource-panel > .docker-drawer { width: min(360px, calc(100% - 48px)); }
 }
 @container (max-width: 360px) {
   .docker-server-status > span { display: none; }
@@ -1490,7 +1497,8 @@ p.code,
 .docker-drawer > header { align-items: flex-start; }
 .docker-drawer > footer { border-top: 1px solid var(--line); }
 .docker-drawer-actions { flex-wrap: nowrap; overflow-x: auto; gap: var(--space-1); }
-.docker-drawer-actions button { flex: none; white-space: nowrap; }
+.docker-drawer-actions > * { flex: none; }
+.docker-drawer-actions button { white-space: nowrap; }
 [data-docker-lifecycle='start'] { --docker-action-color: var(--docker-start-bg); }
 [data-docker-lifecycle='stop'] { --docker-action-color: var(--docker-stop-bg); }
 [data-docker-lifecycle='restart'] { --docker-action-color: var(--docker-restart-bg); }

@@ -109,7 +109,13 @@ it.skipIf(process.platform !== 'win32' || !distro)(
       const snapshot = await read();
       const row = snapshot.resources.containers.find((entry) => entry.name === container)!;
       expect(row).toMatchObject({ running: true, protected: undefined, startedAt: expect.any(String), exitCode: 0 });
-      expect(snapshot.resources.volumes.find((entry) => entry.name === source)?.createdAt).toBeTruthy();
+      expect(snapshot.resources.volumes.find((entry) => entry.name === source)).toMatchObject({
+        createdAt: expect.any(String), members: [row.id], removable: false, columns: ['使用中', 'local'],
+        lists: [{ label: '引用容器', values: [container] }],
+      });
+      expect(snapshot.resources.volumes.find((entry) => entry.name === target)).toMatchObject({
+        members: [], removable: true, columns: ['未使用', 'local'],
+      });
       const storage = await manager.read(db, server, 'docker-fixture', { kind: 'storage' });
       expect(storage).toMatchObject({ kind: 'storage', rows: expect.arrayContaining([expect.objectContaining({ name: 'Local Volumes' })]) });
       const logs = await manager.read(db, server, 'docker-fixture', { kind: 'logs', id: row.id, since: '15m' });

@@ -202,13 +202,15 @@ export async function readDockerSnapshot(transport: Transport, db: Database, ser
     };
   });
   const resourceVolumes = volumes.map((volume): DockerRow => {
-    const members = containers.filter((item) => item.Mounts?.some((mount) => mount.Type === 'volume' && mount.Name === volume.Name)).map(containerName);
+    const consumers = containers.filter((item) => item.Mounts?.some((mount) => mount.Type === 'volume' && mount.Name === volume.Name));
+    const members = consumers.map((item) => item.Id);
+    const names = consumers.map(containerName);
     const owned = volume.Labels?.includes('com.docker.compose.project=') === true;
     return {
       id: volume.Name, name: volume.Name, createdAt: volumeDates.get(volume.Name), state: volume.Driver, columns: [members.length ? '使用中' : '未使用', volume.Scope || '—'],
-      removable: !owned && !members.length, protected: owned ? '由 Compose 项目管理' : undefined,
-      lists: [{ label: '引用容器', values: members }],
-      facts: [['驱动', volume.Driver], ['引用容器', members.join('、') || '—']],
+      removable: !owned && !members.length, protected: owned ? '由 Compose 项目管理' : undefined, members,
+      lists: [{ label: '引用容器', values: names }],
+      facts: [['驱动', volume.Driver], ['引用容器', names.join('、') || '—']],
     };
   });
   const snapshot: DockerSnapshot = {
