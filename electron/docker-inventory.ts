@@ -8,7 +8,7 @@ type Container = {
   Name: string;
   Image: string;
   Config?: { Image?: string; Labels?: Record<string, string> };
-  State?: { Status?: string };
+  State?: { Status?: string; StartedAt?: string; ExitCode?: number; Health?: string };
   HostConfig?: { RestartPolicy?: { Name?: string } };
   Mounts?: { Type: string; Name?: string; Source: string; Destination: string; RW?: boolean }[];
   NetworkSettings?: {
@@ -53,14 +53,14 @@ export async function inspectContainers(transport: Transport) {
   const result: Container[] = [];
   for (let at = 0; at < ids.length; at += 50) {
     // 只传回界面需要的字段。环境变量、健康检查脚本等保留在服务器。
-    const fields = '{"Id":{{json .Id}},"Name":{{json .Name}},"Image":{{json .Image}},"Config":{"Image":{{json .Config.Image}},"Labels":{"com.docker.compose.project":{{json (index .Config.Labels "com.docker.compose.project")}},"com.docker.compose.project.working_dir":{{json (index .Config.Labels "com.docker.compose.project.working_dir")}},"com.docker.compose.project.config_files":{{json (index .Config.Labels "com.docker.compose.project.config_files")}},"com.docker.compose.service":{{json (index .Config.Labels "com.docker.compose.service")}}}},"State":{"Status":{{json .State.Status}}},"HostConfig":{"RestartPolicy":{{json .HostConfig.RestartPolicy}}},"Mounts":{{json .Mounts}},"NetworkSettings":{"Networks":{{json .NetworkSettings.Networks}},"Ports":{{json .NetworkSettings.Ports}}}}';
+    const fields = '{"Id":{{json .Id}},"Name":{{json .Name}},"Image":{{json .Image}},"Config":{"Image":{{json .Config.Image}},"Labels":{"com.docker.compose.project":{{json (index .Config.Labels "com.docker.compose.project")}},"com.docker.compose.project.working_dir":{{json (index .Config.Labels "com.docker.compose.project.working_dir")}},"com.docker.compose.project.config_files":{{json (index .Config.Labels "com.docker.compose.project.config_files")}},"com.docker.compose.service":{{json (index .Config.Labels "com.docker.compose.service")}}}},"State":{"Status":{{json .State.Status}},"StartedAt":{{json .State.StartedAt}},"ExitCode":{{json .State.ExitCode}},"Health":{{with index .State "Health"}}{{json .Status}}{{else}}null{{end}}},"HostConfig":{"RestartPolicy":{{json .HostConfig.RestartPolicy}}},"Mounts":{{json .Mounts}},"NetworkSettings":{"Networks":{{json .NetworkSettings.Networks}},"Ports":{{json .NetworkSettings.Ports}}}}';
     const batch = await dockerExec(transport, ['container', 'inspect', '--format', fields, '--', ...ids.slice(at, at + 50)]);
     result.push(...lines<Container>(batch.stdout));
   }
   return result;
 }
 
-export async function readDockerSnapshot(transport: Transport, db: Database, server: Server, linked: ComposeProject[]) {
+export async function readDockerSnapshot(transport: Transport, db: Database, server: Server, linked: ComposeProject[], includeVolumeDates = false) {
   const engine = (await dockerExec(transport, ['version', '--format', '{{.Server.Version}}'], {
     message: '无法读取服务器 Docker 版本，请检查 Docker 服务及 SSH 用户权限',
   })).stdout.trim();
@@ -78,6 +78,14 @@ export async function readDockerSnapshot(transport: Transport, db: Database, ser
       subnets.set(row.id, row.config?.map((item) => item.Subnet).filter(Boolean).join('、') || '—');
   }
   const volumes = lines<Volume>((await dockerExec(transport, ['volume', 'ls', '--format', format])).stdout);
+  const volumeDates = new Map<string, string>();
+  for (let at = 0; includeVolumeDates && at < volumes.length; at += 50) {
+    const batch = await transport.exec(dockerCommand(['volume', 'inspect', '--format', '{"name":{{json .Name}},"date":{{json .CreatedAt}}}',
+      '--', ...volumes.slice(at, at + 50).map((volume) => volume.Name)]), { timeout: 10000 });
+    for (const row of lines<{ name: string; date?: string }>(batch.stdout)) {
+      if (row.date) volumeDates.set(row.name, row.date);
+    }
+  }
   const targets = protectedTargetNames(db, server);
   const projects = new Map(linked.map((entry) => [entry.name, entry]));
   if (compose) {
@@ -111,8 +119,9 @@ export async function readDockerSnapshot(transport: Transport, db: Database, ser
     const ports = bindings.join('、') || '—';
     const owned = protectedContainer(item, targets);
     return {
-      id: item.Id, name, subtitle: item.Config?.Image || item.Image.slice(0, 19), state, running, project,
-      tone: running ? 'good' : state === '已暂停' || state === '重启中' ? 'warn' : state === '异常退出' ? 'bad' : undefined,
+      id: item.Id, name, subtitle: item.Config?.Image || item.Image.slice(0, 19), state, running, project, service: label(item, 'service') || undefined,
+      startedAt: item.State?.StartedAt, exitCode: item.State?.ExitCode, health: item.State?.Health || undefined,
+      tone: item.State?.Health === 'unhealthy' ? 'bad' : running ? 'good' : state === '已暂停' || state === '重启中' ? 'warn' : state === '异常退出' ? 'bad' : undefined,
       columns: [owned ? '部署目标' : project ? 'Compose' : '独立容器', ports],
       ports: bindings,
       mounts: (item.Mounts || []).map((mount) => ({ source: mount.Name || mount.Source, destination: mount.Destination, type: mount.Type, readonly: mount.RW === false })),
@@ -143,7 +152,7 @@ export async function readDockerSnapshot(transport: Transport, db: Database, ser
       .map((item) => label(item, 'service')).filter((service): service is string => !!service));
     const active = members.filter((item) => item.running).length;
     return {
-      id: project.name, name: project.name, subtitle: project.directory || project.files[0],
+      id: project.name, name: project.name, subtitle: project.directory || project.files[0], configFiles: project.files,
       state: active ? (active === members.length ? '运行中' : '部分运行') : members.length ? '已停止' : '未创建',
       tone: active ? (active === members.length ? 'good' : 'warn') : undefined,
       columns: [services.size ? String(services.size) : '—', String(members.length)],
@@ -171,7 +180,7 @@ export async function readDockerSnapshot(transport: Transport, db: Database, ser
     const members = containers.filter((item) => item.Mounts?.some((mount) => mount.Type === 'volume' && mount.Name === volume.Name)).map(containerName);
     const owned = volume.Labels?.includes('com.docker.compose.project=') === true;
     return {
-      id: volume.Name, name: volume.Name, state: volume.Driver, columns: [members.length ? '使用中' : '未使用', volume.Scope || '—'],
+      id: volume.Name, name: volume.Name, createdAt: volumeDates.get(volume.Name), state: volume.Driver, columns: [members.length ? '使用中' : '未使用', volume.Scope || '—'],
       removable: !owned && !members.length, protected: owned ? '由 Compose 项目管理' : undefined,
       lists: [{ label: '引用容器', values: members }],
       facts: [['驱动', volume.Driver], ['引用容器', members.join('、') || '—']],

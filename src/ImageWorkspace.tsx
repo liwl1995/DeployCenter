@@ -6,6 +6,7 @@ import { PageTabs } from './design/ui/page-tabs';
 import { SegmentedControl } from './design/ui/segmented-control';
 import { BuildArtifactChoice } from './BuildArtifactChoice';
 import { CompactStatus, historyDay, type CompactTone } from './compact-list';
+import { imageIdValue } from './docker-management';
 import {
   type ImageBuild,
   type ImageCheck,
@@ -75,6 +76,9 @@ export function ImageWorkspace({
   embedded = false,
   importServer,
   importSignal,
+  jobsSignal,
+  onBackToImages,
+  onOpenDockerJobs,
 }: {
   api: DesktopAPI;
   db: Database;
@@ -85,6 +89,9 @@ export function ImageWorkspace({
   embedded?: boolean;
   importServer?: string;
   importSignal?: number;
+  jobsSignal?: number;
+  onBackToImages?: () => void;
+  onOpenDockerJobs?: () => void;
 }) {
   const [page, setPage] = useState<ImageTab>(importServer ? 'import' : 'build');
   const [packageFilter, setPackageFilter] = useState<PackageFilter>('running');
@@ -108,6 +115,12 @@ export function ImageWorkspace({
     setTaskId('');
     setPage('import');
   }, [importSignal]);
+  useEffect(() => {
+    if (!jobsSignal) return;
+    setTaskId('');
+    setPackageFilter('all');
+    setPage('packages');
+  }, [jobsSignal]);
   const record = (job: ImageJob) => {
     setJobs((previous) =>
       [job, ...(previous || []).filter((item) => item.id !== job.id)].sort(
@@ -191,7 +204,7 @@ export function ImageWorkspace({
       ) : (
         <>
           <PageTabs<ImageTab>
-            className="service-workspace-tabs"
+            className={embedded ? 'service-workspace-tabs image-tool-tabs' : 'service-workspace-tabs'}
             size={embedded ? 'sm' : undefined}
             aria-label="镜像工具"
             value={page}
@@ -199,7 +212,11 @@ export function ImageWorkspace({
             items={[...tabs]}
             idPrefix={tabsId}
             controls={(value) => tabsId + '-panel-' + value}
-            trailing={embedded ? actions : undefined}
+            trailing={embedded ? <>
+              {page === 'import' && onBackToImages && <Button variant="quiet" size="compact" onClick={onBackToImages}>返回镜像</Button>}
+              {page === 'packages' && onOpenDockerJobs && <Button variant="quiet" size="compact" onClick={onOpenDockerJobs}>容器任务记录</Button>}
+              {actions}
+            </> : undefined}
           />
           {error && (
             <div className="image-list-error warning row spread" role="alert">
@@ -431,22 +448,15 @@ function BuildImageForm({
       }}
     >
       <div className="image-content image-config">
-        <div className="card-head">
-          <h2>构建配置</h2>
-        </div>
         <div className="form-grid">
-          <Field label="服务">
-            <select value={service.id} onChange={(event) => selectService(event.target.value)}>
-              {services.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.name}
-                </option>
-              ))}
-            </select>
-          </Field>
-          <div className="field">
-            <span className="field-label">构建环境</span>
-            <div className="row wrap">
+          <div className="image-build-context wide">
+            <Field label="服务">
+              <select value={service.id} onChange={(event) => selectService(event.target.value)}>
+                {services.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+              </select>
+            </Field>
+            <div className="field">
+              <span className="field-label">构建环境</span>
               <SegmentedControl
                 aria-label="构建环境"
                 size="sm"
@@ -461,36 +471,29 @@ function BuildImageForm({
                   { value: 'windows', label: 'Windows Docker', disabled: checking },
                 ]}
               />
-              <Button
-                type="button"
-                variant="neutral"
-                size="compact"
-                disabled={!ready || checking}
-                onClick={() => void checkEngine()}
-              >
-                {checking ? '检测中…' : '检测环境'}
-              </Button>
             </div>
+            <div className="image-build-distro" data-inactive={engine !== 'wsl'} inert={engine !== 'wsl'}>
+              <Field label="WSL 发行版">
+                <select
+                  value={distro}
+                  disabled={engine !== 'wsl' || checking || !distributions?.length}
+                  onChange={(event) => {
+                    setDistro(event.target.value);
+                    setEngineResult('');
+                  }}
+                >
+                  {!distributions?.length && (
+                    <option value="">{distributions ? '暂无发行版' : '正在读取发行版…'}</option>
+                  )}
+                  {distributions?.map((value) => <option key={value}>{value}</option>)}
+                </select>
+              </Field>
+            </div>
+            <Button type="button" variant="neutral" size="compact" disabled={!ready || checking} onClick={() => void checkEngine()}>
+              {checking ? '检测中…' : '检测环境'}
+            </Button>
           </div>
-          {engine === 'wsl' && (
-            <Field label="WSL 发行版" hint={wslError || undefined}>
-              <select
-                value={distro}
-                disabled={checking || !distributions?.length}
-                onChange={(event) => {
-                  setDistro(event.target.value);
-                  setEngineResult('');
-                }}
-              >
-                {!distributions?.length && (
-                  <option value="">{distributions ? '暂无发行版' : '正在读取发行版…'}</option>
-                )}
-                {distributions?.map((value) => (
-                  <option key={value}>{value}</option>
-                ))}
-              </select>
-            </Field>
-          )}
+          {wslError && <p className="note wide image-build-wsl-error" data-inactive={engine !== 'wsl'}>{wslError}</p>}
           {engineResult && (
             <p className="note wide" role="status">
               {engineResult}
@@ -1150,7 +1153,7 @@ function ImportImageForm({
             </Field>
           ) : (
             <Field label="镜像包" hint="支持由 Docker 导出的单平台 .tar 和 .tar.gz。">
-              <PathInput
+              {file ? <PathInput
                 browseOnly
                 label="镜像包"
                 kind="image-archive"
@@ -1160,7 +1163,9 @@ function ImportImageForm({
                   clearCheck();
                 }}
                 onError={(error) => setError(message(error))}
-              />
+              /> : <Button type="button" size="compact" aria-label="选择镜像包" onClick={() => void api.choose('image-archive').then((path) => {
+                if (path) { setFile(path); clearCheck(); }
+              }).catch((reason) => setError(message(reason)))}>选择镜像包</Button>}
             </Field>
           )}
           <Field label="服务器">
@@ -1346,7 +1351,7 @@ function ImportImageForm({
               )}
               <ImageTaskLogs key={task.id} api={api} job={task} followLogs={followLogs} />
               {task.status === 'success' && task.remoteImageId && (
-                <p className="note path">镜像 ID {task.remoteImageId}</p>
+                <p className="note path">{imageIdValue(task.remoteImageId)}</p>
               )}
             </div>
           )}

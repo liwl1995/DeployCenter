@@ -4,7 +4,7 @@ import { AppPageHeader } from './design/shell/AppPageHeader';
 import { Button } from './design/ui/button';
 import { Field, Modal } from './ui';
 import { VirtualLogs } from './LogViewer';
-import type { DockerRead, DockerReadResult, DockerSnapshot, DockerWrite } from './docker-management';
+import { imageIdValue, type DockerRead, type DockerReadResult, type DockerSnapshot, type DockerStorageRow, type DockerWrite } from './docker-management';
 
 export const dockerError = (error: unknown) =>
   (error instanceof Error ? error.message : String(error)).replace(/^Error invoking remote method '[^']+': (?:Error:\s*)?/, '');
@@ -140,69 +140,90 @@ export function DockerLogWorkspace({ name, server, request, read, followLogs, on
   </section>;
 }
 
-export function DockerComposeEditor({ name, read, locked, onClose, onSave }: {
+export function DockerComposeEditor({ name, files, read, locked, onClose, onSave, onApply }: {
   name: string;
+  files?: string[];
   read: DockerReadFn;
   locked: boolean;
   onClose: () => void;
   onSave: (yaml: string, revision: string) => void;
+  onApply: () => void;
 }) {
+  const manifestOnly = files !== undefined && files.length !== 1;
+  const canValidateGroup = manifestOnly && !!files.length;
   const [yaml, setYaml] = useState('');
+  const [initialYaml, setInitialYaml] = useState('');
   const [revision, setRevision] = useState('');
-  const [pending, setPending] = useState(true);
+  const [pending, setPending] = useState(!manifestOnly);
   const [feedback, setFeedback] = useState<{ text: string; error: boolean }>();
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
+    if (manifestOnly) return () => { alive.current = false; };
     void read({ kind: 'compose-config', id: name }).then((result) => {
-      if (alive.current && result.kind === 'config') { setYaml(result.yaml); setRevision(result.revision); }
+      if (alive.current && result.kind === 'config') {
+        setYaml(result.yaml);
+        setInitialYaml(result.yaml);
+        setRevision(result.revision);
+      }
     }).catch((error) => {
       if (alive.current) setFeedback({ text: dockerError(error), error: true });
     }).finally(() => { if (alive.current) setPending(false); });
     return () => { alive.current = false; };
-  }, [name, read]);
+  }, [name, read, manifestOnly]);
   const validate = async () => {
     setPending(true);
     try {
-      const result = await read({ kind: 'compose-check', id: name, yaml });
+      const result = await read({ kind: 'compose-check', id: name, yaml: revision ? yaml : undefined });
       if (alive.current && result.kind === 'text') setFeedback({ text: result.text, error: false });
     } catch (error) {
       if (alive.current) setFeedback({ text: dockerError(error), error: true });
     } finally { if (alive.current) setPending(false); }
   };
+  const edited = yaml !== initialYaml;
   return (
     <Modal title={'Compose 配置 · ' + name} wide onClose={onClose} footer={<>
       <Button variant="neutral" onClick={onClose}>关闭</Button>
-      <Button variant="neutral" onClick={() => void validate()} disabled={!revision || pending}>校验配置</Button>
-      {!locked && <Button onClick={() => onSave(yaml, revision)} disabled={!yaml.trim() || !revision || pending}>保存配置</Button>}
+      <Button variant="neutral" onClick={() => void validate()} disabled={(!revision && !canValidateGroup) || pending}>校验配置</Button>
+      {!locked && !manifestOnly && <Button variant={edited ? 'default' : 'neutral'} onClick={() => onSave(yaml, revision)} disabled={!edited || !yaml.trim() || !revision || pending}>保存配置</Button>}
+      <Button variant={edited ? 'neutral' : 'default'} onClick={onApply} disabled={locked || edited || pending || files?.length === 0}>应用配置</Button>
     </>}>
       <div className="docker-modal-stack">
         {revision && <Field label="配置文件"><textarea className="docker-yaml" rows={15} spellCheck={false} readOnly={locked} value={yaml} onChange={(e) => { setYaml(e.target.value); setFeedback(undefined); }} /></Field>}
+        {manifestOnly && (files.length ? <>
+          <p className="note">此项目使用多个配置文件，请在服务器上编辑。应用配置会按顺序使用以下文件。</p>
+          <ul className="docker-detail-tags">{files.map((file, index) => <li className="docker-detail-tag path" key={index}>{file}</li>)}</ul>
+        </> : <p className="note">未找到服务器上的配置文件。请先关联 Compose 项目目录。</p>)}
         {pending && <p className="note" role="status">正在读取或校验服务器配置…</p>}
         {feedback && <p className={feedback.error ? 'warning' : 'note'} role={feedback.error ? 'alert' : 'status'}>{feedback.text}</p>}
-        {revision && <p className="note">保存配置后，可单独应用到服务器上的容器。</p>}
+        {edited && <p className="note">请先保存修改，再应用配置。</p>}
       </div>
     </Modal>
   );
 }
 
-export function DockerCleanup({ snapshot, read, onClose, onReview }: {
+const storageLabels: Record<string, string> = { Images: '镜像', Containers: '容器', 'Local Volumes': '本地数据卷', 'Build Cache': '构建缓存' };
+
+export function DockerCleanup({ snapshot, read, onClose, onReview, onVolumes }: {
   snapshot: DockerSnapshot;
   read: DockerReadFn;
   onClose: () => void;
+  onVolumes: () => void;
   onReview: (entries: Extract<DockerWrite, { kind: 'cleanup' }>['entries'], names: string[]) => void;
 }) {
   const [checked, setChecked] = useState(new Set<string>());
-  const [storage, setStorage] = useState('');
+  const [storage, setStorage] = useState<string | DockerStorageRow[]>();
   const [error, setError] = useState('');
   const categories = [['containers', '已停止的独立容器'], ['images', '未引用镜像'], ['networks', '未使用的自定义网络']] as const;
   const groups = categories.map(([tab, label]) => ({ label, rows: snapshot.resources[tab].filter((row) => row.removable)
-    .map((row) => ({ tab, id: row.id, name: row.name, key: tab + ':' + row.id })) }));
+    .map((row) => ({ tab, id: row.id, name: tab === 'images' && row.id.startsWith('sha256:') ? imageIdValue(row.id) : row.name, key: tab + ':' + row.id })) })).filter((group) => group.rows.length);
+  const unusedVolumes = snapshot.resources.volumes.filter((row) => !row.members?.length).length;
   const selected = groups.flatMap((group) => group.rows.filter((row) => checked.has(row.key)));
   useEffect(() => {
     let alive = true;
     void read({ kind: 'storage' }).then((result) => {
       if (alive && result.kind === 'text') setStorage(result.text);
+      else if (alive && result.kind === 'storage') setStorage(result.rows);
     }).catch((reason) => { if (alive) setError(dockerError(reason)); });
     return () => { alive = false; };
   }, [read]);
@@ -212,14 +233,21 @@ export function DockerCleanup({ snapshot, read, onClose, onReview }: {
       <Button disabled={!selected.length} onClick={() => onReview(selected.map(({ tab, id }) => ({ tab, id })), selected.map(({ name }) => name))}>核对所选</Button>
     </>}>
       <div className="docker-modal-stack">
-        {storage && <pre className="docker-command-output">{storage}</pre>}
+        {Array.isArray(storage) ? <table className="docker-storage-summary">
+          <thead><tr>{['类型', '总数', '使用中', '占用', '可回收估算'].map((title) => <th key={title} scope="col">{title}</th>)}</tr></thead>
+          <tbody>{storage.map((row) => <tr key={row.name}><th scope="row">{storageLabels[row.name] || row.name}</th>
+            <td>{row.total}</td><td>{row.active}</td><td>{row.size}</td><td><strong>{row.reclaimable}</strong></td></tr>)}</tbody>
+        </table> : storage && <pre className="docker-command-output">{storage}</pre>}
         {error && <p role="alert" className="warning">{error}</p>}
         {!storage && !error && <p className="note" role="status">正在读取 Docker 存储…</p>}
-        <p className="note">删除容器会丢失可写层中的文件。共享镜像层实际释放的空间以执行结果为准。</p>
+        <p className="note">可回收量由 Docker 估算。删除容器会丢失可写层中的文件。</p>
+        {unusedVolumes > 0 && <div className="row spread wrap"><p className="note">有 {unusedVolumes} 个无引用数据卷。此处的批量清理不包含数据卷。</p>
+          <Button variant="quiet" size="compact" onClick={onVolumes}>查看数据卷</Button></div>}
+        {!groups.length && <p className="note">暂无可清理的容器、镜像或网络。</p>}
         {groups.map((group) => (
           <section key={group.label} className="docker-cleanup-group">
             <h3>{group.label}</h3>
-            {group.rows.length ? group.rows.map((row) => (
+            {group.rows.map((row) => (
               <label className="row" key={row.key}><input type="checkbox" checked={checked.has(row.key)}
                 onChange={(e) => setChecked((previous) => {
                   const next = new Set(previous);
@@ -227,7 +255,7 @@ export function DockerCleanup({ snapshot, read, onClose, onReview }: {
                   else next.delete(row.key);
                   return next;
                 })} />{row.name}</label>
-            )) : <p className="note">无可清理项</p>}
+            ))}
           </section>
         ))}
       </div>

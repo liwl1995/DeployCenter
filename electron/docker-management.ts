@@ -66,9 +66,9 @@ export class DockerManagement {
       throw new Error('无法读取本机 Compose 项目列表');
     }
   }
-  private async inventory(transport: Transport, db: Database, server: Server) {
+  private async inventory(transport: Transport, db: Database, server: Server, includeVolumeDates = false) {
     const registered = await this.registrations();
-    return readDockerSnapshot(transport, db, server, registered[this.key(server)] || []);
+    return readDockerSnapshot(transport, db, server, registered[this.key(server)] || [], includeVolumeDates);
   }
   async read(db: Database, server: Server, supplied: string, request: DockerRead): Promise<DockerReadResult> {
     const session = await this.connect(server, supplied);
@@ -76,9 +76,28 @@ export class DockerManagement {
       await session.transport.connect();
       const redact = (text: string) => session.credential ? text.split(session.credential).join('••••••') : text;
       const t = session.transport;
-      if (request.kind === 'list') return { kind: 'list', snapshot: (await this.inventory(t, db, server)).snapshot };
-      if (request.kind === 'storage')
-        return { kind: 'text', text: (await dockerExec(t, ['system', 'df'])).stdout };
+      if (request.kind === 'list') return { kind: 'list', snapshot: (await this.inventory(t, db, server, true)).snapshot };
+      if (request.kind === 'storage') {
+        // 磁盘统计需要遍历镜像层和数据卷，大仓库可能超过普通只读命令的时限。
+        const timeout = 90_000;
+        const result = await t.exec(dockerCommand(['system', 'df', '--format', 'json']), { timeout });
+        if (result.code < 0 || result.code === 255) throw new Error('Docker 存储统计超时或连接中断，请重试');
+        if (!result.code && result.stdout.trim()) {
+          try {
+            const data = result.stdout.trim();
+            const entries: Record<string, unknown>[] = data.startsWith('[')
+              ? JSON.parse(data)
+              : data.split(/\r?\n/).filter(Boolean).map((line) => JSON.parse(line));
+            if (entries.length && entries.every((entry) => typeof entry?.Type === 'string')) {
+              return { kind: 'storage', rows: entries.map((entry) => ({
+                name: String(entry.Type), total: String(entry.TotalCount ?? entry.Total ?? '—'), active: String(entry.Active ?? '—'),
+                size: String(entry.Size ?? '—'), reclaimable: String(entry.Reclaimable ?? '—'),
+              })) };
+            }
+          } catch { /* 不支持结构化输出的 CLI 继续显示原始统计。 */ }
+        }
+        return { kind: 'text', text: (await dockerExec(t, ['system', 'df'], { timeout })).stdout };
+      }
       if (request.kind === 'logs') {
         const { stdout, stderr } = await dockerExec(t, ['container', 'logs', '--timestamps', '--tail', '300', '--', request.id],
           { message: '无法读取容器日志，请检查容器状态和日志驱动' });
@@ -88,11 +107,15 @@ export class DockerManagement {
         const args = request.kind === 'stats' ? ['container', 'stats', '--no-stream', '--', request.id] : ['container', 'top', request.id, '-eo', 'pid,ppid,user,comm'];
         return { kind: 'text', text: redact((await dockerExec(t, args, { message: '无法读取运行资源，请确认容器正在运行' })).stdout) };
       }
-      if (request.kind === 'compose-config' || request.kind === 'compose-check') {
+      if (request.kind === 'compose-config' || request.kind === 'compose-check' || request.kind === 'compose-services') {
         const inventory = await this.inventory(t, db, server);
         const project = this.project(inventory, request.id);
         if (request.kind === 'compose-config')
           return { kind: 'config', ...(await readComposeFile(t, project)) };
+        if (request.kind === 'compose-services') {
+          const { stdout } = await dockerExec(t, [...composeArgs(project), 'config', '--services'], { message: '无法读取配置中的服务' });
+          return { kind: 'services', names: stdout.trim().split(/\r?\n/).map((name) => name.trim()).filter(Boolean) };
+        }
         const services = await validateCompose(t, project, inventory.targets, request.yaml);
         return { kind: 'text', text: '校验通过\n' + services.join('\n') };
       }

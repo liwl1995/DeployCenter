@@ -79,7 +79,10 @@ it.skipIf(process.platform !== 'win32' || !distro)(
         credential, transport: createTransport(server, { credential, signal, pins: {}, trust: async () => true }),
       }), async () => archive, () => undefined);
       const read = async () => {
-        const result = await manager.read(db, server, 'docker-fixture', { kind: 'list' });
+        stderr = '';
+        const result = await manager.read(db, server, 'docker-fixture', { kind: 'list' }).catch((error: Error) => {
+          throw new Error(error.message + '\n' + stderr.trim(), { cause: error });
+        });
         if (result.kind !== 'list') throw new Error('应返回资源列表');
         return result.snapshot;
       };
@@ -104,7 +107,10 @@ it.skipIf(process.platform !== 'win32' || !distro)(
         .toContain('FIXTURE_VALUE=fixture-value');
       const snapshot = await read();
       const row = snapshot.resources.containers.find((entry) => entry.name === container)!;
-      expect(row).toMatchObject({ running: true, protected: undefined });
+      expect(row).toMatchObject({ running: true, protected: undefined, startedAt: expect.any(String), exitCode: 0 });
+      expect(snapshot.resources.volumes.find((entry) => entry.name === source)?.createdAt).toBeTruthy();
+      const storage = await manager.read(db, server, 'docker-fixture', { kind: 'storage' });
+      expect(storage).toMatchObject({ kind: 'storage', rows: expect.arrayContaining([expect.objectContaining({ name: 'Local Volumes' })]) });
       const logs = await manager.read(db, server, 'docker-fixture', { kind: 'logs', id: row.id });
       expect(logs.kind === 'text' && logs.text).toContain('fixture-value');
       await operation({ kind: 'container', id: row.id, action: 'stop' });
@@ -117,6 +123,8 @@ it.skipIf(process.platform !== 'win32' || !distro)(
       const yaml = 'services:\n  app:\n    image: busybox:1.37\n    network_mode: none\n    command: ["sleep", "60"]\n';
       await operation({ kind: 'compose-register', name: project, directory: root, yaml });
       const configRead = await manager.read(db, server, 'docker-fixture', { kind: 'compose-config', id: project });
+      await expect(manager.read(db, server, 'docker-fixture', { kind: 'compose-services', id: project }))
+        .resolves.toEqual({ kind: 'services', names: ['app'] });
       expect(configRead).toMatchObject({ kind: 'config', yaml });
       if (configRead.kind !== 'config') throw new Error('应返回 Compose 配置');
       await operation({ kind: 'compose', id: project, action: 'save', yaml: yaml.replace('60', '90'), revision: configRead.revision });

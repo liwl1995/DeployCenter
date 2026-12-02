@@ -61,16 +61,16 @@ test('容器管理仅保存验证成功的 SSH 密码，重新进入自动连接
     await expect(page.getByText(/认证失败/)).toBeVisible();
     expect(await saved()).toBe(false);
     await supply(password);
-    await expect(page.getByText('Docker 可用')).toBeVisible();
+    await expect(page.locator('.docker-server-status')).toBeVisible();
     expect(await saved()).toBe(true);
     await expect(button('输入 SSH 凭据')).toHaveCount(0);
     await page.reload();
     await enter();
-    await expect(page.getByText('Docker 可用')).toBeVisible();
+    await expect(page.locator('.docker-server-status')).toBeVisible();
     await expect(button('输入 SSH 凭据')).toHaveCount(0);
-    await expect.poll(() => page.locator('.docker-server').evaluate((row) => {
+    await expect.poll(() => page.locator('.docker-header').evaluate((row) => {
       const select = row.querySelector('select')!.getBoundingClientRect();
-      const action = row.querySelector('.docker-server-actions button')!.getBoundingClientRect();
+      const action = row.querySelector('.docker-jobs-button')!.getBoundingClientRect();
       return Math.abs((select.top + select.bottom) - (action.top + action.bottom));
     })).toBeLessThanOrEqual(2);
   } finally {
@@ -112,16 +112,20 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
           running: true, protected: '由部署目标管理', columns: ['部署目标', portBindings],
           facts: [['容器 ID', containerId], ['端口映射', portBindings]], ports,
           mounts: [{ source: mount, destination: '/app/data', type: 'bind', readonly: true }, { source: 'example_volume', destination: '/app/logs', type: 'volume', readonly: false }],
-        }],
+        }, ...Array.from({ length: 18 }, (_, index) => ({
+          id: 'container-' + index, name: 'fixture-container-' + index, state: '已停止', columns: ['独立容器', '—'] as [string, string], facts: [],
+        }))],
         images: [{
           id: 'nginx:alpine', name: 'nginx:alpine', state: '使用中', columns: ['28 MB', 'sha256:fixture'],
           facts: [['镜像 ID', imageId]], lists: [{ label: '引用容器', values: [containerName] }],
         }],
         compose: [
           { id: 'all-running', name: 'all-running', state: '运行中', tone: 'good', columns: ['3', '3'], facts: [], containerCounts: { running: 3, total: 3 } },
-          { id: 'part-running', name: 'part-running', state: '部分运行', tone: 'warn', columns: ['3', '3'], facts: [], containerCounts: { running: 2, total: 3 } },
+          { id: 'part-running', name: 'part-running', state: '部分运行', tone: 'warn', columns: ['3', '3'], facts: [],
+            configFiles: ['/srv/compose.yaml', '/srv/override.yaml'], containerCounts: { running: 2, total: 3 } },
         ],
-        networks: [{ id: 'bridge', name: 'bridge', state: 'bridge', columns: ['local', '0'], facts: [] }], volumes: [],
+        networks: [{ id: 'bridge', name: 'bridge', state: 'bridge', columns: ['172.29.0.0/24', '0'], protected: '系统默认网络', facts: [] }],
+        volumes: [{ id: 'data', name: 'data', state: 'local', columns: ['未使用', 'local'], protected: '由 Compose 项目管理', facts: [] }],
       },
     };
     await app.evaluate(({ ipcMain }, fixture) => {
@@ -131,6 +135,9 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
       ipcMain.handle('deploy:resolve-alias', () => ({ host: '192.0.2.25', user: 'test', port: 22 }));
       ipcMain.handle('deploy:docker-read', (_event, _server, _secret, request) => {
         if (request.kind === 'logs') return { kind: 'text', text: '2026-12-02T01:02:03.000000000Z An isolated log line with enough text to check the console width.' };
+        if (request.kind === 'compose-config') return { kind: 'config', yaml: 'services: {}', revision: 'fixture-revision' };
+        if (request.kind === 'compose-services') return { kind: 'services', names: ['api'] };
+        if (request.kind === 'storage') return { kind: 'storage', rows: [{ name: 'Local Volumes', total: '1', active: '0', size: '1 MB', reclaimable: '1 MB' }] };
         return { kind: 'list', snapshot: fixture };
       });
       ipcMain.removeHandler('deploy:docker-start');
@@ -161,7 +168,7 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
       await expect(row).toBeVisible();
       await expect.poll(() => row.evaluate((record) => {
         const scroll = record.closest('.docker-table-wrap')!;
-        const identity = record.querySelector('.docker-identity-text > strong')!;
+        const identity = record.querySelector('.docker-identity-line > strong')!;
         const image = record.querySelector('.docker-identity-text > small')!;
         const actions = record.querySelector('.docker-actions')!;
         const bounds = scroll.getBoundingClientRect();
@@ -186,36 +193,46 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
     expect(firstFrame).toEqual({ title: '容器管理', server: true });
     await expect(button('镜像工具')).toHaveCount(0);
     await chooseServer();
-    await expect(page.getByText('Docker 可用')).toBeVisible();
+    await expect(page.getByText('Docker 29.1.3', { exact: true })).toBeVisible();
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1000, 650));
     await expectViewport(page, 1000, 650);
     await checkRowLayout();
+    const tableScroll = page.locator('.docker-table-wrap');
+    await tableScroll.evaluate((scroll) => { scroll.scrollTop = 300; });
+    await expect.poll(() => tableScroll.evaluate((scroll) =>
+      Math.abs(scroll.querySelector('thead th')!.getBoundingClientRect().top - scroll.getBoundingClientRect().top))).toBeLessThanOrEqual(1);
+    await expect(page.getByRole('searchbox', { name: '搜索容器' })).toBeInViewport({ ratio: 1 });
+    await tableScroll.evaluate((scroll) => { scroll.scrollTop = 0; });
     await page.screenshot({ path: info.outputPath('container-management.png') });
+    const tableWidth = () => page.getByRole('table', { name: '容器列表' }).evaluate((table) => table.getBoundingClientRect().width);
+    const widthBeforeDetails = await tableWidth();
+    const more = button(containerName + ' 的更多操作');
+    await more.click();
+    await expect(page.getByRole('menuitem', { name: '停止', exact: true })).toBeDisabled();
+    await page.keyboard.press('Escape');
     await button('展开 ' + containerName + ' 详情').press('Enter');
     await expect(page.getByText('由部署目标管理')).toBeVisible();
-    await expect(button('收起 ' + containerName + ' 详情')).toBeFocused();
-    const detail = page.locator('.docker-detail:visible');
-    await expect(detail.locator('.docker-detail-tags li')).toHaveCount(ports.length);
-    await expect(detail.getByText(mount, { exact: true })).toBeVisible();
-    await expect(detail.getByText(containerId, { exact: true })).toBeHidden();
-    await expect(detail.getByText('aaaaaaaaaaaa', { exact: true })).toBeVisible();
+    await expect(button('关闭资源详情')).toBeFocused();
+    expect(await tableWidth()).toEqual(widthBeforeDetails);
+    await button('展开 fixture-container-0 详情').click();
+    await expect(page.getByRole('complementary', { name: 'fixture-container-0' })).toBeVisible();
+    await button('展开 ' + containerName + ' 详情').click();
+    const drawer = page.getByRole('complementary', { name: containerName });
+    await expect(drawer.locator('.docker-detail-tags li')).toHaveCount(4);
+    await button('查看全部 5 项').click();
+    await expect(drawer.locator('.docker-detail-tags li')).toHaveCount(ports.length);
+    await expect(drawer.getByText(mount, { exact: true })).toBeVisible();
+    await expect(drawer.getByText(containerId, { exact: true })).toBeHidden();
+    await expect(drawer.getByText('aaaaaaaaaaaa', { exact: true })).toBeVisible();
     const idDisclosure = button('查看完整容器 ID');
     await expect(idDisclosure).toHaveText('...');
     await idDisclosure.click();
-    await expect(detail.getByText(containerId, { exact: true })).toBeVisible();
+    await expect(drawer.getByText(containerId, { exact: true })).toBeVisible();
     await button('收起完整容器 ID').click();
-    await expect(detail.getByText(containerId, { exact: true })).toBeHidden();
-    await expect.poll(() => detail.evaluate((row) => {
-      const panel = row.querySelector('td > div')!.getBoundingClientRect();
-      const previous = row.previousElementSibling!.getBoundingClientRect();
-      return Math.max(Math.abs(panel.top - previous.bottom), Math.abs(panel.left - previous.left), Math.abs(panel.right - previous.right));
-    })).toBeLessThanOrEqual(1);
+    await expect(drawer.getByText(containerId, { exact: true })).toBeHidden();
     await page.screenshot({ path: info.outputPath('container-details.png') });
-    const more = button(containerName + ' 的更多操作');
     await expect(button('查看日志 · ' + containerName)).toHaveCount(0);
-    await more.click();
-    await expect(page.getByRole('menuitem', { name: '停止', exact: true })).toBeDisabled();
-    await page.getByRole('menuitem', { name: '查看日志', exact: true }).click();
+    await drawer.getByRole('button', { name: '查看日志', exact: true }).click();
     await expect(page.getByRole('heading', { name: '容器日志 · ' + containerName })).toBeVisible();
     await expect(page.getByRole('dialog')).toHaveCount(0);
     await expect(page.getByText(/An isolated log line/)).toBeVisible();
@@ -225,24 +242,70 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
     })).toBeGreaterThan(0.95);
     await page.screenshot({ path: info.outputPath('container-logs.png') });
     await button('返回列表').click();
-    await expect(detail).toBeVisible();
-    await expect(more).toBeFocused();
+    await expect(drawer).toBeVisible();
+    await expect(drawer.getByRole('button', { name: '查看日志', exact: true })).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(drawer).toBeHidden();
+    await expect(button('展开 ' + containerName + ' 详情')).toBeFocused();
     await tab('容器').press('ArrowRight');
     await expect(tab('镜像')).toBeFocused();
     const imageTable = page.getByRole('table', { name: '镜像列表' });
     await expect(imageTable.getByText('bbbbbbbbbbbb…', { exact: true })).toBeVisible();
     await expect(button('运行容器 · nginx:alpine')).toHaveCount(0);
     await button('展开 nginx:alpine 详情').click();
+    const detail = page.getByRole('complementary', { name: 'nginx:alpine' });
     await expect(detail.getByText(containerName, { exact: true })).toBeVisible();
     await button('查看完整镜像 ID').press('Enter');
-    await expect(detail.getByText(imageId, { exact: true })).toBeVisible();
+    await expect(detail.getByText(imageId.slice(7), { exact: true })).toBeVisible();
+    await expect(detail.getByText(imageId, { exact: true })).toHaveCount(0);
     await tab('Compose 项目').click();
     const composeTable = page.getByRole('table', { name: 'Compose 项目列表' });
     await expect(composeTable.locator('.docker-state-good .docker-state-count')).toHaveText('3/3');
     await expect(composeTable.locator('.docker-state-warn .docker-state-count')).toHaveText('2/3');
+    await button('展开 all-running 详情').click();
+    await button('查看配置').click();
+    const editableConfig = page.getByRole('dialog', { name: 'Compose 配置 · all-running' });
+    await editableConfig.getByRole('textbox', { name: '配置文件' }).fill('services: {app: {image: nginx}}');
+    await expect(editableConfig.getByRole('button', { name: '应用配置', exact: true })).toBeDisabled();
+    await expect(editableConfig.getByRole('button', { name: '保存配置', exact: true })).toBeEnabled();
+    await page.keyboard.press('Escape');
+    await button('展开 part-running 详情').click();
+    await expect.poll(() => page.locator('.docker-drawer-actions').evaluate((footer) => {
+      const top = [...footer.querySelectorAll('button')].map((button) => button.getBoundingClientRect().top);
+      return Math.max(...top) - Math.min(...top);
+    })).toBeLessThanOrEqual(1);
+    await expect(page.getByText('api · 未创建', { exact: true })).toBeVisible();
+    await expect(button('应用配置')).toHaveCount(0);
+    await button('查看配置').click();
+    const composeConfig = page.getByRole('dialog', { name: 'Compose 配置 · part-running' });
+    await expect(composeConfig.getByText('/srv/override.yaml')).toBeVisible();
+    await composeConfig.getByRole('button', { name: '应用配置', exact: true }).click();
+    await expect(page.getByRole('dialog', { name: '应用配置' }).getByRole('button', { name: '确认执行' })).toBeDisabled();
+    await page.keyboard.press('Escape');
+    await button('关闭资源详情').click();
+    await tab('网络').click();
+    await expect.poll(() => page.locator('.docker-identity-line').evaluate((line) => {
+      const name = line.querySelector('strong')!.getBoundingClientRect();
+      const badge = line.querySelector('small')!.getBoundingClientRect();
+      return Math.abs((name.top + name.bottom) - (badge.top + badge.bottom));
+    })).toBeLessThanOrEqual(2);
+    await button('展开 bridge 详情').click();
+    await expect(page.getByRole('complementary', { name: 'bridge' })).toBeVisible();
+    await tab('数据卷').click();
+    await expect(page.getByRole('combobox', { name: '筛选状态' }).locator('option')).toHaveText(['全部 1', '无引用 1', '受保护 1']);
+    await expect(page.getByText('Compose 管理', { exact: true })).toBeVisible();
+    await button('展开 data 详情').click();
+    await expect(page.getByRole('complementary', { name: 'data' })).toBeVisible();
+    await button('关闭资源详情').click();
+    await button('存储与清理').click();
+    await expect(page.getByRole('rowheader', { name: '本地数据卷' })).toBeVisible();
+    await expect(page.getByText('有 1 个无引用数据卷。此处的批量清理不包含数据卷。')).toBeVisible();
+    await button('查看数据卷').click();
     await expect(button('服务与日志 · all-running')).toHaveCount(0);
     await tab('镜像').click();
-    const topLayout = () => page.evaluate(() => ['.docker-server', '.docker-tabs'].map((selector) => {
+    await expect(detail).toBeVisible();
+    await button('关闭资源详情').click();
+    const topLayout = () => page.evaluate(() => ['.docker-header', '.docker-tabs'].map((selector) => {
       const { x, y, width, height } = document.querySelector(selector)!.getBoundingClientRect();
       return [x, y, width, height];
     }));
@@ -250,6 +313,7 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
     await button('导入镜像包').click();
     await expect(tab('镜像工具')).toHaveAttribute('aria-selected', 'true');
     await expect.poll(topLayout).toEqual(beforeTools);
+    await expect(page.getByRole('combobox', { name: '选择服务器', exact: true })).toHaveCount(0);
     await expect(page.getByRole('region', { name: '导入到服务器' }).getByRole('combobox', { name: '服务器', exact: true })).toHaveValue(db.servers[0].id);
 
     for (const [label, theme] of [['浅色', 'light'], ['深色', 'dark']]) {
@@ -270,9 +334,15 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
         await button('展开侧栏').click();
         await expect(page.locator('.service-sidebar')).toHaveAttribute('data-collapsed', 'false');
         await checkRowLayout();
+        await expect(page.getByRole('combobox', { name: '选择服务器' })).toBeInViewport({ ratio: 1 });
+        await expect.poll(() => page.locator('.docker-header').evaluate((header) => {
+          const select = header.querySelector('select')!.getBoundingClientRect();
+          const actions = header.querySelector('.docker-jobs-button')!.getBoundingClientRect();
+          return select.width >= 100 && select.right < actions.left;
+        })).toBe(true);
         await button('展开 ' + containerName + ' 详情').press('Enter');
-        await expect(detail.locator('.docker-detail-tags li')).toHaveCount(ports.length);
-        await button('收起 ' + containerName + ' 详情').press('Enter');
+        await expect(drawer.locator('.docker-detail-tags li')).toHaveCount(4);
+        await page.keyboard.press('Escape');
       }
       await expect(button('运行容器')).toBeInViewport({ ratio: 1 });
       await button('运行容器').press('Enter');

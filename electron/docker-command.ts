@@ -51,6 +51,7 @@ export const dockerReadSchema = z.discriminatedUnion('kind', [
   ...(['logs', 'stats', 'top'] as const).map((kind) => z.object({ kind: z.literal(kind), id: containerId })),
   z.object({ kind: z.literal('compose-config'), id: project }),
   z.object({ kind: z.literal('compose-check'), id: project, yaml: yaml.optional() }),
+  z.object({ kind: z.literal('compose-services'), id: project }),
 ]);
 
 export const dockerWriteSchema = z.discriminatedUnion('kind', [

@@ -7,6 +7,8 @@ export const dockerTabs = [
 ] as const;
 
 export type DockerTab = (typeof dockerTabs)[number]['value'];
+export const imageIdValue = (value: string) => value.replace(/^sha256:/, '');
+
 export type DockerRow = {
   id: string;
   name: string;
@@ -23,7 +25,13 @@ export type DockerRow = {
   members?: string[];
   containerCounts?: { running: number; total: number };
   project?: string;
+  service?: string;
   running?: boolean;
+  health?: string;
+  startedAt?: string;
+  exitCode?: number;
+  createdAt?: string;
+  configFiles?: string[];
 };
 export type DockerSnapshot = {
   engine: string;
@@ -61,12 +69,17 @@ export type DockerWrite =
 export type DockerRead =
   | { kind: 'list' | 'storage' }
   | { kind: 'logs' | 'stats' | 'top'; id: string }
+  | { kind: 'compose-services'; id: string }
   | { kind: 'compose-config' | 'compose-check'; id: string; yaml?: string };
 
 export type DockerReadResult =
   | { kind: 'list'; snapshot: DockerSnapshot; credentialSaved?: boolean }
   | { kind: 'text'; text: string }
+  | { kind: 'storage'; rows: DockerStorageRow[] }
+  | { kind: 'services'; names: string[] }
   | { kind: 'config'; yaml: string; revision: string };
+
+export type DockerStorageRow = { name: string; total: string; active: string; size: string; reclaimable: string };
 
 export type DockerJob = {
   id: string;

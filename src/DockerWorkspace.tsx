@@ -1,12 +1,12 @@
-import { ChevronDown, ChevronRight, Clock3, Container, Database as DatabaseIcon, Layers, Network, Plus, RefreshCw, Search, Server as ServerIcon, Upload } from 'lucide-react';
-import { Fragment, lazy, Suspense, useCallback, useEffect, useId, useRef, useState } from 'react';
+import { Clock3, Container, Database as DatabaseIcon, KeyRound, Layers, Network, Plus, RefreshCw, Search, Upload, X } from 'lucide-react';
+import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { AppPageHeader } from './design/shell/AppPageHeader';
 import { workspaceIcons } from './design/shell/workspace-icons';
 import { Button } from './design/ui/button';
 import { PageTabs } from './design/ui/page-tabs';
 import { DockerActionForm, DockerCleanup, DockerComposeEditor, DockerLogWorkspace, DockerReadModal, dockerError, type TextField } from './DockerDialogs';
 import { DockerPortSummary, DockerResourceDetails, shortDockerId } from './DockerResourceDetails';
-import { dockerConfirmation, dockerTabs, type DockerJob, type DockerRead, type DockerRow, type DockerRun, type DockerSnapshot, type DockerTab, type DockerWrite } from './docker-management';
+import { dockerConfirmation, dockerTabs, imageIdValue, type DockerJob, type DockerRead, type DockerRow, type DockerRun, type DockerSnapshot, type DockerTab, type DockerWrite } from './docker-management';
 import { DockerRunForm } from './DockerRunForm';
 import { MoreMenu, type MenuAction } from './EntityActions';
 import { VirtualLogs } from './LogViewer';
@@ -41,9 +41,40 @@ const statuses: Record<DockerJob['status'], string> = {
 };
 const tabs = [...dockerTabs, { value: 'tools' as const, label: <span className="row"><Layers size={14} />镜像工具</span> }];
 
+const healthLabels: Record<string, string> = { healthy: '健康', unhealthy: '不健康', starting: '健康检查启动中' };
+const resourceFilters = (page: Page, row: DockerRow) => {
+  if (page === 'networks' || page === 'volumes') return [
+    row.members?.length ? '有引用' : '无引用', ...(row.protected ? ['受保护'] : []),
+  ];
+  return page === 'containers' ? [row.state, row.columns[0]] : [row.state];
+};
+const containerOwner = (row: DockerRow) => row.project && row.columns[0] !== '部署目标' ? 'Compose · ' + row.project : row.columns[0];
+const imageTag = (name: string) => name.lastIndexOf(':') > name.lastIndexOf('/') && !name.startsWith('sha256:') ? name.lastIndexOf(':') : -1;
+const nameForImage = (row: DockerRow, page: Page) => page === 'images' && row.id.startsWith('sha256:') ? imageIdValue(row.id) : row.name;
+const lifecycleTone = (label: string) => {
+  if (label.startsWith('启动') || label === '恢复运行') return 'docker-action-start';
+  if (label.startsWith('停止')) return 'docker-action-stop';
+  if (label.startsWith('重启')) return 'docker-action-restart';
+  return undefined;
+};
+const shortPath = (path: string) => path.length > 40 ? path.slice(0, 12) + '…' + path.slice(-27) : path;
+const validTime = (time?: string) => time && !time.startsWith('0001-') ? Date.parse(time) : NaN;
+const dateLabel = (time: string) => Number.isFinite(validTime(time)) ? new Date(time).toLocaleString() : '—';
+function runtimeLabel(row: DockerRow) {
+  const start = validTime(row.startedAt);
+  if (row.running && Number.isFinite(start)) {
+    const minutes = Math.max(0, Math.floor((Date.now() - start) / 60_000));
+    if (minutes >= 1440) return '运行 ' + Math.floor(minutes / 1440) + ' 天';
+    if (minutes >= 60) return '运行 ' + Math.floor(minutes / 60) + ' 小时';
+    return minutes ? '运行 ' + minutes + ' 分钟' : '运行不足 1 分钟';
+  }
+  if (row.exitCode !== undefined && ['已停止', '重启中', '异常退出'].includes(row.state)) return '退出码 ' + row.exitCode;
+  return '';
+}
+
 function runDetails(config: DockerRun): [string, string][] {
   return [
-    ['容器', config.name], ['镜像', config.image], ['网络', config.network], ['重启策略', config.restart],
+    ['容器', config.name], ['镜像', imageIdValue(config.image)], ['网络', config.network], ['重启策略', config.restart],
     ['端口映射', config.ports.map((row) => (row.address ? row.address + ':' : '') + row.host + ' → ' + row.container + '/' + row.protocol).join('、') || '—'],
     ['环境变量', config.env.map((row) => row.key + '=••••••').join('、') || '—'],
     ['挂载', config.mounts.map((row) => row.source + ' → ' + row.target + (row.readonly ? '（只读）' : '（读写）')).join('、') || '—'],
@@ -72,18 +103,25 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
   const [result, setResult] = useState<Record<string, DockerSnapshot>>({});
   const [error, setError] = useState('');
   const [working, setWorking] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [updated, setUpdated] = useState<Record<string, number>>({});
+  const [imageTasksRequest, setImageTasksRequest] = useState(0);
+  const [composeServices, setComposeServices] = useState<{ key: string; names?: string[]; error?: string }>();
   const [jobs, setJobs] = useState<DockerJob[]>([]);
   const [jobOnly, setJobOnly] = useState(false);
   const [dialogError, setDialogError] = useState('');
   const [confirmation, setConfirmation] = useState('');
   const [credentials, setCredentials] = useState('');
   const [aliasAddresses, setAliasAddresses] = useState<Record<string, string>>({});
-  const [view, setView] = useState<Record<string, { query: string; filter: string; expanded?: string }>>({});
+  const [view, setView] = useState<Record<string, { query: string; filter: string; expanded?: string; grouped?: boolean; folded?: string[] }>>({});
   const secrets = useRef(new Map<string, string>());
   const refreshAfterJob = useRef(new Map<string, string>());
   const requestId = useRef(0);
   const [logs, setLogs] = useState<{ name: string; request: DockerRead }>();
-  const resources = useRef<HTMLElement>(null);
+  const resources = useRef<HTMLDivElement>(null);
+  const scrollPositions = useRef(new Map<string, number>());
+  const selectedTrigger = useRef<HTMLButtonElement>(null);
+  const drawerClose = useRef<HTMLButtonElement>(null);
   const logOrigin = useRef<{ scrollTop: number; focus: HTMLElement | null; members?: Extract<Dialog, { kind: 'members' }> }>(undefined);
   const server = db.servers.find((item) => item.id === serverId);
   const currentId = server?.id;
@@ -95,7 +133,12 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
   const locked = working || busy || !!error;
   const activeViewKey = currentId + ':' + page;
   const activeView = view[activeViewKey] || { query: '', filter: '' };
-  const setActiveView = (patch: Partial<typeof activeView>) => setView((previous) => ({ ...previous, [activeViewKey]: { ...activeView, ...patch } }));
+  const setActiveView = (patch: Partial<(typeof view)[string]>) =>
+    setView((previous) => ({ ...previous, [activeViewKey]: { ...(previous[activeViewKey] || { query: '', filter: '' }), ...patch } }));
+  const hasSnapshot = !!snapshot;
+  useLayoutEffect(() => {
+    if (hasSnapshot && resources.current) resources.current.scrollTop = scrollPositions.current.get(activeViewKey) || 0;
+  }, [activeViewKey, hasSnapshot]);
 
   const read = useCallback((request: DockerRead) => {
     if (!currentId) return Promise.reject(new Error('请选择服务器'));
@@ -104,6 +147,7 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
   const load = useCallback(async (target: string, supplied = '') => {
     const sequence = ++requestId.current;
     setWorking(true);
+    setRefreshing(true);
     setError('');
     try {
       const response = await api.dockerRead(target, supplied, { kind: 'list' });
@@ -112,11 +156,23 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
         if (response.credentialSaved) secrets.current.delete(target);
         else if (supplied) secrets.current.set(target, supplied);
         setResult((previous) => ({ ...previous, [target]: response.snapshot }));
+        setUpdated((previous) => ({ ...previous, [target]: Date.now() }));
+        setView((previous) => {
+          let next = previous;
+          for (const { value } of dockerTabs) {
+            const key = target + ':' + value;
+            const filter = previous[key]?.filter;
+            if (filter && !response.snapshot.resources[value].some((row) => resourceFilters(value, row).includes(filter))) {
+              next = { ...next, [key]: { ...previous[key], filter: '' } };
+            }
+          }
+          return next;
+        });
       }
     } catch (reason) {
       if (sequence === requestId.current) setError(dockerError(reason));
     } finally {
-      if (sequence === requestId.current) setWorking(false);
+      if (sequence === requestId.current) { setWorking(false); setRefreshing(false); }
     }
   }, [api, onCredentialSaved]);
   const requiresPassword = auth === 'password' && credentialMode === 'ask' && !!currentId && !secrets.current.has(currentId);
@@ -126,6 +182,7 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
   useEffect(() => {
     setError('');
     setWorking(false);
+    setRefreshing(false);
     if (currentId && (auth !== 'password' || credentialMode === 'windows' || secrets.current.has(currentId)))
       void load(currentId, secrets.current.get(currentId));
     return () => { requestId.current++; };
@@ -227,7 +284,7 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
   const getMenu = (tab: DockerTab, row: DockerRow): MenuAction[] => {
     const protect = !!row.protected || locked;
     const command = (label: string, write: DockerWrite, disabled = locked, message?: string, destructive = false): MenuAction =>
-      ({ label, onClick: () => confirm(label, write, [['资源', row.name]], message), disabled, reason: disabled ? row.protected : undefined, destructive });
+      ({ label, onClick: () => confirm(label, write, [['资源', nameForImage(row, tab)]], message), disabled, reason: disabled ? row.protected : undefined, destructive });
     const label = (name: string, onClick: () => void, disabled = false): MenuAction => ({ label: name, onClick, disabled });
     if (tab === 'containers') {
       const imageId = row.facts.find(([name]) => name === '镜像 ID')?.[1];
@@ -266,7 +323,6 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
       label('查看配置', () => open({ kind: 'config', row })),
       label('校验配置', () => inspect('校验配置 · ' + row.name, { kind: 'compose-check', id: row.id })),
       command('拉取服务镜像', { kind: 'compose', action: 'pull', id: row.id }, protect),
-      command('应用配置', { kind: 'compose', action: 'up', id: row.id }, protect, '可能会创建或重建项目容器。'),
       command('启动已有容器', { kind: 'compose', action: 'start', id: row.id }, protect || !row.members?.length),
       command('停止项目', { kind: 'compose', action: 'stop', id: row.id }, protect || !row.members?.length),
       command('重启项目', { kind: 'compose', action: 'restart', id: row.id }, protect || !row.members?.length),
@@ -292,64 +348,111 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
   };
 
   const items = page === 'tools' ? [] : snapshot?.resources[page] || [];
+  const filterCounts = new Map<string, number>();
+  for (const row of items) for (const filter of resourceFilters(page, row)) {
+    filterCounts.set(filter, (filterCounts.get(filter) || 0) + 1);
+  }
+  const activeFilter = filterCounts.has(activeView.filter) ? activeView.filter : '';
+  const query = activeView.query.trim().toLowerCase();
   const filtered = items.filter((row) => {
-    const query = activeView.query.trim().toLowerCase();
-    return (!activeView.filter || [row.state, ...row.columns].includes(activeView.filter)) &&
-      (!query || [row.name, row.id, row.subtitle || '', ...row.columns].some((part) => part.toLowerCase().includes(query)));
+    return (!activeFilter || resourceFilters(page, row).includes(activeFilter)) &&
+      (!query || [row.name, row.id, row.subtitle || '', row.project || '', ...row.columns].some((part) => part.toLowerCase().includes(query)));
   });
-  const availableFilters = [...new Set(items.flatMap((row) => page === 'containers' ? [row.state, row.columns[0]] : [row.state]))];
+  const selected = filtered.find((row) => row.id === activeView.expanded &&
+    (!activeView.grouped || !activeView.folded?.includes(row.project || '')));
+  const drawerActions = selected && page !== 'tools' ? getMenu(page, selected) : [];
+  const composeId = page === 'compose' && selected?.configFiles?.length ? selected.id : '';
+  const composeKey = currentId + ':' + composeId + ':' + (currentId ? updated[currentId] : 0);
+  useEffect(() => {
+    if (!composeId) return;
+    let active = true;
+    void read({ kind: 'compose-services', id: composeId }).then((result) => {
+      if (active && result.kind === 'services') setComposeServices({ key: composeKey, names: result.names });
+    }).catch((reason) => {
+      if (active) setComposeServices({ key: composeKey, error: dockerError(reason) });
+    });
+    return () => { active = false; };
+  }, [composeId, composeKey, read]);
+  const memberOrder = (project: DockerRow) => (snapshot?.resources.containers || []).filter((row) => project.members?.includes(row.id))
+    .sort((a, b) => Number(!!a.running && a.health !== 'unhealthy') - Number(!!b.running && b.health !== 'unhealthy'));
+  const composeMembers = selected && page === 'compose' ? memberOrder(selected) : [];
+  const selectedServices = composeServices?.key === composeKey ? composeServices : undefined;
+  const missingServices = (selectedServices?.names || []).filter((name) => !composeMembers.some((member) => member.service === name));
+  const closeDrawer = () => {
+    const trigger = selectedTrigger.current;
+    setActiveView({ expanded: undefined });
+    trigger?.focus({ preventScroll: true });
+  };
+  const groups = new Map<string, DockerRow[]>();
+  for (const row of filtered) {
+    const key = page === 'containers' && activeView.grouped ? row.project || '' : '';
+    const group = groups.get(key);
+    if (group) group.push(row);
+    else groups.set(key, [row]);
+  }
+  const version = snapshot ? 'Docker ' + snapshot.engine + (snapshot.compose ? ' · Compose ' + snapshot.compose : '') : '';
+  const lastUpdated = currentId && updated[currentId] ? new Date(updated[currentId]).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
   const activeJob = dialog?.kind === 'jobs' ? jobs.find((job) => job.id === dialog.id) : undefined;
   const proof = dialog?.kind === 'confirm' && server ? dockerConfirmation(dialog.command, server.name, !!isProduction) : '';
   return (<>
     {logs && server && <DockerLogWorkspace name={logs.name} server={server.name} request={logs.request} read={read} followLogs={followLogs} onBack={backFromLogs} />}
-    <section className="docker-workspace" hidden={!!logs && !!server}>
-      <AppPageHeader className="desktop-page-header" title="容器管理" icon={<DockerIcon size={20} strokeWidth={1.5} />} truncateTitle
-        actions={<Button variant="neutral" size="compact" onClick={() => { setJobOnly(false); open({ kind: 'jobs' }); }}><Clock3 size={15} />任务记录{busy ? ' · 执行中' : ''}</Button>} />
-      <div className="row spread docker-server">
-        <div className="row docker-server-context">
-          <div className="row">
-            <label htmlFor={id + '-server'} className="row muted"><ServerIcon size={16} />服务器</label>
-            <select id={id + '-server'} aria-label="选择服务器" value={currentId || ''} disabled={working || !db.servers.length}
+    <section className="docker-workspace" hidden={!!logs && !!server} onKeyDown={(event) => {
+      if (event.key === 'Escape' && !event.defaultPrevented && selected && !dialog) {
+        event.preventDefault();
+        closeDrawer();
+      }
+    }}>
+      <AppPageHeader className="desktop-page-header docker-header" title="容器管理" icon={<DockerIcon size={20} strokeWidth={1.5} />} truncateTitle
+        titleExtra={page !== 'tools' && <div className="row docker-server">
+            <select aria-label="选择服务器" value={currentId || ''} disabled={working || !db.servers.length}
               onChange={(event) => { close(); setLogs(undefined); onServer(event.target.value); }}>
               <option value="">请选择服务器</option>
               {db.servers.map((entry) => <option key={entry.id} value={entry.id}>
                 {entry.auth === 'alias' ? aliasAddresses[entry.id] || entry.alias : entry.host}
               </option>)}
             </select>
-          </div>
-          {snapshot && <div className="row docker-server-status"><span className="docker-state docker-state-good"><i />Docker 可用</span>
-            <small title={'Docker ' + snapshot.engine + (snapshot.compose ? ' · Compose ' + snapshot.compose : '')}>Docker {snapshot.engine}{snapshot.compose && ' · Compose ' + snapshot.compose}</small></div>}
-        </div>
-        {(snapshot || allowCredential) && <div className="row docker-server-actions">
-          {snapshot && <Button variant="ghost" size="compact" onClick={() => open({ kind: 'cleanup' })}><DatabaseIcon size={15} />存储与清理</Button>}
-          {allowCredential && <Button variant="neutral" size="compact" disabled={working} onClick={() => open({ kind: 'credential' })}>输入 SSH 凭据</Button>}
+            {snapshot && <small className={'docker-state docker-server-status ' + (error ? 'docker-state-warn' : 'docker-state-good')} title={error ? '刷新失败 · ' + version : version}>
+              <i /><span>Docker {snapshot.engine}</span>{snapshot.compose && <span className="docker-server-compose"> · Compose {snapshot.compose}</span>}
+            </small>}
         </div>}
-      </div>
+        actions={<>
+          {page !== 'tools' && snapshot && <Button variant="ghost" size="icon-compact" title="存储与清理" aria-label="存储与清理" onClick={() => open({ kind: 'cleanup' })}><DatabaseIcon size={16} /></Button>}
+          <Button variant="ghost" size="icon-compact" className="docker-jobs-button" title={busy ? '任务记录 · 执行中' : '任务记录'} aria-label={busy ? '任务记录 · 执行中' : '任务记录'}
+            onClick={() => { setJobOnly(false); open({ kind: 'jobs' }); }}><Clock3 size={16} />{busy && <i />}</Button>
+        </>} />
       <PageTabs<Page> className="service-workspace-tabs docker-tabs" aria-label="容器管理" value={page} onValueChange={showPage}
         items={tabs} idPrefix={id} controls={(value) => id + '-' + value + '-panel'} />
       {toolsOpened && <div className="docker-tools" id={id + '-tools-panel'} role="tabpanel" aria-labelledby={id + '-tools'} hidden={page !== 'tools'}>
         <Suspense fallback={<p className="empty" role="status">正在加载镜像工具…</p>}>
           <ImageWorkspace api={api} db={db} saved={saved} serviceId={serviceId} dataDir={dataDir} followLogs={followLogs} embedded
-            importServer={importRequest?.server} importSignal={importRequest?.id} />
+            importServer={importRequest?.server} importSignal={importRequest?.id} jobsSignal={imageTasksRequest}
+            onBackToImages={importRequest ? () => showPage('images') : undefined}
+            onOpenDockerJobs={() => { setJobOnly(false); open({ kind: 'jobs' }); }} />
         </Suspense>
       </div>}
-      {page !== 'tools' && <section ref={resources} className="docker-resources" id={id + '-' + page + '-panel'} role="tabpanel" aria-labelledby={id + '-' + page}>
+      {page !== 'tools' && <section className="docker-resource-panel" id={id + '-' + page + '-panel'} role="tabpanel" aria-labelledby={id + '-' + page}>
+        <div className="docker-resources">
         {server ? <>
           {error && <div className="warning row spread wrap" role="alert"><span>{error}</span>
-            <Button variant="neutral" size="compact" disabled={working} onClick={() => allowCredential ? open({ kind: 'credential' }) : void load(server.id, secrets.current.get(server.id))}>重试</Button></div>}
+            <Button variant="neutral" size="compact" disabled={working} onClick={() => allowCredential ? open({ kind: 'credential' }) : void load(server.id, secrets.current.get(server.id))}>{allowCredential ? '输入 SSH 凭据' : '重试'}</Button></div>}
           {!snapshot && <p className="empty" role="status">{working ? '正在连接服务器并读取 Docker 资源…' : requiresPassword ? '请输入 SSH 登录密码后读取 Docker 资源。' : error ? '检查连接和服务器 Docker 权限后重试。' : '正在准备读取 Docker 资源…'}</p>}
+          {allowCredential && !error && <div className="row docker-credential-action"><Button variant="neutral" size="compact" onClick={() => open({ kind: 'credential' })}><KeyRound size={14} />输入 SSH 凭据</Button></div>}
           {snapshot && <>
             <div className="row spread wrap docker-toolbar">
               <div className="row wrap">
                 <label className="search-box"><Search size={15} /><input type="search" aria-label={'搜索' + (dockerTabs.find((item) => item.value === page)?.label || '资源')}
                   placeholder={'搜索' + (dockerTabs.find((item) => item.value === page)?.label || '资源')}
                   value={activeView.query} onChange={(e) => setActiveView({ query: e.target.value })} /></label>
-                <select value={activeView.filter} aria-label="筛选状态" onChange={(e) => setActiveView({ filter: e.target.value })}>
-                  <option value="">全部</option>{availableFilters.map((state) => <option key={state}>{state}</option>)}
+                <select value={activeFilter} aria-label="筛选状态" onChange={(e) => setActiveView({ filter: e.target.value })}>
+                  <option value="">全部 {items.length}</option>{[...filterCounts].map(([state, count]) => <option value={state} key={state}>{state} {count}</option>)}
                 </select>
+                {page === 'containers' && <label className="row docker-group-option"><input type="checkbox" checked={!!activeView.grouped}
+                  onChange={(e) => setActiveView({ grouped: e.target.checked })} />按项目分组</label>}
               </div>
               <div className="row wrap">
-                <Button variant="ghost" size="icon-compact" aria-label="刷新" title="刷新" disabled={working} onClick={() => void load(server.id, secrets.current.get(server.id))}><RefreshCw size={15} /></Button>
+                {lastUpdated && <small className="docker-updated" aria-live="polite">更新于 {lastUpdated}</small>}
+                <Button variant="ghost" size="icon-compact" aria-label="刷新" title={refreshing ? '正在刷新' : '刷新'} aria-busy={refreshing} disabled={working}
+                  onClick={() => void load(server.id, secrets.current.get(server.id))}><RefreshCw size={15} className={refreshing ? 'docker-refreshing' : undefined} /></Button>
                 {page === 'containers' && <Button size="compact" disabled={locked || !snapshot.resources.images.length} onClick={() => startForm()}><Plus size={14} />运行容器</Button>}
                 {page === 'images' && <>
                   <Button variant="neutral" size="compact" onClick={() => {
@@ -373,57 +476,119 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
               </div>
             </div>
             {page === 'compose' && !snapshot.compose && <p className="notice">该服务器未检测到 Docker Compose V2。</p>}
-            <div className="docker-table-wrap">
+            <div className="docker-table-wrap" ref={resources} aria-busy={refreshing}
+              onScroll={(event) => scrollPositions.current.set(activeViewKey, event.currentTarget.scrollTop)}>
               <table className="docker-table" data-resource={page} aria-label={dockerTabs.find((item) => item.value === page)?.label + '列表'}>
                 <colgroup>
                   <col />
                   <col className="docker-status-column" />
-                  <col className="docker-meta-column" />
-                  <col className="docker-value-column" />
+                  {page !== 'compose' && <><col className="docker-meta-column" /><col className="docker-value-column" /></>}
                   <col className="docker-action-column" />
                 </colgroup>
-                <thead><tr>{[...columns[page], '操作'].map((column) => <th scope="col" key={column}>{column}</th>)}</tr></thead>
-                <tbody>{filtered.map((row) => {
-                  const Icon = icons[page];
-                  const expanded = row.id === activeView.expanded;
-                  const details = id + '-resource-' + row.id;
-                  const expand = () => setActiveView({ expanded: expanded ? undefined : row.id });
-                  const actions = getMenu(page, row);
-                  const imageId = page === 'images' ? row.facts.find(([label]) => label === '镜像 ID')?.[1] : undefined;
-                  return <Fragment key={row.id}>
-                    <tr className="docker-record" data-expanded={expanded}>
-                      <td><button type="button" className="docker-identity" onClick={expand} aria-expanded={expanded} aria-controls={details}>
-                        <span className="record-icon"><Icon size={16} /></span><span className="docker-identity-text"><strong title={row.name}>{row.name}</strong>
-                          {row.subtitle && <small className="path" title={row.subtitle}>{row.subtitle}</small>}</span>
-                      </button></td>
-                      <td><span className={'docker-state' + (row.tone ? ' docker-state-' + row.tone : '')}>
-                        {(page === 'containers' || page === 'compose' || page === 'images') && <i />}
-                        <span className="docker-cell-text" title={row.state}>{row.state}</span>
-                        {!!row.containerCounts?.total && <span className="docker-state-count">{row.containerCounts.running}/{row.containerCounts.total}</span>}
-                      </span></td>
-                      <td><span className="docker-cell-text" title={row.columns[0]}>{page === 'containers' && row.columns[0] === '部署目标' ? <Badge kind="warn">{row.columns[0]}</Badge> : row.columns[0]}</span></td>
-                      <td className={page === 'images' ? 'path' : undefined}>{page === 'containers' && row.ports
-                        ? <DockerPortSummary ports={row.ports} />
-                        : <span className="docker-cell-text" title={imageId || row.columns[1]}>{imageId ? shortDockerId(imageId.replace(/^sha256:/, '')) : row.columns[1]}</span>}</td>
-                      <td><div className="row docker-actions">
-                        <MoreMenu label={row.name + ' 的更多操作'} actions={actions} iconOnly trigger="···" />
-                        <Button variant="ghost" size="icon-compact" aria-label={(expanded ? '收起 ' : '展开 ') + row.name + ' 详情'} aria-expanded={expanded} aria-controls={details} onClick={expand}>
-                          {expanded ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
-                        </Button>
-                      </div></td>
-                    </tr>
-                    <tr hidden={!expanded} id={details} className="docker-detail"><td colSpan={5}>
-                      {expanded && <DockerResourceDetails row={row} actions={page === 'compose' && <Button variant="neutral" size="compact" onClick={() => open({ kind: 'config', row })}>查看配置</Button>} />}
-                    </td></tr>
-                  </Fragment>;
-                })}</tbody>
+                <thead><tr>{[...(page === 'compose' ? columns.compose.slice(0, 2) : columns[page]), '操作'].map((column) => <th scope="col" key={column}>{column}</th>)}</tr></thead>
+                {[...groups].map(([group, rows]) => {
+                  const grouped = page === 'containers' && !!activeView.grouped;
+                  const folded = grouped && !!activeView.folded?.includes(group);
+                  return <tbody key={group}>
+                    {grouped && <tr className="docker-group-heading"><th colSpan={5}><Button variant="quiet" size="compact" aria-expanded={!folded}
+                      onClick={() => { const collapsed = activeView.folded || []; setActiveView({ folded: folded ? collapsed.filter((entry) => entry !== group) : [...collapsed, group] }); }}>
+                      {group ? 'Compose · ' + group : '其他容器'} · {rows.length}
+                    </Button></th></tr>}
+                    {!folded && rows.map((row) => {
+                      const Icon = icons[page];
+                      const expanded = row.id === activeView.expanded;
+                      const expand = () => setActiveView({ expanded: expanded ? undefined : row.id });
+                      const actions = getMenu(page, row);
+                      const imageId = page === 'images' ? row.facts.find(([label]) => label === '镜像 ID')?.[1] : undefined;
+                      const tagAt = page === 'images' ? imageTag(row.name) : -1;
+                      const longVolume = page === 'volumes' && row.name.length > 28;
+                      const name = tagAt >= 0 ? row.name.slice(0, tagAt)
+                        : page === 'images' && row.id.startsWith('sha256:') ? shortDockerId(imageIdValue(row.id))
+                        : longVolume ? shortDockerId(row.name) : row.name;
+                      const subtitle = tagAt >= 0 ? row.name.slice(tagAt + 1) : row.subtitle;
+                      const health = row.health ? healthLabels[row.health] : undefined;
+                      const runtime = page === 'containers' ? runtimeLabel(row) : '';
+                      const managed = (page === 'volumes' || page === 'networks') && row.protected;
+                      return <tr key={row.id} className="docker-record" data-expanded={expanded} onClick={(event) => {
+                          if (!(event.target as HTMLElement).closest('button, a, input, [role="menu"]')) expand();
+                        }}>
+                          <td><button type="button" className="docker-identity" ref={expanded ? selectedTrigger : undefined}
+                            onClick={(event) => { expand(); if (!expanded && event.detail === 0) requestAnimationFrame(() => drawerClose.current?.focus()); }}
+                            aria-label={(expanded ? '收起 ' : '展开 ') + nameForImage(row, page) + ' 详情'} aria-expanded={expanded} aria-controls={expanded ? id + '-drawer' : undefined}>
+                            <span className="record-icon"><Icon size={16} /></span><span className="docker-identity-text">
+                              <span className="docker-identity-line"><strong title={nameForImage(row, page)}>{name}</strong>
+                                {managed && <small className="docker-ownership" title={row.protected}>{row.protected === '系统默认网络' ? '系统默认' : 'Compose 管理'}</small>}
+                              </span>
+                              {subtitle && <small className="path" title={subtitle}>{page === 'compose' ? shortPath(subtitle) : subtitle}</small>}
+                            </span>
+                          </button></td>
+                          <td><span className={'docker-state' + (row.tone ? ' docker-state-' + row.tone : '')}>
+                            {(page === 'containers' || page === 'compose' || page === 'images') && <i />}
+                            <span className="docker-cell-text" title={row.state + (health ? ' · ' + health : '')}>{row.state}{health && ' · ' + health}</span>
+                            {!!row.containerCounts?.total && <span className="docker-state-count">{row.containerCounts.running}/{row.containerCounts.total}</span>}
+                          </span>{runtime && <small className="docker-runtime">{runtime}</small>}</td>
+                          {page !== 'compose' && <><td><span className="docker-cell-text" title={page === 'containers' ? containerOwner(row) : row.columns[0]}>{page === 'containers' ? (row.columns[0] === '部署目标' ? <Badge kind="warn">部署目标</Badge> : containerOwner(row)) : row.columns[0]}</span></td>
+                          <td className={page === 'images' ? 'path' : undefined}>{page === 'containers' && row.ports
+                            ? <DockerPortSummary ports={row.ports} />
+                            : <span className="docker-cell-text" title={imageId ? imageIdValue(imageId) : row.columns[1]}>{imageId ? shortDockerId(imageIdValue(imageId)) : row.columns[1]}</span>}</td></>}
+                          <td><div className="row docker-actions">
+                            <MoreMenu label={nameForImage(row, page) + ' 的更多操作'} actions={actions} iconOnly trigger="···" />
+                          </div></td>
+                        </tr>;
+                    })}
+                  </tbody>;
+                })}
               </table>
-            </div>
-            {!filtered.length ? <p className="empty">{items.length ? '没有匹配的资源，请调整搜索或筛选。' : '当前服务器暂无资源。'}</p>
+              {!filtered.length ? <p className="empty">{items.length ? '没有匹配的资源，请调整搜索或筛选。' : '当前服务器暂无资源。'}</p>
               : <p className="note docker-count">共 {filtered.length} 项</p>}
+            </div>
           </>}
         </> : db.servers.length ? <p className="empty" role="status">请先选择服务器。</p>
           : <div className="empty"><p>尚未配置服务器。</p><Button variant="neutral" size="compact" onClick={onOpenServers}>打开服务器管理</Button></div>}
+        </div>
+        {selected && <aside key={page} id={id + '-drawer'} className="docker-drawer" aria-labelledby={id + '-drawer-title'}>
+          <header className="row spread">
+            <div className="docker-drawer-heading"><h2 id={id + '-drawer-title'}>{page === 'volumes' && selected.name.length > 28 ? shortDockerId(selected.name) : nameForImage(selected, page)}</h2>
+              {selected.subtitle && <p className="note path" title={selected.subtitle}>{selected.subtitle}</p>}
+            </div>
+            <Button ref={drawerClose} variant="ghost" size="icon-compact" aria-label="关闭资源详情" title="关闭资源详情" onClick={closeDrawer}><X size={16} /></Button>
+          </header>
+          <div key={selected.id} className="docker-drawer-body">
+            <DockerResourceDetails row={page === 'compose' ? { ...selected, lists: selected.lists?.filter((entry) => entry.label !== '服务'),
+              facts: selected.facts.filter(([label]) => label !== '服务') } : selected}
+              summary={page === 'containers' ? [
+                ['状态', selected.state + (selected.health && healthLabels[selected.health] ? ' · ' + healthLabels[selected.health] : '')],
+                ...(runtimeLabel(selected) ? [['运行情况', runtimeLabel(selected)] as [string, string]] : []),
+                ['归属', containerOwner(selected)],
+              ] : page === 'compose' ? [['状态', selected.state + (selected.containerCounts?.total ? ' · ' + selected.containerCounts.running + '/' + selected.containerCounts.total : '')]]
+                : page === 'volumes' ? [
+                  ...(selected.name.length > 28 ? [['完整卷名', selected.name] as [string, string]] : []),
+                  ...(selected.createdAt ? [['创建时间', dateLabel(selected.createdAt)] as [string, string]] : []),
+                ] : []} />
+            {page === 'compose' && <section className="docker-detail-group">
+              <h3>{selectedServices?.names ? '服务' : '已创建的服务'}</h3>
+              <ul className="docker-detail-tags">
+                {missingServices.map((name) => <li key={name} className="docker-detail-tag docker-member-warn">{name} · 未创建</li>)}
+                {composeMembers.map((member) => <li key={member.id}
+                className={'docker-detail-tag docker-member-' + (member.running && member.health !== 'unhealthy' ? 'good' : 'warn')}>
+                {member.service || member.name} · {member.health === 'unhealthy' ? '不健康' : member.state}
+              </li>)}</ul>
+              {!composeMembers.length && !missingServices.length && <p className="note">暂无已创建的服务容器。</p>}
+              {selectedServices?.error && <p className="note">{selectedServices.error}</p>}
+              {composeId && !selectedServices && <p className="note" role="status">正在读取配置中的服务…</p>}
+              {selected.configFiles && selected.configFiles.length !== 1 && <p className="note">
+                {selected.configFiles.length ? '包含多个配置文件，请在服务器编辑原文件。' : '未找到服务器上的配置文件。'}
+              </p>}
+            </section>}
+          </div>
+          <footer className="row docker-drawer-actions">
+            {page !== 'containers' && page !== 'compose' ? <MoreMenu label="更多操作" actions={drawerActions} /> : drawerActions.filter((action) => (page === 'compose'
+              ? ['服务与日志', '查看配置', selected.containerCounts?.running ? '停止项目' : '启动已有容器']
+              : ['查看日志', '重启', selected.running ? '停止' : selected.state === '已暂停' ? '恢复运行' : '启动']).includes(action.label))
+              .map((action) => <Button key={action.label} variant={action.label === '服务与日志' ? 'default' : 'neutral'} className={lifecycleTone(action.label)} size="compact"
+                disabled={action.disabled} title={action.reason} onClick={action.onClick}>{action.label}</Button>)}
+          </footer>
+        </aside>}
       </section>}
       {dialog?.kind === 'credential' && server && <Modal title={'连接服务器 · ' + server.name} onClose={close} footer={<>
         <Button variant="neutral" onClick={close}>取消</Button>
@@ -458,11 +623,12 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
         </div>
       </Modal>}
       {dialog?.kind === 'read' && <DockerReadModal title={dialog.title} request={dialog.request} read={read} onClose={close} />}
-      {dialog?.kind === 'config' && <DockerComposeEditor name={dialog.row.id} read={read} locked={!!dialog.row.protected || locked} onClose={close}
+      {dialog?.kind === 'config' && <DockerComposeEditor name={dialog.row.id} files={dialog.row.configFiles} read={read} locked={!!dialog.row.protected || locked} onClose={close}
+        onApply={() => confirm('应用配置', { kind: 'compose', id: dialog.row.id, action: 'up' }, [['项目', dialog.row.name]], '将应用服务器上已保存的配置，可能会创建或重建项目容器。')}
         onSave={(yaml, revision) => confirm('确认保存 Compose 配置', { kind: 'compose', id: dialog.row.id, action: 'save', yaml, revision }, [['项目', dialog.row.name]])} />}
       {dialog?.kind === 'members' && <Modal title={'服务与日志 · ' + dialog.row.name} wide onClose={close} footer={<Button variant="neutral" onClick={close}>关闭</Button>}>
         <div className="docker-modal-stack">
-          {snapshot?.resources.containers.filter((row) => dialog.row.members?.includes(row.id)).map((row) => (
+          {memberOrder(dialog.row).map((row) => (
             <div className="row spread wrap docker-task-row" key={row.id}>
               <span>{row.name} · {row.state}</span>
               <div className="row wrap">
@@ -478,7 +644,7 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
           {!dialog.row.members?.length && <p className="note">当前项目没有容器。应用配置后可管理服务。</p>}
         </div>
       </Modal>}
-      {dialog?.kind === 'cleanup' && snapshot && <DockerCleanup snapshot={snapshot} read={read} onClose={close}
+      {dialog?.kind === 'cleanup' && snapshot && <DockerCleanup snapshot={snapshot} read={read} onClose={close} onVolumes={() => { close(); showPage('volumes'); }}
         onReview={(entries, names) => confirm('确认清理资源', { kind: 'cleanup', entries }, [['清理对象', names.join('、')]], '执行前会再次核对状态和引用关系。')} />}
       {dialog?.kind === 'jobs' && <Modal title={activeJob?.title || '任务记录'} wide onClose={close} footer={<>
         {activeJob && <Button variant="neutral" onClick={() => open({ kind: 'jobs' })}>返回任务记录</Button>}
@@ -494,7 +660,7 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
             {jobs.filter((job) => !jobOnly || job.status === 'running').map((job) => <div className="row spread wrap docker-task-row" key={job.id}>
               <span>{job.title} · {job.server}</span><div className="row">{statuses[job.status]}<Button variant="neutral" size="compact" onClick={() => open({ kind: 'jobs', id: job.id })}>查看详情</Button></div>
             </div>)}
-            <p className="note">镜像构建和导入任务可在「镜像工具」的「镜像包」中查看。</p>
+            <Button variant="neutral" size="compact" onClick={() => { close(); setImageTasksRequest((value) => value + 1); showPage('tools'); }}>查看镜像包任务</Button>
           </>}
           {dialogError && <p className="warning" role="alert">{dialogError}</p>}
         </div>

@@ -60,6 +60,8 @@ test('镜像紧凑列表、返回位置、输入控件与固定操作栏', async
       ipcMain.handle('deploy:image-logs', () => [
         { offset: 0, text: '镜像日志测试\n', time: Date.now(), step: '上传镜像包' },
       ]);
+      ipcMain.removeHandler('deploy:choose');
+      ipcMain.handle('deploy:choose', (_event, kind) => kind === 'image-archive' ? 'C:\\fixtures\\image.tar' : '');
     });
     await openImageTools();
     const tabs = page.getByRole('tablist', { name: '镜像工具' });
@@ -92,8 +94,21 @@ test('镜像紧凑列表、返回位置、输入控件与固定操作栏', async
         (await page.getByLabel('WSL 发行版', { exact: true }).boundingBox())!.width,
       ).toBeLessThan((await view.boundingBox())!.width * 0.6);
     }
+    await view.evaluate((el) => { el.scrollTop = 0; });
+    const buildContext = page.locator('.image-build-context');
+    const wslLayout = await buildContext.boundingBox();
+    await expect(page.getByLabel('服务', { exact: true })).toHaveCSS('width', '176px');
+    await button('Windows Docker').click();
+    await expect(page.getByLabel('WSL 发行版', { exact: true })).toBeHidden();
+    expect(await buildContext.boundingBox()).toEqual(wslLayout);
+    await button('WSL').click();
+    await expect(page.getByLabel('WSL 发行版', { exact: true })).toBeVisible();
+    expect(await buildContext.boundingBox()).toEqual(wslLayout);
     await tab('导入到服务器').click();
+    await expect(button('选择镜像包')).toBeVisible();
+    await button('选择镜像包').click();
     await expect(page.getByRole('textbox', { name: '镜像包' })).toHaveAttribute('readonly', '');
+    await expect(page.getByRole('textbox', { name: '镜像包' })).toHaveValue('C:\\fixtures\\image.tar');
     const importFooter = page.getByRole('group', { name: '镜像导入操作' });
     for (const name of ['镜像包信息', '导入前检查', '导入镜像'])
       await expect(importFooter.getByRole('button', { name, exact: true })).toBeVisible();

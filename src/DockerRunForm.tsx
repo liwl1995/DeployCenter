@@ -1,7 +1,7 @@
 import { Plus, X } from 'lucide-react';
 import { useId, useState } from 'react';
 import { Button } from './design/ui/button';
-import type { DockerRun, DockerSnapshot } from './docker-management';
+import { imageIdValue, type DockerRun, type DockerSnapshot } from './docker-management';
 import { Field, Modal } from './ui';
 
 type Rows = 'ports' | 'env' | 'mounts';
@@ -47,7 +47,7 @@ export function DockerRunForm({ snapshot, seed, onClose, onPreview }: {
       <form id={formId} className="docker-run-form" onSubmit={(event) => { event.preventDefault(); onPreview(draft); }}>
         <div className="form-grid">
           <Field label="镜像"><select value={draft.image} onChange={(e) => set('image', e.target.value)} required>
-            {images.map((row) => <option key={row.id} value={row.id}>{row.name}</option>)}
+            {images.map((row) => <option key={row.id} value={row.id}>{row.id.startsWith('sha256:') ? imageIdValue(row.id) : row.name}</option>)}
           </select></Field>
           <Field label="容器名称"><input data-autofocus value={draft.name} placeholder="nginx-sandbox" required maxLength={128}
             pattern={'[a-zA-Z0-9][a-zA-Z0-9_.\\-]*'} onChange={(e) => set('name', e.target.value)} /></Field>
