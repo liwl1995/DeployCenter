@@ -807,6 +807,7 @@ async function boot() {
       'operations-run', 'operations-settle', 'image-start-build', 'image-start-import',
       'import-config', 'preview-cleanup', 'apply-cleanup', 'preview-history-retention', 'apply-history-retention',
       'migrate-directory', 'restart', 'remove-old-data',
+      'docker-restore-compose-registration',
     ]);
     const handle = (name: string, fn: (...args: unknown[]) => unknown) =>
       ipcMain.handle('deploy:' + name, (event, ...args) => {
@@ -1316,6 +1317,7 @@ async function boot() {
       return dockerManagement.start(storage.database(), getServer(serverId), text(supplied, 8192), parsed.data, text(approval, 1000));
     });
     handle('docker-jobs', () => dockerManagement.listJobs());
+    handle('docker-restore-compose-registration', () => dockerManagement.restoreComposeRegistration());
     handle('docker-cancel', (value) => dockerManagement.cancel(text(value, 100)));
     handle('image-distributions', () => imageDistributions());
     handle('image-probe-engine', (value) => probeImageEngine(imageEngineSchema.parse(value)));

@@ -254,6 +254,18 @@ export function DockerComposeDiff({ draft }: { draft: DockerComposeDraft }) {
   </section>;
 }
 
+function ComposeFilePreview({ id, file, index, read }: { id: string; file: string; index: number; read: DockerReadFn }) {
+  const request = useMemo(() => ({ kind: 'compose-file', id, file, index }) as const, [id, file, index]);
+  const { content, error, pending, reload } = useDockerText(request, read);
+  if (pending) return <p className="note" role="status">正在读取配置文件…</p>;
+  if (error) return <div className="row wrap">
+    <p className="warning" role="alert">{error}</p>
+    <Button variant="neutral" size="compact" onClick={reload}>重试读取文件</Button>
+  </div>;
+  return content ? <pre className="docker-command-output docker-compose-preview" tabIndex={0} aria-label="只读配置内容">{content}</pre>
+    : <p className="note">文件为空。</p>;
+}
+
 export function DockerComposeEditor({ name, files, read, locked, draft, onClose, onSave, onApply }: {
   name: string;
   files?: string[];
@@ -271,6 +283,7 @@ export function DockerComposeEditor({ name, files, read, locked, draft, onClose,
   const [pending, setPending] = useState(!manifestOnly && !draft);
   const [readAttempt, setReadAttempt] = useState(0);
   const [feedback, setFeedback] = useState<{ text: string; error: boolean }>();
+  const [preview, setPreview] = useState<number>();
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
@@ -309,8 +322,10 @@ export function DockerComposeEditor({ name, files, read, locked, draft, onClose,
         {revision && <Field label="配置文件"><textarea className="docker-yaml" rows={15} spellCheck={false} readOnly={locked} value={yaml}
           onChange={(event) => { const text = event.target.value; setValue((previous) => ({ ...previous, yaml: text })); setFeedback(undefined); }} /></Field>}
         {manifestOnly && (files.length ? <>
-          <p className="note">此项目使用多个配置文件，请在服务器上编辑。应用配置会按顺序使用以下文件。</p>
-          <ul className="docker-detail-tags">{files.map((file, index) => <li className="docker-detail-tag path" key={index}>{file}</li>)}</ul>
+          <p className="note">按应用顺序列出配置文件，点击文件可只读查看。编辑请在服务器上进行。</p>
+          <div className="docker-compose-files" role="group" aria-label="配置文件列表">{files.map((file, index) =>
+            <Button key={index} variant="neutral" size="compact" aria-pressed={preview === index} onClick={() => setPreview(index)}>{file}</Button>)}</div>
+          {preview !== undefined && <ComposeFilePreview key={preview} id={name} file={files[preview]} index={preview} read={read} />}
         </> : <p className="note">未找到服务器上的配置文件。请先关联 Compose 项目目录。</p>)}
         {pending && <p className="note" role="status">正在读取或校验服务器配置…</p>}
         {feedback && <p className={feedback.error ? 'warning' : 'note'} role={feedback.error ? 'alert' : 'status'}>{feedback.text}</p>}

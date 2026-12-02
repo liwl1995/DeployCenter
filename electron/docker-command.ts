@@ -22,6 +22,7 @@ export const dockerReadSchema = z.discriminatedUnion('kind', [
     .refine(({ since, range }) => !since || !range, '请选择一种日志时间范围'),
   ...(['stats', 'top'] as const).map((kind) => z.object({ kind: z.literal(kind), id: containerId })),
   z.object({ kind: z.literal('compose-config'), id: project }),
+  z.object({ kind: z.literal('compose-file'), id: project, index: z.number().int().min(0), file: absolute }),
   z.object({ kind: z.literal('compose-check'), id: project, yaml: yaml.optional() }),
   z.object({ kind: z.literal('compose-services'), id: project }),
 ]);

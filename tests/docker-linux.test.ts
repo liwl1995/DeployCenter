@@ -2,7 +2,7 @@
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
-import { mkdir, mkdtemp, rm, stat } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
@@ -211,7 +211,15 @@ it.skipIf(process.platform !== 'win32' || !distro)(
 
       const yaml = 'services:\n  app:\n    image: busybox:1.37\n    network_mode: none\n    command: ["sleep", "60"]\n';
       await operation({ kind: 'compose-register', name: project, directory: root, yaml });
+      const registry = path.join(local, 'docker-management', 'compose.json');
+      const validRegistry = await readFile(registry + '.backup', 'utf8');
+      await writeFile(registry, '{damaged');
+      const preservedRegistry = await manager.restoreComposeRegistration();
+      expect(await readFile(path.join(path.dirname(registry), preservedRegistry), 'utf8')).toBe('{damaged');
+      expect(await readFile(registry, 'utf8')).toBe(validRegistry);
       const configRead = await manager.read(db, server, 'docker-fixture', { kind: 'compose-config', id: project });
+      await expect(manager.read(db, server, 'docker-fixture', { kind: 'compose-file', id: project, index: 0, file: root + '/compose.yaml' }))
+        .resolves.toEqual({ kind: 'text', text: yaml });
       await expect(manager.read(db, server, 'docker-fixture', { kind: 'compose-services', id: project }))
         .resolves.toEqual({ kind: 'services', names: ['app'] });
       expect(configRead).toMatchObject({ kind: 'config', yaml });

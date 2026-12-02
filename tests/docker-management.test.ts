@@ -84,6 +84,7 @@ describe('容器管理命令', () => {
       await vi.waitFor(() => expect(manager.listJobs()[0].status).toBe('failed'));
       expect(exec.mock.calls.some(([command]) => command.includes(" 'rm' "))).toBe(false);
       expect(manager.listJobs()[0].lines.join(' ')).toContain('由部署目标管理');
+      expect(manager.listJobs()[0].lines).toContain('未执行 · 容器 · independent');
       manager.start(db, server, '', { kind: 'container', action: 'rm', id: normalId }, server.name);
       await vi.waitFor(() => expect(manager.listJobs()[0].status).toBe('done'));
       expect(exec).toHaveBeenCalledWith("docker 'container' 'rm' '--' '" + normalId + "'", expect.any(Object));
@@ -286,13 +287,63 @@ describe('容器管理命令', () => {
         await vi.waitFor(() => expect(manager.listJobs()[0].status).toBe('failed'));
         expect(exec).not.toHaveBeenCalled();
         expect(await readFile(file, 'utf8')).toBe(invalid);
-        await writeFile(file, '{}');
+        await expect(manager.restoreComposeRegistration()).rejects.toThrow('未找到可用');
+        await writeFile(file + '.backup', '{}');
+        await expect(manager.read(db, server, '', { kind: 'list' })).resolves.toMatchObject({ snapshot: { registrationCanRestore: true } });
+        const preserved = await manager.restoreComposeRegistration();
+        expect(await readFile(path.join(registrationDir, preserved), 'utf8')).toBe(invalid);
+        expect(await readFile(file, 'utf8')).toBe('{}');
+        await expect(manager.restoreComposeRegistration()).rejects.toThrow('可正常读取');
         await expect(manager.read(db, server, '', { kind: 'list' })).resolves.toMatchObject({
           kind: 'list', snapshot: { resources: { compose: [expect.objectContaining({ name: 'remote-project' })] } },
         });
       } finally {
         await rm(dir, { recursive: true, force: true });
       }
+    },
+  );
+
+  it('只读预览仅接受重新发现的 Compose 文件及其顺序', async () => {
+    const db = seed();
+    const exec = vi.fn(async (command: string) => ({
+      code: 0, stderr: '',
+      stdout: command === 'docker compose version --short' ? '2.32.4'
+        : command === 'docker compose ls --all --format json' ? '[{"Name":"demo","ConfigFiles":"/srv/base.yml,/srv/override.yml"}]'
+        : command.includes('cat --') ? 'services: {app: {}}' : '',
+    }));
+    const transport = { connect: vi.fn(), exec, close: vi.fn() } as unknown as Transport;
+    const manager = new DockerManagement(tmpdir(), async () => ({ transport }), async () => undefined, () => undefined);
+    await expect(manager.read(db, db.servers[0], '', { kind: 'compose-file', id: 'demo', index: 1, file: '/srv/override.yml' }))
+      .resolves.toEqual({ kind: 'text', text: 'services: {app: {}}' });
+    expect(exec).toHaveBeenCalledWith("test ! -L '/srv/override.yml' && test -f '/srv/override.yml' && cat -- '/srv/override.yml'",
+      { maxOutput: 256 * 1024 });
+    exec.mockClear();
+    await expect(manager.read(db, db.servers[0], '', { kind: 'compose-file', id: 'demo', index: 0, file: '/srv/override.yml' }))
+      .rejects.toThrow('清单已变化');
+    expect(exec.mock.calls.some(([command]) => command.includes('cat --'))).toBe(false);
+  });
+
+  it.each([[1, 'failed', '失败'], [255, 'unknown', '结果待核实']] as const)(
+    '清理第 2 项返回 %i 时，记录成功、失败边界和余项', async (code, status, outcome) => {
+      const db = seed();
+      db.targets = [];
+      const ids = ['a', 'b', 'c'].map((letter) => letter.repeat(64));
+      const exec = vi.fn(async (command: string) => {
+        if (command.startsWith("docker 'container' 'rm'") && command.includes(ids[1]))
+          return { code, stdout: '', stderr: '' };
+        const stdout = command.startsWith("docker 'container' 'ls'") ? ids.join('\n')
+          : command.startsWith("docker 'container' 'inspect'") ? ids.map((id, index) =>
+            JSON.stringify({ Id: id, Name: '/fixture-' + index, Image: 'sha256:fixture', State: { Status: 'exited' } })).join('\n') : '';
+        return { code: 0, stdout, stderr: '' };
+      });
+      const transport = { connect: vi.fn(), exec, close: vi.fn() } as unknown as Transport;
+      const manager = new DockerManagement(tmpdir(), async () => ({ transport }), async () => undefined, () => undefined);
+      manager.start(db, db.servers[0], '', { kind: 'cleanup', entries: ids.map((id) => ({ id, tab: 'containers' })) }, db.servers[0].name);
+      await vi.waitFor(() => expect(manager.listJobs()[0].status).toBe(status));
+      expect(manager.listJobs()[0].lines).toEqual(expect.arrayContaining([
+        '已移除 · 容器 · fixture-0', expect.stringContaining(outcome + ' · 容器 · fixture-1'), '未执行 · 容器 · fixture-2',
+      ]));
+      expect(exec.mock.calls.filter(([command]) => command.startsWith("docker 'container' 'rm'"))).toHaveLength(2);
     },
   );
 

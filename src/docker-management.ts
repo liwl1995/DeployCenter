@@ -41,6 +41,7 @@ export type DockerSnapshot = {
   compose: string;
   production: boolean;
   registrationWarning?: string;
+  registrationCanRestore?: boolean;
   resources: Record<DockerTab, DockerRow[]>;
 };
 
@@ -86,6 +87,7 @@ export type DockerRead =
   | DockerLogRead
   | { kind: 'stats' | 'top'; id: string }
   | { kind: 'compose-services'; id: string }
+  | { kind: 'compose-file'; id: string; index: number; file: string }
   | { kind: 'compose-config' | 'compose-check'; id: string; yaml?: string };
 
 export type DockerReadResult =

@@ -40,9 +40,24 @@ function editableFile(project: ComposeProject) {
 
 export async function readComposeFile(transport: Transport, project: ComposeProject) {
   const file = editableFile(project);
-  const result = await transport.exec('test ! -L ' + q(file) + ' && cat -- ' + q(file), { maxOutput: 256 * 1024 });
+  const yaml = await readFileText(transport, file);
+  return { yaml, revision: revision(yaml) };
+}
+
+async function readFileText(transport: Transport, file: string) {
+  const quoted = q(file);
+  const result = await transport.exec('test ! -L ' + quoted + ' && test -f ' + quoted + ' && cat -- ' + quoted, { maxOutput: 256 * 1024 });
   if (result.code) throw new Error('无法读取配置文件或文件为符号链接');
-  return { yaml: result.stdout, revision: revision(result.stdout) };
+  return result.stdout;
+}
+
+export async function previewComposeFile(transport: Transport, project: ComposeProject, index: number, expected: string) {
+  // 重新发现服务端配置文件；拒绝过期选择以及项目清单之外的路径。
+  const file = project.files[index];
+  if (file !== expected || !posix.isAbsolute(file) || /[\0\r\n]/.test(file))
+    throw new Error('配置文件清单已变化，请刷新项目后重试。');
+  if (!/\.ya?ml$/i.test(file)) throw new Error('只读预览仅支持 .yaml 或 .yml 配置文件。');
+  return readFileText(transport, file);
 }
 
 export async function validateCompose(transport: Transport, project: ComposeProject, targets: Set<string>, yaml?: string) {

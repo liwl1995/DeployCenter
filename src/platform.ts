@@ -177,6 +177,7 @@ export interface DesktopAPI {
   dockerRead(serverId: string, credential: string, request: DockerRead): Promise<DockerReadResult>;
   dockerCloseLog(viewId: string): Promise<void>;
   dockerExportLoadedLogs(name: string, content: string): Promise<boolean>;
+  dockerRestoreComposeRegistration(): Promise<string>;
   dockerStart(serverId: string, credential: string, request: DockerWrite, confirmation: string): Promise<DockerJob>;
   dockerJobs(): Promise<DockerJob[]>;
   dockerCancel(id: string): Promise<void>;

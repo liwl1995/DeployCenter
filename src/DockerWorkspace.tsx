@@ -22,6 +22,7 @@ type EditableDialog =
   | { kind: 'cleanup'; selectedKeys?: string[] };
 type Dialog = EditableDialog
   | { kind: 'credential' }
+  | { kind: 'restore-compose' }
   | { kind: 'run'; seed: Partial<DockerRun> }
   | { kind: 'confirm'; title: string; command: DockerWrite; details: [string, string][]; message?: string; returnTo?: EditableDialog }
   | { kind: 'read'; title: string; request: DockerRead }
@@ -311,6 +312,21 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
     }
   };
   const startForm = (seed: Partial<DockerRun> = {}) => open({ kind: 'run', seed });
+  const restoreCompose = async () => {
+    if (!currentId || working) return;
+    setWorking(true);
+    setDialogError('');
+    try {
+      const preserved = await api.dockerRestoreComposeRegistration();
+      close();
+      onNotify('已恢复 Compose 登记，原文件保留为 ' + preserved);
+      await load(currentId, secrets.current.get(currentId));
+    } catch (reason) {
+      setDialogError(dockerError(reason));
+    } finally {
+      setWorking(false);
+    }
+  };
   const composeRegister = (importing: boolean) => form(importing ? '导入 Compose' : '关联已有项目', [
     { name: 'name', label: '项目名称', placeholder: 'web-demo' },
     { name: 'directory', label: '服务器项目目录', placeholder: '/srv/compose/web-demo' },
@@ -515,7 +531,11 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
           {!snapshot && <p className="empty" role="status">{working ? '正在连接服务器并读取 Docker 资源…' : requiresPassword ? '请输入 SSH 登录密码后读取 Docker 资源。' : error ? '检查连接和服务器 Docker 权限后重试。' : '正在准备读取 Docker 资源…'}</p>}
           {allowCredential && !error && <div className="row docker-credential-action"><Button variant="neutral" size="compact" onClick={() => open({ kind: 'credential' })}><KeyRound size={14} />输入 SSH 凭据</Button></div>}
           {snapshot && <>
-            {snapshot.registrationWarning && <p className="warning" role="alert">{snapshot.registrationWarning}</p>}
+            {snapshot.registrationWarning && <div className="warning row spread wrap" role="alert">
+              <span>{snapshot.registrationWarning}{!snapshot.registrationCanRestore && ' 未找到可用备份，请检查数据目录中的原文件。'}</span>
+              {snapshot.registrationCanRestore && <Button variant="neutral" size="compact" disabled={working || busy}
+                onClick={() => open({ kind: 'restore-compose' })}>恢复 Compose 登记</Button>}
+            </div>}
             <div className="row spread wrap docker-toolbar">
               <div className="row wrap">
                 <label className="search-box"><Search size={15} /><input type="search" aria-label={'搜索' + (dockerTabs.find((item) => item.value === page)?.label || '资源')}
@@ -713,6 +733,13 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
         </div>
       </Modal>}
       {dialog?.kind === 'read' && <DockerReadModal title={dialog.title} request={dialog.request} read={read} onClose={close} />}
+      {dialog?.kind === 'restore-compose' && <Modal title="恢复 Compose 登记" onClose={close} closeDisabled={working} footer={<>
+        <Button variant="neutral" disabled={working} onClick={close}>取消</Button>
+        <Button disabled={working || busy} onClick={() => void restoreCompose()}>{working ? '正在恢复…' : '从备份恢复'}</Button>
+      </>}>
+        <p>恢复本机 Docker 管理中的 Compose 项目登记。损坏的原文件会留在数据目录，供排查使用。</p>
+        {dialogError && <p className="warning" role="alert">{dialogError}</p>}
+      </Modal>}
       {dialog?.kind === 'config' && <DockerComposeEditor name={dialog.row.id} files={dialog.row.configFiles} read={read}
         locked={!!dialog.row.protected || locked} draft={dialog.draft} onClose={close}
         onApply={(draft) => confirm('应用配置', { kind: 'compose', id: dialog.row.id, action: 'up' }, [['项目', dialog.row.name]],

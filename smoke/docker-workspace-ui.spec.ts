@@ -94,8 +94,15 @@ test('容器管理仅保存验证成功的 SSH 密码，重新进入自动连接
     await expect(page.getByRole('alert')).toContainText('容器管理暂时只读');
     await expect(page.getByRole('table', { name: '网络列表' })).toBeVisible();
     await expect(button('创建网络')).toBeDisabled();
-    await writeFile(registrationFile, '{}');
+    await expect(page.getByRole('alert')).toContainText('未找到可用备份');
+    await writeFile(registrationFile + '.backup', '{}');
     await button('刷新').click();
+    await button('恢复 Compose 登记').click();
+    const recovery = page.getByRole('dialog', { name: '恢复 Compose 登记' });
+    await expect(recovery.getByText(/损坏的原文件会留在数据目录/)).toBeVisible();
+    await recovery.getByRole('button', { name: '从备份恢复' }).press('Enter');
+    await expect(page.locator('.toast')).toContainText('已恢复 Compose 登记');
+    expect(await readFile(registrationFile, 'utf8')).toBe('{}');
     await expect(page.getByRole('alert')).toHaveCount(0);
     await expect(button('创建网络')).toBeEnabled();
     await expect.poll(() => clients.size).toBe(0);
@@ -242,6 +249,8 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
           if (!retriedConfig) { retriedConfig = true; throw new Error('模拟读取配置失败'); }
           return { kind: 'config', yaml: 'services: {}', revision: 'fixture-revision' };
         }
+        if (request.kind === 'compose-file') return { kind: 'text', text: request.index === 1 && request.file === '/srv/override.yaml'
+          ? 'services: {override: {}}' : 'services: {base: {}}' };
         if (request.kind === 'compose-services') return { kind: 'services', names: ['api'] };
         if (request.kind === 'storage') return { kind: 'storage', rows: [{ name: 'Local Volumes', total: '1', active: '0', size: '1 MB', reclaimable: '1 MB' }] };
         return { kind: 'list', snapshot: fixture };
@@ -544,6 +553,10 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
     await button('查看配置').click();
     const composeConfig = page.getByRole('dialog', { name: 'Compose 配置 · part-running' });
     await expect(composeConfig.getByText('/srv/override.yaml')).toBeVisible();
+    await composeConfig.getByRole('button', { name: '/srv/override.yaml', exact: true }).press('Enter');
+    await expect(composeConfig.getByLabel('只读配置内容')).toContainText('services: {override: {}}');
+    await composeConfig.getByRole('button', { name: '/srv/compose.yaml', exact: true }).click();
+    await expect(composeConfig.getByLabel('只读配置内容')).toContainText('services: {base: {}}');
     await composeConfig.getByRole('button', { name: '应用配置', exact: true }).click();
     await expect(page.getByRole('dialog', { name: '应用配置' }).getByRole('button', { name: '确认执行' })).toBeDisabled();
     await page.keyboard.press('Escape');
@@ -687,6 +700,13 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
         const resourceDrawer = page.getByRole('complementary', { name: resource, exact: true });
         await expect(resourceDrawer.getByRole('button', { name: action, exact: true })).toBeInViewport({ ratio: 1 });
         await expect(resourceDrawer.getByRole('button', { name: '更多操作', exact: true })).toBeInViewport({ ratio: 1 });
+        if (pageTitle === 'Compose 项目') {
+          await resourceDrawer.getByRole('button', { name: '查看配置', exact: true }).press('Enter');
+          await composeConfig.getByRole('button', { name: '/srv/override.yaml', exact: true }).press('Enter');
+          await expect(composeConfig.getByLabel('只读配置内容')).toContainText('services: {override: {}}');
+          await expect(composeConfig.getByRole('button', { name: '关闭', exact: true }).last()).toBeInViewport({ ratio: 1 });
+          await page.keyboard.press('Escape');
+        }
         await page.keyboard.press('Escape');
         await expect(rowButton).toBeFocused();
       }
