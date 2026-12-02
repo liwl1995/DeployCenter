@@ -4,7 +4,7 @@ import { AppPageHeader } from './design/shell/AppPageHeader';
 import { workspaceIcons } from './design/shell/workspace-icons';
 import { Button } from './design/ui/button';
 import { PageTabs } from './design/ui/page-tabs';
-import { DockerActionForm, DockerCleanup, DockerComposeEditor, DockerLogWorkspace, DockerReadModal, dockerError, type DockerComposeDraft, type TextField } from './DockerDialogs';
+import { DockerActionForm, DockerCleanup, DockerComposeDiff, DockerComposeEditor, DockerLogWorkspace, DockerReadModal, dockerError, type DockerComposeDraft, type TextField } from './DockerDialogs';
 import { DockerPortSummary, DockerResourceDetails, shortDockerId } from './DockerResourceDetails';
 import { dockerConfirmation, dockerDefaultPortBinding, dockerLogServerKey, dockerTabs, imageIdValue, type DockerJob, type DockerLogRead, type DockerRead, type DockerRow, type DockerRun, type DockerSnapshot, type DockerTab, type DockerWrite } from './docker-management';
 import { MoreMenu, type MenuAction } from './EntityActions';
@@ -18,14 +18,14 @@ import { useImageJobs } from './use-image-jobs';
 type Page = DockerTab | 'tools';
 type EditableDialog =
   | { kind: 'form'; title: string; fields: TextField[]; build: (values: Record<string, string>) => DockerWrite; note?: string; draft?: Record<string, string> }
-  | { kind: 'config'; row: DockerRow; draft?: DockerComposeDraft };
+  | { kind: 'config'; row: DockerRow; draft?: DockerComposeDraft }
+  | { kind: 'cleanup'; selectedKeys?: string[] };
 type Dialog = EditableDialog
   | { kind: 'credential' }
   | { kind: 'run'; seed: Partial<DockerRun> }
   | { kind: 'confirm'; title: string; command: DockerWrite; details: [string, string][]; message?: string; returnTo?: EditableDialog }
   | { kind: 'read'; title: string; request: DockerRead }
   | { kind: 'members'; row: DockerRow }
-  | { kind: 'cleanup' }
   | { kind: 'jobs'; key?: DockerTaskKey };
 
 const icons = { containers: Container, images: Layers, compose: Layers, networks: Network, volumes: DatabaseIcon };
@@ -468,6 +468,8 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
   const version = snapshot ? 'Docker ' + snapshot.engine + (snapshot.compose ? ' · Compose ' + snapshot.compose : '') : '';
   const lastUpdated = currentId && updated[currentId] ? new Date(updated[currentId]).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
   const proof = dialog?.kind === 'confirm' && server ? dockerConfirmation(dialog.command, server.name, !!isProduction) : '';
+  const configDiff = dialog?.kind === 'confirm' && dialog.command.kind === 'compose' && dialog.command.action === 'save'
+    && dialog.returnTo?.kind === 'config' ? dialog.returnTo.draft : undefined;
   return (<>
     {activeLogs && server && <DockerLogWorkspace name={activeLogs.name} server={server.name} request={activeLogs.request}
       read={read} followLogs={followLogs} onBack={backFromLogs} onExport={api.dockerExportLoadedLogs} onNotify={onNotify} />}
@@ -693,9 +695,9 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
           ]);
           confirm('确认' + dialog.title, command, details, dialog.note, command.kind === 'compose-register' ? { ...dialog, draft: values } : undefined);
         }} />}
-      {dialog?.kind === 'confirm' && server && <Modal title={dialog.title} wide={dialog.command.kind === 'run'} onClose={dismissConfirmation} closeDisabled={working} footer={<>
+      {dialog?.kind === 'confirm' && server && <Modal title={dialog.title} wide={dialog.command.kind === 'run' || !!configDiff} onClose={dismissConfirmation} closeDisabled={working} footer={<>
         <Button variant="neutral" onClick={() => dialog.command.kind === 'run' ? startForm(dialog.command.config) : dismissConfirmation()} disabled={working}>
-          {dialog.command.kind === 'run' || dialog.returnTo ? '返回编辑' : '取消'}
+          {dialog.returnTo?.kind === 'cleanup' ? '返回清理选择' : dialog.command.kind === 'run' || dialog.returnTo ? '返回编辑' : '取消'}
         </Button>
         <Button onClick={() => void launch(dialog.command)} disabled={locked || (!!proof && confirmation !== proof)}>
           {dialog.command.kind === 'run' ? '创建并运行' : '确认执行'}
@@ -705,6 +707,7 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
           <p className="note">{server.name}{isProduction ? ' · 正式服务器' : ''}</p>
           {dialog.message && <p className="notice">{dialog.message}</p>}
           {!!dialog.details.length && <dl className="docker-confirm-facts">{dialog.details.map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{value || '—'}</dd></div>)}</dl>}
+          {configDiff && <DockerComposeDiff draft={configDiff} />}
           {proof && <Field label={'输入 ' + proof + ' 确认'}><input value={confirmation} onChange={(event) => setConfirmation(event.target.value)} /></Field>}
           {dialogError && <p role="alert" className="warning">{dialogError}</p>}
         </div>
@@ -734,8 +737,12 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
           {!dialog.row.members?.length && <p className="note">当前项目没有容器。应用配置后可管理服务。</p>}
         </div>
       </Modal>}
-      {dialog?.kind === 'cleanup' && snapshot && <DockerCleanup snapshot={snapshot} read={read} onClose={close} onVolumes={() => { close(); showPage('volumes'); }}
-        onReview={(entries, names) => confirm('确认清理资源', { kind: 'cleanup', entries }, [['清理对象', names.join('、')]], '执行前会再次核对状态和引用关系。')} />}
+      {dialog?.kind === 'cleanup' && snapshot && <DockerCleanup snapshot={snapshot} read={read} selectedKeys={dialog.selectedKeys}
+        onClose={close} onVolumes={() => { close(); showPage('volumes'); }}
+        onReview={(entries, details, tagged, selectedKeys) => confirm('确认清理资源', { kind: 'cleanup', entries }, details,
+          tagged ? '已选带标签镜像。即使当前没有容器引用，后续部署或 Compose 启动仍可能用到这些标签，届时可能需要重新拉取或导入。'
+            : '执行前会再次核对状态和引用关系。',
+          { kind: 'cleanup', selectedKeys })} />}
       <DockerTaskHistory api={api} open={dialog?.kind === 'jobs'} selectedKey={dialog?.kind === 'jobs' ? dialog.key : undefined}
         dockerJobs={jobs} dockerError={jobError} imageHistory={imageHistory} followLogs={followLogs}
         onSelect={(key) => open({ kind: 'jobs', key })} onClose={close} />

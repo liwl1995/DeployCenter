@@ -4,6 +4,7 @@ import { AppPageHeader } from './design/shell/AppPageHeader';
 import { Button } from './design/ui/button';
 import { Field, Modal } from './ui';
 import { VirtualLogs } from './LogViewer';
+import { composeDiff } from './compose-diff';
 import { dockerLogLineLimit, dockerLogWindows, imageIdValue, type DockerLogRange, type DockerLogRead, type DockerLogWindow, type DockerRead, type DockerReadResult, type DockerSnapshot, type DockerStorageRow, type DockerWrite } from './docker-management';
 
 export const dockerError = (error: unknown) =>
@@ -229,6 +230,30 @@ export function DockerLogWorkspace({ name, server, request, read, followLogs, on
 
 export type DockerComposeDraft = { yaml: string; initialYaml: string; revision: string };
 
+export function DockerComposeDiff({ draft }: { draft: DockerComposeDraft }) {
+  const { lines, coarse } = useMemo(() => composeDiff(draft.initialYaml, draft.yaml), [draft.initialYaml, draft.yaml]);
+  const [page, setPage] = useState(0);
+  const pageSize = 100;
+  const pageCount = Math.ceil(lines.length / pageSize);
+  const heading = useId();
+  return <section aria-labelledby={heading} className="docker-compose-diff">
+    <h3 id={heading}>配置变更</h3>
+    <p className="note">{coarse ? '变更范围较大，按区间展示修改前后的内容。' : '仅显示变更行。'} − 修改前 · + 修改后</p>
+    {draft.initialYaml.includes('\r\n') && !draft.yaml.includes('\r\n') && <p className="note">保存时换行符将从 CRLF 转为 LF。</p>}
+    {!!lines.length && <ol key={page} aria-label="配置差异" className="docker-diff-lines" tabIndex={0}>
+      {lines.slice(page * pageSize, (page + 1) * pageSize).map(({ kind, line, text }) => <li key={kind + line} data-kind={kind}>
+        <span aria-label={kind === 'removed' ? '修改前' : '修改后'}>{kind === 'removed' ? '−' : '+'} {line}</span>
+        <code>{text || ' '}</code>
+      </li>)}
+    </ol>}
+    {pageCount > 1 && <div className="row wrap">
+      <Button variant="neutral" size="compact" disabled={page === 0} onClick={() => setPage(page - 1)}>上一页</Button>
+      <span className="note" role="status">第 {page + 1} / {pageCount} 页</span>
+      <Button variant="neutral" size="compact" disabled={page + 1 === pageCount} onClick={() => setPage(page + 1)}>下一页</Button>
+    </div>}
+  </section>;
+}
+
 export function DockerComposeEditor({ name, files, read, locked, draft, onClose, onSave, onApply }: {
   name: string;
   files?: string[];
@@ -302,18 +327,24 @@ export function DockerComposeEditor({ name, files, read, locked, draft, onClose,
 
 const storageLabels: Record<string, string> = { Images: '镜像', Containers: '容器', 'Local Volumes': '本地数据卷', 'Build Cache': '构建缓存' };
 
-export function DockerCleanup({ snapshot, read, onClose, onReview, onVolumes }: {
+export function DockerCleanup({ snapshot, read, onClose, onReview, onVolumes, selectedKeys }: {
   snapshot: DockerSnapshot;
   read: DockerReadFn;
   onClose: () => void;
   onVolumes: () => void;
-  onReview: (entries: Extract<DockerWrite, { kind: 'cleanup' }>['entries'], names: string[]) => void;
+  selectedKeys?: string[];
+  onReview: (entries: Extract<DockerWrite, { kind: 'cleanup' }>['entries'], details: [string, string][], tagged: boolean, keys: string[]) => void;
 }) {
-  const [checked, setChecked] = useState(new Set<string>());
+  const [checked, setChecked] = useState(() => new Set(selectedKeys));
   const [storage, setStorage] = useState<string | DockerStorageRow[]>();
   const [error, setError] = useState('');
-  const categories = [['containers', '已停止的独立容器'], ['images', '未引用镜像'], ['networks', '未使用的自定义网络']] as const;
-  const groups = categories.map(([tab, label]) => ({ label, rows: snapshot.resources[tab].filter((row) => row.removable)
+  const categories = [
+    ['containers', '已停止的独立容器', () => true],
+    ['images', '无标签镜像', (id: string) => id.startsWith('sha256:')],
+    ['images', '未被容器引用的带标签镜像', (id: string) => !id.startsWith('sha256:')],
+    ['networks', '未使用的自定义网络', () => true],
+  ] as const;
+  const groups = categories.map(([tab, label, accepts]) => ({ label, rows: snapshot.resources[tab].filter((row) => row.removable && accepts(row.id))
     .map((row) => ({ tab, id: row.id, name: tab === 'images' && row.id.startsWith('sha256:') ? imageIdValue(row.id) : row.name, key: tab + ':' + row.id })) })).filter((group) => group.rows.length);
   const unusedVolumes = snapshot.resources.volumes.filter((row) => !row.members?.length).length;
   const selected = groups.flatMap((group) => group.rows.filter((row) => checked.has(row.key)));
@@ -329,7 +360,10 @@ export function DockerCleanup({ snapshot, read, onClose, onReview, onVolumes }: 
     <Modal title="存储与清理" wide onClose={onClose} footer={<>
       <Button variant="neutral" onClick={onClose}>取消</Button>
       <Button disabled={!selected.length || !!snapshot.registrationWarning}
-        onClick={() => onReview(selected.map(({ tab, id }) => ({ tab, id })), selected.map(({ name }) => name))}>核对所选</Button>
+        onClick={() => onReview(selected.map(({ tab, id }) => ({ tab, id })), groups.flatMap(({ label, rows }) => {
+          const names = rows.filter((row) => checked.has(row.key)).map((row) => row.name);
+          return names.length ? [[label, names.join('、')] as [string, string]] : [];
+        }), selected.some(({ tab, id }) => tab === 'images' && !id.startsWith('sha256:')), selected.map(({ key }) => key))}>核对所选</Button>
     </>}>
       <div className="docker-modal-stack">
         {Array.isArray(storage) ? <table className="docker-storage-summary">

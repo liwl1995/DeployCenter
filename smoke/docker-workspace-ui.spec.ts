@@ -182,6 +182,11 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
         images: [{
           id: 'nginx:alpine', name: 'nginx:alpine', state: '使用中', columns: ['28 MB', 'sha256:fixture'],
           facts: [['镜像 ID', imageId]], lists: [{ label: '引用容器', values: [containerName] }],
+        }, {
+          id: 'fixture-cache:keep', name: 'fixture-cache:keep', state: '未使用', removable: true, columns: ['1 MB', ''], facts: [['镜像 ID', 'sha256:' + 'd'.repeat(64)]],
+        }, {
+          id: 'sha256:' + 'e'.repeat(64), name: 'sha256:' + 'e'.repeat(12), state: '未使用', removable: true, columns: ['1 MB', ''],
+          facts: [['镜像 ID', 'sha256:' + 'e'.repeat(64)]],
         }],
         compose: [
           { id: 'all-running', name: 'all-running', state: '运行中', tone: 'good', columns: ['3', '3'], facts: [], containerCounts: { running: 3, total: 3 } },
@@ -506,7 +511,11 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
     await expect(editableConfig.getByRole('button', { name: '应用配置', exact: true })).toBeDisabled();
     await expect(editableConfig.getByRole('button', { name: '保存配置', exact: true })).toBeEnabled();
     await editableConfig.getByRole('button', { name: '保存配置', exact: true }).click();
-    await expect(page.getByRole('dialog', { name: '确认保存 Compose 配置' })).toBeVisible();
+    const composeReview = page.getByRole('dialog', { name: '确认保存 Compose 配置' });
+    const diff = composeReview.getByRole('list', { name: '配置差异' });
+    await expect(diff.locator('[data-kind="removed"] code')).toHaveText('services: {}');
+    await expect(diff.locator('[data-kind="added"] code')).toHaveText(composeYaml);
+    await expect(composeReview.getByRole('button', { name: '确认执行' })).toBeDisabled();
     await page.keyboard.press('Escape');
     await expect(editableConfig.getByRole('textbox', { name: '配置文件' })).toHaveValue(composeYaml);
     await expect(editableConfig.getByRole('button', { name: '保存配置', exact: true })).toBeEnabled();
@@ -585,6 +594,24 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
     await button('存储与清理').click();
     await expect(page.getByRole('rowheader', { name: '本地数据卷' })).toBeVisible();
     await expect(page.getByText('有 2 个无引用数据卷。此处的批量清理不包含数据卷。')).toBeVisible();
+    const cleanup = page.getByRole('dialog', { name: '存储与清理' });
+    const taggedImage = cleanup.getByRole('checkbox', { name: 'fixture-cache:keep', exact: true });
+    const untaggedImage = cleanup.getByRole('checkbox', { name: 'e'.repeat(64), exact: true });
+    await expect(taggedImage).not.toBeChecked();
+    await untaggedImage.check();
+    await taggedImage.check();
+    await cleanup.getByRole('button', { name: '核对所选' }).click();
+    const cleanupReview = page.getByRole('dialog', { name: '确认清理资源' });
+    await expect(cleanupReview.getByText('未被容器引用的带标签镜像', { exact: true })).toBeVisible();
+    await expect(cleanupReview.getByText('无标签镜像', { exact: true })).toBeVisible();
+    await expect(cleanupReview.getByText(/后续部署或 Compose 启动仍可能用到这些标签/)).toBeVisible();
+    await cleanupReview.getByRole('button', { name: '返回清理选择' }).press('Enter');
+    await expect(taggedImage).toBeChecked();
+    await expect(untaggedImage).toBeChecked();
+    await taggedImage.uncheck();
+    await cleanup.getByRole('button', { name: '核对所选' }).click();
+    await expect(cleanupReview.getByText(/后续部署或 Compose 启动仍可能用到这些标签/)).toHaveCount(0);
+    await page.keyboard.press('Escape');
     await button('查看数据卷').click();
     await expect(button('服务与日志 · all-running')).toHaveCount(0);
     await tab('镜像').click();
@@ -663,6 +690,16 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
         await page.keyboard.press('Escape');
         await expect(rowButton).toBeFocused();
       }
+      await tab('Compose 项目').click();
+      await button('展开 all-running 详情').press('Enter');
+      await button('查看配置').press('Enter');
+      await editableConfig.getByRole('textbox', { name: '配置文件' }).fill(composeYaml);
+      await editableConfig.getByRole('button', { name: '保存配置', exact: true }).press('Enter');
+      await expect(composeReview.getByRole('list', { name: '配置差异' })).toBeVisible();
+      await expect(composeReview.getByRole('button', { name: '返回编辑' })).toBeInViewport({ ratio: 1 });
+      await composeReview.getByRole('button', { name: '返回编辑' }).press('Enter');
+      await expect(editableConfig.getByRole('textbox', { name: '配置文件' })).toHaveValue(composeYaml);
+      await page.keyboard.press('Escape');
       await tab('容器').click();
       await expect(button('运行容器')).toBeInViewport({ ratio: 1 });
       await button('运行容器').press('Enter');

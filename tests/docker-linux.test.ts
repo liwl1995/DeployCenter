@@ -1,12 +1,16 @@
 // @vitest-environment node
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { createWriteStream } from 'node:fs';
+import { mkdir, mkdtemp, rm, stat } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
+import { pipeline } from 'node:stream/promises';
 import { Server as SshServer, utils, type Connection } from 'ssh2';
 import { expect, it, vi } from 'vitest';
 import { DockerManagement } from '../electron/docker-management';
+import { checkImageImport } from '../electron/image-import';
+import { ImageJobs } from '../electron/images';
 import { createTransport } from '../electron/ssh';
 import type { DockerRun, DockerWrite } from '../src/docker-management';
 import { importDockerEnvFile } from '../src/docker-run-validation';
@@ -34,16 +38,22 @@ function linux(command: string, action: string) {
 }
 
 it.skipIf(process.platform !== 'win32' || !distro)(
-  '通过回环 SSH 管理隔离的真实 Docker 容器、网络、数据卷与 Compose',
+  '通过回环 SSH 管理真实 Docker 资源并导入镜像包',
   async () => {
     const prefix = 'dc-test-' + randomUUID().slice(0, 8);
     const root = '/tmp/' + prefix;
     const source = prefix + '-source', target = prefix + '-target', container = prefix + '-container';
     const project = prefix + '-compose';
+    const imageRef = prefix + ':import-fixture';
+    const importId = randomUUID();
+    const remoteDirectory = root + '/.deploy-center/image-imports';
+    const uploadPath = remoteDirectory + '/' + importId + '/image.tar';
     await linux('docker image inspect busybox:1.37 && mkdir -- ' + q(root), '准备隔离 WSL 目录');
     await mkdir(path.resolve('.test-data'), { recursive: true });
     const local = await mkdtemp(path.resolve('.test-data/docker-ssh-'));
     const archive = path.join(local, 'fixture-volume.tar.gz');
+    const imageFile = path.join(local, 'fixture-image.tar');
+    let imageBytes = 0;
     const clients = new Set<Connection>();
     let stderr = '';
     const gateway = new SshServer({ hostKeys: [utils.generateKeyPairSync('ed25519').private] }, (client) => {
@@ -55,9 +65,10 @@ it.skipIf(process.platform !== 'win32' || !distro)(
         else context.reject();
       });
       client.on('ready', () => client.on('session', (accept) => {
-        accept().on('exec', (allow, _reject, event) => {
+        const session = accept();
+        session.on('exec', (allow, _reject, event) => {
           const stream = allow();
-          const child = remote(event.command);
+          const child = remote('export HOME=' + q(root) + '\n' + event.command);
           stream.on('error', () => {});
           child.stdin.on('error', () => {});
           stream.on('data', (data: Buffer) => child.stdin.write(data));
@@ -67,6 +78,33 @@ it.skipIf(process.platform !== 'win32' || !distro)(
           child.stderr.pipe(stream.stderr, { end: false });
           child.stderr.on('data', (chunk: Buffer) => { stderr = (stderr + chunk.toString()).slice(-1200); });
           child.on('close', (code) => { stream.exit(code ?? 255); stream.end(); });
+        });
+        session.on('sftp', (allow) => {
+          const sftp = allow();
+          const handle = Buffer.from('fixture-image');
+          let bytes: Buffer | undefined;
+          let written = 0;
+          sftp.on('OPEN', (id, file) => {
+            if (file !== uploadPath || !imageBytes || bytes) return sftp.status(id, 4);
+            bytes = Buffer.alloc(imageBytes);
+            sftp.handle(id, handle);
+          });
+          sftp.on('WRITE', (id, file, offset, data) => {
+            if (!bytes || !file.equals(handle) || offset !== written || data.length + offset > bytes.length) return sftp.status(id, 4);
+            data.copy(bytes, offset);
+            written += data.length;
+            sftp.status(id, 0);
+          });
+          sftp.on('CLOSE', (id, file) => {
+            if (!bytes || !file.equals(handle) || written !== bytes.length) return sftp.status(id, 4);
+            // 仅写入本次任务的隔离路径，SHA-256 检查和 docker load 仍走实际应用逻辑。
+            const child = remote('umask 077; set -C; cat > ' + q(uploadPath));
+            child.stdout.resume();
+            child.stderr.resume();
+            child.stdin.on('error', () => {});
+            child.on('close', (code) => sftp.status(id, code === 0 ? 0 : 4));
+            child.stdin.end(bytes);
+          });
         });
       }));
     });
@@ -94,6 +132,45 @@ it.skipIf(process.platform !== 'win32' || !distro)(
         const outcome = manager.listJobs().find((entry) => entry.id === job.id)!;
         expect(outcome.status, outcome.title + ' · ' + outcome.lines.join(' / ') + '\n' + stderr.trim()).toBe('done');
       };
+      const buildContext = root + '/image';
+      await linux('mkdir -- ' + q(buildContext) + '\nprintf %s ' + q(prefix) + ' > ' + q(buildContext + '/marker') +
+        '\nprintf %s ' + q('FROM scratch\nCOPY marker /fixture\n') + ' > ' + q(buildContext + '/Dockerfile') +
+        '\nBUILDX_NO_DEFAULT_ATTESTATIONS=1 docker build --tag ' + q(imageRef) + ' ' + q(buildContext), '构建隔离的单平台测试镜像');
+      const exporter = remote('docker image save ' + q(imageRef));
+      exporter.stdin.end();
+      exporter.stderr.resume();
+      await Promise.all([
+        pipeline(exporter.stdout, createWriteStream(imageFile, { flags: 'wx' })),
+        new Promise<void>((resolve, reject) => {
+          exporter.on('error', reject);
+          exporter.on('close', (code) => code === 0 ? resolve() : reject(new Error('测试镜像导出失败')));
+        }),
+      ]);
+      imageBytes = (await stat(imageFile)).size;
+      await linux('docker image rm ' + q(imageRef), '移除源标签以验证实际导入');
+      let imported: ReturnType<ImageJobs['import']> | undefined;
+      const imageJobs = new ImageJobs(local, { job: (job) => { imported = structuredClone(job); }, log: () => {} });
+      const connect = async () => ({
+        transport: createTransport(server, { credential: 'docker-fixture', pins: {}, trust: async () => true }),
+      });
+      const imageArchive = await imageJobs.archive({ file: imageFile });
+      const { transport } = await connect();
+      try {
+        await transport.connect();
+        const check = await checkImageImport(transport, server.name, imageArchive);
+        expect(check).toMatchObject({ alreadyPresent: false, remoteDirectory });
+        await linux('test ! -e ' + q(remoteDirectory), '确认预检保持只读');
+        imageJobs.import(importId, { file: imageFile }, server.name, connect, { ...check, uploadFile: uploadPath });
+        await vi.waitFor(() => expect(imageJobs.busy()).toBe(false), { timeout: 60_000, interval: 400 });
+        expect(imported?.status, imported?.message).toBe('success');
+        expect(imported?.stages.map((stage) => stage.status)).toEqual(Array(6).fill('success'));
+        const loadedId = await linux('docker image inspect --format ' + q('{{.Id}}') + ' ' + q(imageRef), '核验已导入镜像');
+        expect(loadedId).toBe(imported?.remoteImageId);
+        await linux('test ! -e ' + q(path.posix.dirname(uploadPath)), '核对远端临时包和任务目录已清理');
+      } finally {
+        transport.close();
+      }
+
       await operation({ kind: 'network-create', name: prefix });
       await operation({ kind: 'volume-create', name: source });
       await operation({ kind: 'volume-create', name: target });
@@ -145,17 +222,18 @@ it.skipIf(process.platform !== 'win32' || !distro)(
       expect((await read()).resources.compose.find((entry) => entry.id === project)?.state).toBe('运行中');
       await operation({ kind: 'compose', id: project, action: 'rm' }, project);
       expect((await read()).resources.compose.find((entry) => entry.id === project)?.state).toBe('未创建');
+
     } finally {
       for (const client of clients) client.end();
       gateway.close();
       try {
         await linux('docker compose -f ' + q(root + '/compose.yaml') + ' -p ' + q(project) +
-          ' down >/dev/null 2>&1 || true; docker rm -f ' + q(container) + ' >/dev/null 2>&1 || true; docker network rm ' + q(prefix) +
+          ' down >/dev/null 2>&1 || true; docker image rm ' + q(imageRef) + ' >/dev/null 2>&1 || true; docker rm -f ' + q(container) + ' >/dev/null 2>&1 || true; docker network rm ' + q(prefix) +
           ' >/dev/null 2>&1 || true; docker volume rm ' + q(source) + ' ' + q(target) + ' >/dev/null 2>&1 || true; rm -rf -- ' + q(root), '清理隔离资源');
       } finally {
         await rm(local, { recursive: true, force: true });
       }
     }
   },
-  240_000,
+  300_000,
 );

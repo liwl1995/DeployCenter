@@ -1599,6 +1599,31 @@ p.code,
 .docker-job-filters select { max-width: 200px; text-overflow: ellipsis; }
 .docker-job-filters input[type='search'] { width: 190px; max-width: 100%; }
 .docker-cleanup-group label { padding-top: var(--space-2); overflow-wrap: anywhere; }
+.docker-compose-diff {
+  display: grid;
+  min-width: 0;
+  gap: var(--space-2);
+}
+.docker-compose-diff > :is(h3, p) { margin: 0; }
+.docker-diff-lines {
+  list-style: none;
+  margin: 0;
+  padding: var(--space-1) 0;
+  max-height: min(38vh, 280px);
+  overflow: auto;
+  background: var(--bg-subtle);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+}
+.docker-diff-lines li {
+  display: grid;
+  grid-template-columns: 8ch minmax(0, 1fr);
+  padding-inline: var(--space-2);
+  font-family: var(--mono);
+}
+.docker-diff-lines li[data-kind='removed'] { color: var(--danger-text); }
+.docker-diff-lines li[data-kind='added'] { color: var(--success-text); }
+.docker-diff-lines code { white-space: pre-wrap; overflow-wrap: anywhere; }
 @media (max-width: 960px) {
   .docker-resources, .image-embedded-task { padding-inline: var(--space-4); }
 }
