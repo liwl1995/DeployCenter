@@ -32,6 +32,7 @@ export type ConnectOptions = {
 };
 export interface Transport {
   connect(): Promise<void>;
+  isConnected?(): boolean;
   channel(command: string): Promise<Channel>;
   exec(
     command: string,
@@ -156,12 +157,15 @@ class BaseTransport {
 class LibraryTransport extends BaseTransport implements Transport {
   private client = new Client();
   private closed = false;
+  private connected = false;
   constructor(
     private server: Server,
     private options: ConnectOptions,
   ) {
     super();
+    this.client.on('close', () => { this.connected = false; });
   }
+  isConnected() { return this.connected && !this.closed; }
   connect(): Promise<void> {
     const s = this.server,
       opt = this.options;
@@ -175,6 +179,7 @@ class LibraryTransport extends BaseTransport implements Transport {
       opt.signal?.addEventListener('abort', abort, { once: true });
       this.client.once('ready', () => {
         complete = true;
+        this.connected = true;
         opt.signal?.removeEventListener('abort', abort);
         resolve();
       });
@@ -238,12 +243,11 @@ class LibraryTransport extends BaseTransport implements Transport {
           if (opt.signal?.aborted) throw new Error('连接已取消');
           if (s.auth === 'password')
             this.client.connect({ ...settings, password: opt.credential || '', tryKeyboard: true });
-          else
-            this.client.connect({
-              ...settings,
-              privateKey: await readFile(s.keyPath),
-              passphrase: opt.credential || undefined,
-            });
+          else {
+            const privateKey = await readFile(s.keyPath);
+            if (opt.signal?.aborted || this.closed) throw new Error('连接已取消');
+            this.client.connect({ ...settings, privateKey, passphrase: opt.credential || undefined });
+          }
         } catch (e) {
           reject(e);
         }
@@ -315,6 +319,7 @@ class LibraryTransport extends BaseTransport implements Transport {
   }
   close() {
     this.closed = true;
+    this.connected = false;
     this.client.end();
   }
 }

@@ -6,7 +6,7 @@ import { Button } from './design/ui/button';
 import { PageTabs } from './design/ui/page-tabs';
 import { DockerActionForm, DockerCleanup, DockerComposeEditor, DockerLogWorkspace, DockerReadModal, dockerError, type DockerComposeDraft, type TextField } from './DockerDialogs';
 import { DockerPortSummary, DockerResourceDetails, shortDockerId } from './DockerResourceDetails';
-import { dockerConfirmation, dockerDefaultPortBinding, dockerTabs, imageIdValue, type DockerJob, type DockerLogRead, type DockerRead, type DockerRow, type DockerRun, type DockerSnapshot, type DockerTab, type DockerWrite } from './docker-management';
+import { dockerConfirmation, dockerDefaultPortBinding, dockerLogServerKey, dockerTabs, imageIdValue, type DockerJob, type DockerLogRead, type DockerRead, type DockerRow, type DockerRun, type DockerSnapshot, type DockerTab, type DockerWrite } from './docker-management';
 import { MoreMenu, type MenuAction } from './EntityActions';
 import { VirtualLogs } from './LogViewer';
 import { operationLabels } from './operations';
@@ -126,7 +126,7 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
   const secrets = useRef(new Map<string, string>());
   const refreshAfterJob = useRef(new Map<string, string>());
   const requestId = useRef(0);
-  const [logs, setLogs] = useState<{ name: string; request: DockerLogRead }>();
+  const [logs, setLogs] = useState<{ name: string; serverKey: string; request: DockerLogRead & { viewId: string } }>();
   const resources = useRef<HTMLDivElement>(null);
   const scrollPositions = useRef(new Map<string, number>());
   const selectedTrigger = useRef<HTMLButtonElement>(null);
@@ -134,6 +134,14 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
   const logOrigin = useRef<{ scrollTop: number; focus: HTMLElement | null; members?: Extract<Dialog, { kind: 'members' }> }>(undefined);
   const server = db.servers.find((item) => item.id === serverId);
   const currentId = server?.id;
+  const logServerKey = server ? dockerLogServerKey(server) : undefined;
+  const activeLogs = logs?.serverKey === logServerKey ? logs : undefined;
+  const logViewId = activeLogs?.request.viewId;
+  useEffect(() => {
+    if (!logViewId) return;
+    return () => { void api.dockerCloseLog(logViewId).catch(() => {}); };
+  }, [api, logViewId]);
+  useEffect(() => { if (logs && !activeLogs) setLogs(undefined); }, [logs, activeLogs]);
   const auth = server?.auth;
   const credentialMode = server?.credentialMode;
   const snapshot = currentId ? result[currentId] : undefined;
@@ -255,11 +263,12 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
     open({ kind: 'form', title, fields, build, note });
   const inspect = (title: string, request: DockerRead) => open({ kind: 'read', title, request });
   const openLogs = (row: DockerRow) => {
+    if (!logServerKey) return;
     logOrigin.current = { scrollTop: resources.current?.scrollTop || 0,
       focus: document.activeElement instanceof HTMLElement ? document.activeElement : null,
       members: dialog?.kind === 'members' ? dialog : undefined };
     close();
-    setLogs({ name: row.name, request: { kind: 'logs', id: row.id } });
+    setLogs({ name: row.name, serverKey: logServerKey, request: { kind: 'logs', id: row.id, viewId: crypto.randomUUID() } });
   };
   const backFromLogs = () => {
     const origin = logOrigin.current;
@@ -406,8 +415,8 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
   const activeJob = dialog?.kind === 'jobs' ? jobs.find((job) => job.id === dialog.id) : undefined;
   const proof = dialog?.kind === 'confirm' && server ? dockerConfirmation(dialog.command, server.name, !!isProduction) : '';
   return (<>
-    {logs && server && <DockerLogWorkspace name={logs.name} server={server.name} request={logs.request} read={read} followLogs={followLogs} onBack={backFromLogs} />}
-    <section className="docker-workspace" hidden={!!logs && !!server} onKeyDown={(event) => {
+    {activeLogs && server && <DockerLogWorkspace name={activeLogs.name} server={server.name} request={activeLogs.request} read={read} followLogs={followLogs} onBack={backFromLogs} />}
+    <section className="docker-workspace" hidden={!!activeLogs} onKeyDown={(event) => {
       if (event.key === 'Escape' && !event.defaultPrevented && selected && !dialog) {
         event.preventDefault();
         closeDrawer();

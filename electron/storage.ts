@@ -1,5 +1,5 @@
 import Sqlite from 'better-sqlite3';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
@@ -695,6 +695,10 @@ export class Storage {
       | { encrypted: Uint8Array }
       | undefined;
     return row ? this.crypto.decrypt(Buffer.from(row.encrypted)) : undefined;
+  }
+  credentialVersion(id: string) {
+    const row = this.sql.prepare('SELECT encrypted FROM secrets WHERE id=?').get(id) as { encrypted: Uint8Array } | undefined;
+    return row ? createHash('sha256').update(row.encrypted).digest('hex') : '';
   }
   deleteCredential(id: string) {
     this.sql.prepare('DELETE FROM secrets WHERE id=?').run(id);

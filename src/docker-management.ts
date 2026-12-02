@@ -1,3 +1,5 @@
+import type { Server } from './model';
+
 export const dockerTabs = [
   { value: 'containers', label: '容器' },
   { value: 'images', label: '镜像' },
@@ -70,7 +72,12 @@ export type DockerWrite =
 
 export const dockerLogWindows = ['15m', '1h', '24h'] as const;
 export type DockerLogWindow = (typeof dockerLogWindows)[number];
-export type DockerLogRead = { kind: 'logs'; id: string; since?: DockerLogWindow };
+export type DockerLogRead = { kind: 'logs'; id: string; since?: DockerLogWindow; viewId?: string };
+
+export function dockerLogServerKey(server: Server) {
+  return JSON.stringify([server.id, server.auth, server.host, server.port, server.user, server.alias,
+    server.keyPath, server.sshConfigFile, server.credentialMode]);
+}
 
 export type DockerRead =
   | { kind: 'list' | 'storage' }

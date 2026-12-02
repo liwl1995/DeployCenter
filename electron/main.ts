@@ -193,6 +193,7 @@ let migrating = false,
   pendingRestart = false,
   dataNotice: string | undefined;
 const readOnlyDuringMigration = new Set([
+  'docker-close-log',
   'load',
   'release-state',
   'operations-list',
@@ -814,7 +815,7 @@ async function boot() {
           event.senderFrame.url.split('#')[0] !== url
         )
           throw new Error('拒绝不受信任的界面请求');
-        if (updater?.isInstalling() && name !== 'update-state')
+        if (updater?.isInstalling() && name !== 'update-state' && name !== 'docker-close-log')
           throw new Error('正在准备安装更新，请勿执行其他操作');
         if ((migrating || pendingRestart) && !readOnlyDuringMigration.has(name))
           throw new Error(
@@ -984,6 +985,7 @@ async function boot() {
       const config = validateDatabase(value);
       const saved = storage.saveConfig(config);
       onlineLogs.reconcile(config);
+      dockerManagement.reconcileLogConnection(config.servers);
       nativeTheme.themeSource = config.settings.theme;
       return saved;
     });
@@ -1275,7 +1277,19 @@ async function boot() {
       if (controller.active() || releaseBusy() || scheduler?.isDispatching() || operations.isBusy() || backups.isBusy() || workbench.isBusy() || imageJobs.busy())
         return '有部署、镜像或远程维护任务正在执行，请等待结束';
       if (storage.recovery || storage.hasUnreadableTasks() || storage.unfinished().length) return '请先核实中断部署或恢复记录';
+    }, (server, supplied) => {
+      const endpoint = server.host.toLowerCase().replace(/^\[|\]$/g, '') + ':' + server.port;
+      return JSON.stringify([
+        storage.pins()[endpoint]?.key || '',
+        !supplied && server.credentialMode === 'windows' ? storage.credentialVersion(server.id) : '',
+      ]);
     });
+    win.webContents.on('did-start-navigation', (details) => {
+      if (details.isMainFrame && !details.isSameDocument) dockerManagement.closeLogConnection();
+    });
+    win.webContents.on('render-process-gone', () => dockerManagement.closeLogConnection());
+    win.once('closed', () => dockerManagement.closeLogConnection());
+    handle('docker-close-log', (value) => dockerManagement.closeLogConnection(z.uuid().parse(value)));
     handle('docker-read', async (serverId, supplied, raw) => {
       const server = getServer(serverId);
       const secret = text(supplied, 8192);
@@ -1612,6 +1626,7 @@ async function boot() {
       assertNoRelease();
       storage.importDatabase(value, real);
       onlineLogs.reconcile(value);
+      dockerManagement.closeLogConnection();
       emit({ kind: 'database', database: storage.database() });
       return storage.database();
     });

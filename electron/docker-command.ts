@@ -15,7 +15,7 @@ const run = createDockerRunSchema((value) => isIP(value) !== 0);
 export const dockerReadSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('list') }),
   z.object({ kind: z.literal('storage') }),
-  z.object({ kind: z.literal('logs'), id: containerId, since: z.enum(dockerLogWindows).optional() }),
+  z.object({ kind: z.literal('logs'), id: containerId, since: z.enum(dockerLogWindows).optional(), viewId: z.uuid().optional() }),
   ...(['stats', 'top'] as const).map((kind) => z.object({ kind: z.literal(kind), id: containerId })),
   z.object({ kind: z.literal('compose-config'), id: project }),
   z.object({ kind: z.literal('compose-check'), id: project, yaml: yaml.optional() }),
@@ -43,6 +43,7 @@ export const dockerWriteSchema = z.discriminatedUnion('kind', [
 ]);
 
 export const dockerCommand = (args: string[]) => 'docker ' + args.map(quote).join(' ');
+export class DockerConnectionError extends Error {}
 
 export async function dockerExec(
   transport: Transport,
@@ -53,7 +54,7 @@ export async function dockerExec(
   const { code, stdout, stderr } = await transport.exec(dockerCommand(args) + (mergeStderr ? ' 2>&1' : ''), {
     input, timeout, maxOutput: 8 * 1024 * 1024,
   });
-  if (code < 0 || code === 255) throw new Error(message + '。远端连接中断或命令超时');
+  if (code < 0 || code === 255) throw new DockerConnectionError(message + '。远端连接中断或命令超时');
   if (code !== 0) {
     const reason = dockerFailureReason(stderr) || dockerFailureReason(stdout);
     throw new Error(reason ? message + '。' + reason : message);

@@ -175,6 +175,7 @@ export interface DesktopAPI {
   cancelImageUpload(id: string): Promise<void>;
   cancelImageBuild(id: string): Promise<void>;
   dockerRead(serverId: string, credential: string, request: DockerRead): Promise<DockerReadResult>;
+  dockerCloseLog(viewId: string): Promise<void>;
   dockerStart(serverId: string, credential: string, request: DockerWrite, confirmation: string): Promise<DockerJob>;
   dockerJobs(): Promise<DockerJob[]>;
   dockerCancel(id: string): Promise<void>;

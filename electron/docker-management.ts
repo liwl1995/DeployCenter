@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream, createWriteStream } from 'node:fs';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -6,9 +6,9 @@ import { finished, pipeline } from 'node:stream/promises';
 import { stripVTControlCharacters } from 'node:util';
 import { z } from 'zod';
 import type { Database, Server } from '../src/model';
-import { dockerConfirmation, type DockerJob, type DockerRead, type DockerReadResult, type DockerRow, type DockerTab, type DockerWrite } from '../src/docker-management';
+import { dockerConfirmation, dockerLogServerKey, type DockerJob, type DockerLogRead, type DockerRead, type DockerReadResult, type DockerRow, type DockerTab, type DockerWrite } from '../src/docker-management';
 import type { Transport } from './ssh';
-import { dockerCommand, dockerExec, dockerRunArgs } from './docker-command';
+import { DockerConnectionError, dockerCommand, dockerExec, dockerRunArgs } from './docker-command';
 import { dockerTargets, readDockerSnapshot, type ComposeProject } from './docker-inventory';
 import { composeArgs, findComposeDirectory, putComposeFile, readComposeFile, validateCompose } from './docker-compose-workspace';
 import { dockerFailureReason, dockerProgressLine } from './docker-output';
@@ -16,6 +16,18 @@ import { LogLineBuffer } from './log-redactor';
 import { MemoryCredentials } from './native-capabilities';
 
 type Connect = (server: Server, credential: string, signal?: AbortSignal) => Promise<{ transport: Transport; credential?: string }>;
+type LogConnection = {
+  viewId: string;
+  containerId: string;
+  serverKey: string;
+  identity: string;
+  abort: AbortController;
+  ready: ReturnType<Connect>;
+  transport?: Transport;
+  established?: boolean;
+  idle?: ReturnType<typeof setTimeout>;
+  reads: number;
+};
 type FilePicker = (kind: 'save-image' | 'backup-volume' | 'restore-volume', name: string) => Promise<string | undefined>;
 type Inventory = Awaited<ReturnType<typeof readDockerSnapshot>>;
 type Job = DockerJob & { abort: AbortController };
@@ -124,9 +136,84 @@ export class DockerManagement {
   private readonly file: string;
   private readonly jobs: Job[] = [];
   private active?: Job;
+  private logConnection?: LogConnection;
 
-  constructor(dataDir: string, private readonly connect: Connect, private readonly pick: FilePicker, private readonly blocked: () => string | undefined) {
+  constructor(dataDir: string, private readonly connect: Connect, private readonly pick: FilePicker, private readonly blocked: () => string | undefined,
+    private readonly logIdentity: (server: Server, supplied: string) => string = () => '') {
     this.file = path.join(dataDir, 'docker-management', 'compose.json');
+  }
+  closeLogConnection(viewId?: string) {
+    const connection = this.logConnection;
+    if (!connection || (viewId && connection.viewId !== viewId)) return;
+    this.logConnection = undefined;
+    clearTimeout(connection.idle);
+    connection.abort.abort();
+    connection.transport?.close();
+  }
+
+  reconcileLogConnection(servers: Server[]) {
+    const connection = this.logConnection;
+    if (connection && !servers.some((server) => dockerLogServerKey(server) === connection.serverKey)) this.closeLogConnection();
+  }
+
+  private async readLogText(session: Awaited<ReturnType<Connect>>, request: DockerLogRead): Promise<DockerReadResult> {
+    const args = ['container', 'logs', '--timestamps', '--tail', '300'];
+    if (request.since) args.push('--since', request.since);
+    // 远端合并 Docker 的两个输出流，保留同一时间戳和无时间戳行的原始顺序。
+    const { stdout } = await dockerExec(session.transport, [...args, '--', request.id],
+      { message: '无法读取容器日志，请检查容器状态和日志驱动', mergeStderr: true });
+    return { kind: 'text', text: session.credential ? stdout.split(session.credential).join('••••••') : stdout };
+  }
+
+  private async readLogWithConnection(server: Server, supplied: string, request: DockerLogRead & { viewId: string }, retry = true): Promise<DockerReadResult> {
+    const serverKey = dockerLogServerKey(server);
+    const identity = createHash('sha256').update(JSON.stringify([this.logIdentity(server, supplied), supplied])).digest('hex');
+    let connection = this.logConnection;
+    if (!connection || connection.viewId !== request.viewId || connection.containerId !== request.id || connection.identity !== identity ||
+      connection.serverKey !== serverKey || (connection.established && connection.transport?.isConnected?.() === false)) {
+      this.closeLogConnection();
+      const abort = new AbortController();
+      const next: LogConnection = {
+        serverKey, viewId: request.viewId, containerId: request.id, identity, abort, reads: 0,
+        ready: Promise.resolve().then(async () => {
+          abort.signal.throwIfAborted();
+          const session = await this.connect(server, supplied, abort.signal);
+          if (abort.signal.aborted) {
+            session.transport.close();
+            abort.signal.throwIfAborted();
+          }
+          next.transport = session.transport;
+          await session.transport.connect();
+          abort.signal.throwIfAborted();
+          next.established = true;
+          return session;
+        }),
+      };
+      this.logConnection = connection = next;
+    }
+    clearTimeout(connection.idle);
+    connection.reads++;
+    let ready = false;
+    try {
+      const session = await connection.ready;
+      connection.abort.signal.throwIfAborted();
+      ready = true;
+      const result = await this.readLogText(session, request);
+      connection.abort.signal.throwIfAborted();
+      return result;
+    } catch (error) {
+      if (this.logConnection !== connection) throw error;
+      const interrupted = error instanceof DockerConnectionError || connection.transport?.isConnected?.() === false;
+      if (!ready || interrupted) this.closeLogConnection();
+      if (retry && ready && interrupted) return this.readLogWithConnection(server, supplied, request, false);
+      throw error;
+    } finally {
+      connection.reads--;
+      if (this.logConnection === connection && !connection.reads) {
+        connection.idle = setTimeout(() => { if (this.logConnection === connection) this.closeLogConnection(); }, 30_000);
+        connection.idle.unref();
+      }
+    }
   }
   busy() { return !!this.active; }
   listJobs(): DockerJob[] {
@@ -162,8 +249,13 @@ export class DockerManagement {
     return inventory;
   }
   async read(db: Database, server: Server, supplied: string, request: DockerRead): Promise<DockerReadResult> {
+    if (request.kind === 'logs' && request.viewId && server.auth !== 'alias') {
+      return this.readLogWithConnection(server, supplied, { ...request, viewId: request.viewId });
+    }
     const session = await this.connect(server, supplied);
     try {
+      // OpenSSH 别名的日志命令本身会完整认证，省去额外的探测连接。
+      if (request.kind === 'logs' && server.auth === 'alias') return await this.readLogText(session, request);
       await session.transport.connect();
       const redact = (text: string) => session.credential ? text.split(session.credential).join('••••••') : text;
       const t = session.transport;
@@ -189,14 +281,7 @@ export class DockerManagement {
         }
         return { kind: 'text', text: (await dockerExec(t, ['system', 'df'], { timeout })).stdout };
       }
-      if (request.kind === 'logs') {
-        const args = ['container', 'logs', '--timestamps', '--tail', '300'];
-        if (request.since) args.push('--since', request.since);
-        // 远端合并 Docker 的两个输出流，保留同一时间戳和无时间戳行的原始顺序。
-        const { stdout } = await dockerExec(t, [...args, '--', request.id],
-          { message: '无法读取容器日志，请检查容器状态和日志驱动', mergeStderr: true });
-        return { kind: 'text', text: redact(stdout) };
-      }
+      if (request.kind === 'logs') return await this.readLogText(session, request);
       if (request.kind === 'stats' || request.kind === 'top') {
         const args = request.kind === 'stats' ? ['container', 'stats', '--no-stream', '--', request.id] : ['container', 'top', request.id, '-eo', 'pid,ppid,user,comm'];
         return { kind: 'text', text: redact((await dockerExec(t, args, { message: '无法读取运行资源，请确认容器正在运行' })).stdout) };

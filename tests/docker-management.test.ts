@@ -1,4 +1,5 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -118,6 +119,81 @@ describe('容器管理命令', () => {
     });
     expect(exec).toHaveBeenCalledWith(dockerCommand(['container', 'logs', '--timestamps', '--tail', '300', '--since', '1h', '--', id]) + ' 2>&1', expect.any(Object));
     expect(dockerReadSchema.safeParse({ kind: 'logs', since: '5m', id }).success).toBe(false);
+  });
+
+  it('容器日志按页面及服务器复用连接，凭据或主机信任变化后重新连接', async () => {
+    const db = seed();
+    const server = { ...db.servers[0], auth: 'password' as const };
+    const viewId = randomUUID();
+    const request = { kind: 'logs', id: 'b'.repeat(64), viewId } as const;
+    const transports: { connect: ReturnType<typeof vi.fn>; close: ReturnType<typeof vi.fn> }[] = [];
+    let identity = 'pin-1:credential-1';
+    const connect = vi.fn(async () => {
+      const transport = { connect: vi.fn(), close: vi.fn(), exec: vi.fn().mockResolvedValue({ code: 0, stdout: 'ready', stderr: '' }) };
+      transports.push(transport);
+      return { transport: transport as unknown as Transport };
+    });
+    const manager = new DockerManagement(tmpdir(), connect, async () => undefined, () => undefined, () => identity);
+    try {
+      await Promise.all([manager.read(db, server, '', request), manager.read(db, server, '', { ...request, since: '15m' })]);
+      expect(connect).toHaveBeenCalledTimes(1);
+      expect(transports[0].connect).toHaveBeenCalledTimes(1);
+      manager.closeLogConnection(randomUUID());
+      expect(transports[0].close).not.toHaveBeenCalled();
+      identity = 'pin-2:credential-1';
+      await manager.read(db, server, '', request);
+      expect(connect).toHaveBeenCalledTimes(2);
+      expect(transports[0].close).toHaveBeenCalledTimes(1);
+      await manager.read(db, { ...server, port: server.port + 1 }, '', request);
+      expect(connect).toHaveBeenCalledTimes(3);
+      expect(transports[1].close).toHaveBeenCalledTimes(1);
+      manager.closeLogConnection(viewId);
+      expect(transports[2].close).toHaveBeenCalledTimes(1);
+    } finally {
+      manager.closeLogConnection();
+    }
+  });
+
+  it('容器日志断线只重新连接一次，空闲连接到期后关闭', async () => {
+    const db = seed();
+    const server = { ...db.servers[0], auth: 'password' as const };
+    const request = { kind: 'logs', id: 'b'.repeat(64), viewId: randomUUID() } as const;
+    const close = vi.fn();
+    const exec = vi.fn()
+      .mockResolvedValueOnce({ code: 0, stdout: 'initial', stderr: '' })
+      .mockResolvedValueOnce({ code: 255, stdout: '', stderr: '' })
+      .mockResolvedValue({ code: 0, stdout: 'recovered', stderr: '' });
+    const connect = vi.fn(async () => ({ transport: { connect: vi.fn(), exec, close } as unknown as Transport }));
+    const manager = new DockerManagement(tmpdir(), connect, async () => undefined, () => undefined);
+    vi.useFakeTimers();
+    try {
+      await manager.read(db, server, '', request);
+      await expect(manager.read(db, server, '', request)).resolves.toEqual({ kind: 'text', text: 'recovered' });
+      expect(connect).toHaveBeenCalledTimes(2);
+      expect(close).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(30_001);
+      expect(close).toHaveBeenCalledTimes(2);
+    } finally {
+      manager.closeLogConnection();
+      vi.useRealTimers();
+    }
+  });
+
+  it('日志页在凭据读取期间关闭时，不再发起 SSH 握手', async () => {
+    const db = seed();
+    const server = { ...db.servers[0], auth: 'key' as const };
+    const viewId = randomUUID();
+    const transport = { connect: vi.fn(), close: vi.fn() };
+    let resolve!: (session: { transport: Transport }) => void;
+    const connect = vi.fn(() => new Promise<{ transport: Transport }>((done) => { resolve = done; }));
+    const manager = new DockerManagement(tmpdir(), connect, async () => undefined, () => undefined);
+    const reading = manager.read(db, server, '', { kind: 'logs', id: 'b'.repeat(64), viewId });
+    await vi.waitFor(() => expect(connect).toHaveBeenCalledOnce());
+    manager.closeLogConnection(viewId);
+    resolve({ transport: transport as unknown as Transport });
+    await expect(reading).rejects.toThrow();
+    expect(transport.connect).not.toHaveBeenCalled();
+    expect(transport.close).toHaveBeenCalledOnce();
   });
 
   it('只读刷新只在 inspect 确认可见容器消失时重新列举一次，写操作终止预检', async () => {

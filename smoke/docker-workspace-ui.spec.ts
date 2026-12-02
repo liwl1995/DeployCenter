@@ -14,18 +14,29 @@ test('容器管理仅保存验证成功的 SSH 密码，重新进入自动连接
   await mkdir(path.resolve('.test-data'), { recursive: true });
   const dir = await mkdtemp(path.resolve('.test-data/docker-password-'));
   const password = 'isolated-docker-ssh-fixture';
+  const logContainerId = 'd'.repeat(64);
   const clients = new Set<ssh2.Connection>();
+  let authenticated = 0;
+  let logReads = 0;
   const ssh = new ssh2.Server({ hostKeys: [ssh2.utils.generateKeyPairSync('ed25519').private] }, (client) => {
     clients.add(client);
     client.on('error', () => {});
     client.on('close', () => clients.delete(client));
-    client.on('authentication', (request) => request.method === 'password' && request.password === password ? request.accept() : request.reject());
+    client.on('authentication', (request) => {
+      if (request.method !== 'password' || request.password !== password) return request.reject();
+      authenticated++;
+      request.accept();
+    });
     client.on('ready', () => client.on('session', (accept) => accept().on('exec', (open, _reject, info) => {
       const stream = open();
       stream.on('error', () => {});
+      if (info.command.startsWith("docker 'container' 'logs'")) logReads++;
       const output = info.command.startsWith("docker 'version'") ? '29.1.3\n'
         : info.command === 'docker compose version --short' ? '2.40.3+ds1-0ubuntu1~24.04.1\n'
-        : info.command === 'docker compose ls --all --format json' ? '[]\n' : '';
+        : info.command === 'docker compose ls --all --format json' ? '[]\n'
+        : info.command.startsWith("docker 'container' 'ls'") ? logContainerId
+        : info.command.startsWith("docker 'container' 'inspect'") ? JSON.stringify({ Id: logContainerId, Name: '/log-fixture', Image: 'sha256:test' })
+        : info.command.startsWith("docker 'container' 'logs'") ? '2026-12-02T01:02:03.000000000Z 回环日志' : '';
       stream.write(output);
       stream.exit(0);
       stream.end();
@@ -86,6 +97,27 @@ test('容器管理仅保存验证成功的 SSH 密码，重新进入自动连接
     await button('刷新').click();
     await expect(page.getByRole('alert')).toHaveCount(0);
     await expect(button('创建网络')).toBeEnabled();
+    await expect.poll(() => clients.size).toBe(0);
+    const beforeLogs = authenticated;
+    await page.getByRole('tab', { name: '容器', exact: true }).click();
+    await button('展开 log-fixture 详情').click();
+    await button('查看日志').click();
+    await expect(page.getByText('回环日志', { exact: true })).toBeVisible();
+    await page.getByRole('combobox', { name: '时间范围' }).selectOption('15m');
+    await expect(page.getByText('回环日志', { exact: true })).toBeVisible();
+    const beforeAutoRefresh = logReads;
+    const autoRefresh = page.getByRole('checkbox', { name: '自动刷新' });
+    await autoRefresh.check();
+    await expect.poll(() => logReads).toBeGreaterThanOrEqual(beforeAutoRefresh + 2);
+    await autoRefresh.uncheck();
+    expect(authenticated).toBe(beforeLogs + 1);
+    for (const client of clients) client.end();
+    await expect.poll(() => clients.size).toBe(0);
+    await button('刷新').click();
+    await expect.poll(() => authenticated).toBe(beforeLogs + 2);
+    await expect(page.getByText('回环日志', { exact: true })).toBeVisible();
+    await button('返回列表').click();
+    await expect.poll(() => clients.size).toBe(0);
   } finally {
     await app?.close();
     for (const client of clients) client.end();
