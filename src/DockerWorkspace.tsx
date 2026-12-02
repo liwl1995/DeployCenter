@@ -4,10 +4,10 @@ import { AppPageHeader } from './design/shell/AppPageHeader';
 import { workspaceIcons } from './design/shell/workspace-icons';
 import { Button } from './design/ui/button';
 import { PageTabs } from './design/ui/page-tabs';
-import { DockerActionForm, DockerCleanup, DockerComposeEditor, DockerLogWorkspace, DockerReadModal, dockerError, type TextField } from './DockerDialogs';
+import { DockerActionForm, DockerCleanup, DockerComposeEditor, DockerLogWorkspace, DockerReadModal, dockerError, type DockerComposeDraft, type TextField } from './DockerDialogs';
 import { DockerPortSummary, DockerResourceDetails, shortDockerId } from './DockerResourceDetails';
 import { dockerConfirmation, dockerTabs, imageIdValue, type DockerJob, type DockerRead, type DockerRow, type DockerRun, type DockerSnapshot, type DockerTab, type DockerWrite } from './docker-management';
-import { DockerRunForm } from './DockerRunForm';
+import { DockerRunForm, dockerDefaultPortBinding } from './DockerRunForm';
 import { MoreMenu, type MenuAction } from './EntityActions';
 import { VirtualLogs } from './LogViewer';
 import { operationLabels } from './operations';
@@ -16,13 +16,14 @@ import type { DesktopAPI } from './platform';
 import { Badge, Field, Modal } from './ui';
 
 type Page = DockerTab | 'tools';
-type Dialog =
+type EditableDialog =
+  | { kind: 'form'; title: string; fields: TextField[]; build: (values: Record<string, string>) => DockerWrite; note?: string; draft?: Record<string, string> }
+  | { kind: 'config'; row: DockerRow; draft?: DockerComposeDraft };
+type Dialog = EditableDialog
   | { kind: 'credential' }
   | { kind: 'run'; seed: Partial<DockerRun> }
-  | { kind: 'form'; title: string; fields: TextField[]; build: (values: Record<string, string>) => DockerWrite; note?: string }
-  | { kind: 'confirm'; title: string; command: DockerWrite; details: [string, string][]; message?: string }
+  | { kind: 'confirm'; title: string; command: DockerWrite; details: [string, string][]; message?: string; returnTo?: EditableDialog }
   | { kind: 'read'; title: string; request: DockerRead }
-  | { kind: 'config'; row: DockerRow }
   | { kind: 'members'; row: DockerRow }
   | { kind: 'cleanup' }
   | { kind: 'jobs'; id?: string };
@@ -76,7 +77,10 @@ function runtimeLabel(row: DockerRow) {
 function runDetails(config: DockerRun): [string, string][] {
   return [
     ['容器', config.name], ['镜像', imageIdValue(config.image)], ['网络', config.network], ['重启策略', config.restart],
-    ['端口映射', config.ports.map((row) => (row.address ? row.address + ':' : '') + row.host + ' → ' + row.container + '/' + row.protocol).join('、') || '—'],
+    ['端口映射', config.ports.map(({ address, host, container, protocol }) => {
+      const binding = address ? (address.includes(':') ? '[' + address + ']' : address) + ':' : 'Docker 默认 · ';
+      return binding + host + ' → ' + container + '/' + protocol;
+    }).join('、') || '—'],
     ['环境变量', config.env.map((row) => row.key + '=••••••').join('、') || '—'],
     ['挂载', config.mounts.map((row) => row.source + ' → ' + row.target + (row.readonly ? '（只读）' : '（读写）')).join('、') || '—'],
     ['CPU / 内存', (config.cpu || '不限') + ' / ' + (config.memory ? config.memory + ' MiB' : '不限')],
@@ -236,9 +240,13 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
     if (next === 'tools') setToolsOpened(true);
     setPage(next);
   };
-  const confirm = (title: string, command: DockerWrite, details: [string, string][] = [], message?: string) => {
+  const confirm = (title: string, command: DockerWrite, details: [string, string][] = [], message?: string, returnTo?: EditableDialog) => {
     setConfirmation('');
-    open({ kind: 'confirm', title, command, details, message });
+    open({ kind: 'confirm', title, command, details, message, returnTo });
+  };
+  const dismissConfirmation = () => {
+    if (dialog?.kind === 'confirm' && dialog.returnTo) open(dialog.returnTo);
+    else close();
   };
   const form = (title: string, fields: TextField[], build: (values: Record<string, string>) => DockerWrite, note?: string) =>
     open({ kind: 'form', title, fields, build, note });
@@ -604,13 +612,19 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
         <p className="note">{server.credentialMode === 'windows' ? '连接成功后通过 Windows 加密保存。' : '仅在当前容器管理页面使用。'}</p>
       </Modal>}
       {dialog?.kind === 'run' && snapshot && <DockerRunForm snapshot={snapshot} seed={dialog.seed} onClose={close}
-        onPreview={(config) => confirm('确认运行容器', { kind: 'run', config }, runDetails(config))} />}
-      {dialog?.kind === 'form' && <DockerActionForm title={dialog.title} fields={dialog.fields} note={dialog.note} onClose={close}
-        onSubmit={(values) => confirm('确认' + dialog.title, dialog.build(values), dialog.fields.filter((field) => !field.yaml)
-          .map((field) => [field.label, field.options?.find((option) => option.value === values[field.name])?.label || values[field.name]]), dialog.note)} />}
-      {dialog?.kind === 'confirm' && server && <Modal title={dialog.title} wide={dialog.command.kind === 'run'} onClose={close} closeDisabled={working} footer={<>
-        <Button variant="neutral" onClick={() => dialog.command.kind === 'run' ? startForm(dialog.command.config) : close()} disabled={working}>
-          {dialog.command.kind === 'run' ? '返回编辑' : '取消'}
+        onPreview={(config) => confirm('确认运行容器', { kind: 'run', config }, runDetails(config),
+          config.ports.some((row) => !row.address) ? dockerDefaultPortBinding : undefined)} />}
+      {dialog?.kind === 'form' && <DockerActionForm title={dialog.title} fields={dialog.fields} note={dialog.note} draft={dialog.draft} onClose={close}
+        onSubmit={(values) => {
+          const command = dialog.build(values);
+          const details = dialog.fields.filter((field) => !field.yaml).map((field): [string, string] => [
+            field.label, field.options?.find((option) => option.value === values[field.name])?.label || values[field.name],
+          ]);
+          confirm('确认' + dialog.title, command, details, dialog.note, command.kind === 'compose-register' ? { ...dialog, draft: values } : undefined);
+        }} />}
+      {dialog?.kind === 'confirm' && server && <Modal title={dialog.title} wide={dialog.command.kind === 'run'} onClose={dismissConfirmation} closeDisabled={working} footer={<>
+        <Button variant="neutral" onClick={() => dialog.command.kind === 'run' ? startForm(dialog.command.config) : dismissConfirmation()} disabled={working}>
+          {dialog.command.kind === 'run' || dialog.returnTo ? '返回编辑' : '取消'}
         </Button>
         <Button onClick={() => void launch(dialog.command)} disabled={locked || (!!proof && confirmation !== proof)}>
           {dialog.command.kind === 'run' ? '创建并运行' : '确认执行'}
@@ -625,9 +639,12 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
         </div>
       </Modal>}
       {dialog?.kind === 'read' && <DockerReadModal title={dialog.title} request={dialog.request} read={read} onClose={close} />}
-      {dialog?.kind === 'config' && <DockerComposeEditor name={dialog.row.id} files={dialog.row.configFiles} read={read} locked={!!dialog.row.protected || locked} onClose={close}
-        onApply={() => confirm('应用配置', { kind: 'compose', id: dialog.row.id, action: 'up' }, [['项目', dialog.row.name]], '将应用服务器上已保存的配置，可能会创建或重建项目容器。')}
-        onSave={(yaml, revision) => confirm('确认保存 Compose 配置', { kind: 'compose', id: dialog.row.id, action: 'save', yaml, revision }, [['项目', dialog.row.name]])} />}
+      {dialog?.kind === 'config' && <DockerComposeEditor name={dialog.row.id} files={dialog.row.configFiles} read={read}
+        locked={!!dialog.row.protected || locked} draft={dialog.draft} onClose={close}
+        onApply={(draft) => confirm('应用配置', { kind: 'compose', id: dialog.row.id, action: 'up' }, [['项目', dialog.row.name]],
+          '将应用服务器上已保存的配置，可能会创建或重建项目容器。', { ...dialog, draft })}
+        onSave={(draft) => confirm('确认保存 Compose 配置', { kind: 'compose', id: dialog.row.id, action: 'save', yaml: draft.yaml, revision: draft.revision },
+          [['项目', dialog.row.name]], undefined, { ...dialog, draft })} />}
       {dialog?.kind === 'members' && <Modal title={'服务与日志 · ' + dialog.row.name} wide onClose={close} footer={<Button variant="neutral" onClick={close}>关闭</Button>}>
         <div className="docker-modal-stack">
           {memberOrder(dialog.row).map((row) => (

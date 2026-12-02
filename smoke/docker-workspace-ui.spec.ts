@@ -159,7 +159,7 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
       });
       ipcMain.removeHandler('deploy:docker-start');
       ipcMain.handle('deploy:docker-start', (_event, _server, _secret, request: DockerWrite, confirmation) => {
-        if (request.kind !== 'run' || request.config.name !== 'preview-fixture' || confirmation !== 'Docker 验收服务器')
+        if (request.kind !== 'run' || request.config.name !== 'preview-fixture' || request.config.ports[0]?.address !== '' || confirmation !== 'Docker 验收服务器')
           throw new Error('断言容器配置与正式服务器确认');
         job = { id: 'job', server: 'Docker 验收服务器', title: '运行容器 · preview-fixture',
           status: 'done', started: Date.now(), canCancel: false,
@@ -287,11 +287,37 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
     const composeTable = page.getByRole('table', { name: 'Compose 项目列表' });
     await expect(composeTable.locator('.docker-state-good .docker-state-count')).toHaveText('3/3');
     await expect(composeTable.locator('.docker-state-warn .docker-state-count')).toHaveText('2/3');
+    const composeYaml = 'services: {app: {image: nginx}}';
+    await button('导入 Compose').click();
+    const importForm = page.getByRole('dialog', { name: '导入 Compose', exact: true });
+    await importForm.getByLabel('项目名称', { exact: true }).fill('fixture-compose');
+    await importForm.getByLabel('服务器项目目录', { exact: true }).fill('/srv/fixture-compose');
+    await importForm.getByLabel('选择本机 YAML', { exact: true }).setInputFiles({
+      name: 'compose.yaml', mimeType: 'text/yaml', buffer: Buffer.from(composeYaml),
+    });
+    await expect(importForm.getByLabel('compose.yaml', { exact: true })).toHaveValue(composeYaml);
+    await importForm.getByRole('button', { name: '下一步' }).click();
+    const importReview = page.getByRole('dialog', { name: '确认导入 Compose' });
+    await importReview.getByLabel('输入 Docker 验收服务器 确认', { exact: true }).fill('Docker 验收服务器');
+    await importReview.getByRole('button', { name: '返回编辑' }).click();
+    await expect(importForm.getByLabel('项目名称', { exact: true })).toHaveValue('fixture-compose');
+    await expect(importForm.getByLabel('服务器项目目录', { exact: true })).toHaveValue('/srv/fixture-compose');
+    await expect(importForm.getByLabel('compose.yaml', { exact: true })).toHaveValue(composeYaml);
+    await importForm.getByRole('button', { name: '下一步' }).click();
+    await expect(importReview.getByRole('button', { name: '确认执行' })).toBeDisabled();
+    await page.keyboard.press('Escape');
+    await expect(importForm).toBeVisible();
+    await importForm.getByRole('button', { name: '取消' }).click();
     await button('展开 all-running 详情').click();
     await button('查看配置').click();
     const editableConfig = page.getByRole('dialog', { name: 'Compose 配置 · all-running' });
-    await editableConfig.getByRole('textbox', { name: '配置文件' }).fill('services: {app: {image: nginx}}');
+    await editableConfig.getByRole('textbox', { name: '配置文件' }).fill(composeYaml);
     await expect(editableConfig.getByRole('button', { name: '应用配置', exact: true })).toBeDisabled();
+    await expect(editableConfig.getByRole('button', { name: '保存配置', exact: true })).toBeEnabled();
+    await editableConfig.getByRole('button', { name: '保存配置', exact: true }).click();
+    await expect(page.getByRole('dialog', { name: '确认保存 Compose 配置' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(editableConfig.getByRole('textbox', { name: '配置文件' })).toHaveValue(composeYaml);
     await expect(editableConfig.getByRole('button', { name: '保存配置', exact: true })).toBeEnabled();
     await page.keyboard.press('Escape');
     await button('展开 part-running 详情').click();
@@ -317,6 +343,8 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
     await composeConfig.getByRole('button', { name: '应用配置', exact: true }).click();
     await expect(page.getByRole('dialog', { name: '应用配置' }).getByRole('button', { name: '确认执行' })).toBeDisabled();
     await page.keyboard.press('Escape');
+    await expect(composeConfig).toBeVisible();
+    await composeConfig.getByRole('button', { name: '关闭', exact: true }).last().click();
     await button('关闭资源详情').click();
     await tab('网络').click();
     await expect.poll(() => page.locator('.docker-identity-line').evaluate((line) => {
@@ -383,6 +411,14 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
       await button('运行容器').press('Enter');
       const form = page.getByRole('dialog', { name: '运行容器' });
       await form.getByLabel('容器名称', { exact: true }).fill('preview-fixture');
+      if (theme === 'dark') {
+        await form.getByRole('button', { name: '添加端口' }).click();
+        await expect(form.getByLabel('监听地址', { exact: true })).toHaveValue('127.0.0.1');
+        await form.getByLabel('监听地址', { exact: true }).clear();
+        await form.getByLabel('服务器端口', { exact: true }).fill('8080');
+        await form.getByLabel('容器端口', { exact: true }).fill('80');
+        await expect(form.getByText(/通常会将端口开放到服务器的所有网络接口/)).toBeVisible();
+      }
       await form.getByRole('button', { name: '添加变量' }).click();
       await form.getByLabel('变量名', { exact: true }).fill('TOKEN');
       await form.getByLabel('变量值', { exact: true }).fill('fixture-only');
@@ -391,6 +427,10 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
       await next.click();
       const confirm = page.getByRole('dialog', { name: '确认运行容器' });
       await expect(confirm).not.toContainText('fixture-only');
+      if (theme === 'dark') {
+        await expect(confirm.getByText('Docker 默认 · 8080 → 80/tcp', { exact: true })).toBeVisible();
+        await expect(confirm.getByText(/通常会将端口开放到服务器的所有网络接口/)).toBeVisible();
+      }
       const execute = confirm.getByRole('button', { name: '创建并运行' });
       await expect(execute).toBeDisabled();
       await confirm.getByLabel('输入 Docker 验收服务器 确认', { exact: true }).fill('Docker 验收服务器');

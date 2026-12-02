@@ -20,16 +20,17 @@ export type TextField = {
   yaml?: boolean;
 };
 
-export function DockerActionForm({ title, fields, note, onClose, onSubmit }: {
+export function DockerActionForm({ title, fields, note, draft, onClose, onSubmit }: {
   title: string;
   fields: TextField[];
   note?: string;
+  draft?: Record<string, string>;
   onClose: () => void;
   onSubmit: (values: Record<string, string>) => void;
 }) {
   const id = useId();
   const [values, setValues] = useState<Record<string, string>>(() =>
-    Object.fromEntries(fields.map((field) => [field.name, field.value ?? field.options?.[0]?.value ?? ''])));
+    draft ?? Object.fromEntries(fields.map((field) => [field.name, field.value ?? field.options?.[0]?.value ?? ''])));
   const [error, setError] = useState('');
   const update = (key: string, value: string) => setValues((previous) => ({ ...previous, [key]: value }));
   return (
@@ -140,37 +141,38 @@ export function DockerLogWorkspace({ name, server, request, read, followLogs, on
   </section>;
 }
 
-export function DockerComposeEditor({ name, files, read, locked, onClose, onSave, onApply }: {
+export type DockerComposeDraft = { yaml: string; initialYaml: string; revision: string };
+
+export function DockerComposeEditor({ name, files, read, locked, draft, onClose, onSave, onApply }: {
   name: string;
   files?: string[];
   read: DockerReadFn;
   locked: boolean;
+  draft?: DockerComposeDraft;
   onClose: () => void;
-  onSave: (yaml: string, revision: string) => void;
-  onApply: () => void;
+  onSave: (draft: DockerComposeDraft) => void;
+  onApply: (draft?: DockerComposeDraft) => void;
 }) {
   const manifestOnly = files !== undefined && files.length !== 1;
   const canValidateGroup = manifestOnly && !!files.length;
-  const [yaml, setYaml] = useState('');
-  const [initialYaml, setInitialYaml] = useState('');
-  const [revision, setRevision] = useState('');
-  const [pending, setPending] = useState(!manifestOnly);
+  const [value, setValue] = useState<DockerComposeDraft>(draft ?? { yaml: '', initialYaml: '', revision: '' });
+  const { yaml, initialYaml, revision } = value;
+  const [pending, setPending] = useState(!manifestOnly && !draft);
   const [feedback, setFeedback] = useState<{ text: string; error: boolean }>();
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
-    if (manifestOnly) return () => { alive.current = false; };
+    // 保留最初读取的版本，返回编辑时不会用新读取的配置覆盖草稿或跳过保存时的版本校验。
+    if (manifestOnly || draft) return () => { alive.current = false; };
     void read({ kind: 'compose-config', id: name }).then((result) => {
       if (alive.current && result.kind === 'config') {
-        setYaml(result.yaml);
-        setInitialYaml(result.yaml);
-        setRevision(result.revision);
+        setValue({ yaml: result.yaml, initialYaml: result.yaml, revision: result.revision });
       }
     }).catch((error) => {
       if (alive.current) setFeedback({ text: dockerError(error), error: true });
     }).finally(() => { if (alive.current) setPending(false); });
     return () => { alive.current = false; };
-  }, [name, read, manifestOnly]);
+  }, [name, read, manifestOnly, draft]);
   const validate = async () => {
     setPending(true);
     try {
@@ -185,11 +187,12 @@ export function DockerComposeEditor({ name, files, read, locked, onClose, onSave
     <Modal title={'Compose 配置 · ' + name} wide onClose={onClose} footer={<>
       <Button variant="neutral" onClick={onClose}>关闭</Button>
       <Button variant="neutral" onClick={() => void validate()} disabled={(!revision && !canValidateGroup) || pending}>校验配置</Button>
-      {!locked && !manifestOnly && <Button variant={edited ? 'default' : 'neutral'} onClick={() => onSave(yaml, revision)} disabled={!edited || !yaml.trim() || !revision || pending}>保存配置</Button>}
-      <Button variant={edited ? 'neutral' : 'default'} onClick={onApply} disabled={locked || edited || pending || files?.length === 0}>应用配置</Button>
+      {!locked && !manifestOnly && <Button variant={edited ? 'default' : 'neutral'} onClick={() => onSave(value)} disabled={!edited || !yaml.trim() || !revision || pending}>保存配置</Button>}
+      <Button variant={edited ? 'neutral' : 'default'} onClick={() => onApply(revision ? value : undefined)} disabled={locked || edited || pending || files?.length === 0}>应用配置</Button>
     </>}>
       <div className="docker-modal-stack">
-        {revision && <Field label="配置文件"><textarea className="docker-yaml" rows={15} spellCheck={false} readOnly={locked} value={yaml} onChange={(e) => { setYaml(e.target.value); setFeedback(undefined); }} /></Field>}
+        {revision && <Field label="配置文件"><textarea className="docker-yaml" rows={15} spellCheck={false} readOnly={locked} value={yaml}
+          onChange={(event) => { const text = event.target.value; setValue((previous) => ({ ...previous, yaml: text })); setFeedback(undefined); }} /></Field>}
         {manifestOnly && (files.length ? <>
           <p className="note">此项目使用多个配置文件，请在服务器上编辑。应用配置会按顺序使用以下文件。</p>
           <ul className="docker-detail-tags">{files.map((file, index) => <li className="docker-detail-tag path" key={index}>{file}</li>)}</ul>

@@ -5,6 +5,7 @@ import { imageIdValue, type DockerRun, type DockerSnapshot } from './docker-mana
 import { Field, Modal } from './ui';
 
 type Rows = 'ports' | 'env' | 'mounts';
+export const dockerDefaultPortBinding = '监听地址留空时使用 Docker 默认绑定，通常会将端口开放到服务器的所有网络接口。';
 const defaults = {
   ports: { address: '127.0.0.1', host: 0, container: 0, protocol: 'tcp' as const },
   env: { key: '', value: '' },
@@ -60,9 +61,10 @@ export function DockerRunForm({ snapshot, seed, onClose, onPreview }: {
         </div>
         <section className="docker-form-group">
           {group('端口映射', '添加端口', 'ports')}
+          {draft.ports.length > 0 && <p className="note">{dockerDefaultPortBinding}</p>}
           {draft.ports.map((row, index) => (
             <div key={index} className="docker-form-row">
-              <Field label="监听地址"><input value={row.address} placeholder="留空使用服务器默认" onChange={(e) => editRow('ports', index, { ...row, address: e.target.value })} /></Field>
+              <Field label="监听地址"><input value={row.address} placeholder="Docker 默认绑定" onChange={(e) => editRow('ports', index, { ...row, address: e.target.value })} /></Field>
               <Field label="服务器端口"><input type="number" min={1} max={65535} required value={row.host || ''} onChange={(e) => editRow('ports', index, { ...row, host: Number(e.target.value) })} /></Field>
               <Field label="容器端口"><input type="number" min={1} max={65535} required value={row.container || ''} onChange={(e) => editRow('ports', index, { ...row, container: Number(e.target.value) })} /></Field>
               <Field label="协议"><select value={row.protocol} onChange={(e) => editRow('ports', index, { ...row, protocol: e.target.value as 'tcp' | 'udp' })}><option value="tcp">TCP</option><option value="udp">UDP</option></select></Field>
