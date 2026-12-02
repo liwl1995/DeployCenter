@@ -1543,6 +1543,13 @@ p.code,
 }
 .docker-form-group > summary { cursor: pointer; }
 .docker-form-group > .form-grid { margin-top: var(--space-3); }
+.docker-env-group {
+  min-width: 0;
+  margin: 0;
+  padding-inline: 0;
+  border-inline: 0;
+  border-bottom: 0;
+}
 .docker-form-row {
   display: grid;
   align-items: end;

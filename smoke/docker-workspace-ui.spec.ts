@@ -222,6 +222,8 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
       ipcMain.handle('deploy:docker-start', (_event, _server, _secret, request: DockerWrite, confirmation) => {
         if (request.kind !== 'run' || request.config.name !== 'preview-fixture' || request.config.ports[0]?.address !== '' || confirmation !== 'Docker 验收服务器')
           throw new Error('断言容器配置与正式服务器确认');
+        if (request.config.env.find((entry) => entry.key === 'ENV_FILE_ONLY')?.value !== 'edited-imported-value')
+          throw new Error('提交的配置应使用导入后编辑的变量值');
         job = { id: 'job', server: 'Docker 验收服务器', title: '运行容器 · preview-fixture',
           status: 'done', started: Date.now(), canCancel: false,
           lines: ['资源核对通过，操作已执行，远端状态已返回。', '操作完成'] };
@@ -564,10 +566,30 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
         await expect(form.getByRole('alert')).toHaveCount(0);
         await form.getByRole('button', { name: '显示变量值' }).click();
       }
+      const importEnv = form.getByRole('button', { name: '导入变量文件', exact: true });
+      await importEnv.scrollIntoViewIfNeeded();
+      await expect(importEnv).toBeInViewport({ ratio: 1 });
+      const chooseEnvFile = async (text: string) => {
+        const [chooser] = await Promise.all([page.waitForEvent('filechooser'), importEnv.press('Enter')]);
+        await chooser.setFiles({ name: '.env', mimeType: 'text/plain', buffer: Buffer.from(text) });
+      };
+      await chooseEnvFile('ENV_FILE_ONLY=\u6d4b\u8bd5=\u503c\r\nTOKEN=conflict');
+      await expect(form.getByRole('alert')).toContainText('第 2 行的变量名重复');
+      await expect(envValues).toHaveCount(1);
+      await chooseEnvFile('# env\r\nENV_FILE_ONLY=\u6d4b\u8bd5=\u503c');
+      await expect(form.getByRole('status')).toContainText('已导入 1 个环境变量');
+      await expect(form.getByLabel('变量名', { exact: true }).nth(1)).toHaveValue('ENV_FILE_ONLY');
+      await expect(envValues.first()).toHaveValue('fixture-only');
+      await expect(envValues.nth(1)).toHaveAttribute('type', 'password');
+      await form.getByRole('button', { name: '显示变量值' }).nth(1).click();
+      await expect(envValues.nth(1)).toHaveValue('测试=值');
+      await envValues.nth(1).fill('edited-imported-value');
       await expect(next).toBeInViewport({ ratio: 1 });
       await next.click();
       const confirm = page.getByRole('dialog', { name: '确认运行容器' });
       await expect(confirm).not.toContainText('fixture-only');
+      await expect(confirm).not.toContainText('edited-imported-value');
+      await expect(confirm.getByText(/ENV_FILE_ONLY=••••••/)).toBeVisible();
       if (theme === 'dark') {
         await expect(confirm.getByText('Docker 默认 · 8080 → 80/tcp、Docker 默认 · 8081 → 81/tcp', { exact: true })).toBeVisible();
         await expect(confirm.getByText(/通常会将端口开放到服务器的所有网络接口/)).toBeVisible();

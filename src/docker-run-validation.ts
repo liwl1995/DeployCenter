@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { DockerRun } from './docker-management';
 
 const dockerText = (message: string) => z.string().max(4096, message).refine((value) => !value.includes('\0'), message);
 export const dockerName = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/, '请使用字母、数字、点、下划线或短横线，以字母或数字开头');
@@ -9,6 +10,43 @@ export const dockerAbsolutePath = dockerText('路径过长或包含空字符').r
 const port = z.number().int('请输入整数端口').min(1, '请输入 1–65535 之间的端口').max(65535, '请输入 1–65535 之间的端口');
 const ipv4 = z.ipv4();
 const ipv6 = z.ipv6();
+const envLimit = 100;
+const envLimitMessage = '最多添加 100 个环境变量';
+const envEntry = z.object({
+  key: z.string().regex(/^[a-zA-Z_][a-zA-Z0-9_]{0,127}$/, '请以字母或下划线开头，只使用字母、数字和下划线'),
+  value: dockerText('变量值过长或包含空字符').refine((value) => !/[\r\n]/.test(value), '环境变量值须为单行'),
+});
+
+export function importDockerEnvFile(bytes: ArrayBuffer, existing: DockerRun['env']): DockerRun['env'] {
+  let content: string;
+  try {
+    content = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    throw new Error('请选择 UTF-8 编码的环境变量文件。');
+  }
+  const imported: DockerRun['env'] = [];
+  const names = new Set(existing.map(({ key }) => key));
+  const lines = content.split(/\r?\n/);
+  for (const [index, raw] of lines.entries()) {
+    const line = raw.trimStart();
+    if (!line || line.startsWith('#')) continue;
+    const prefix = `第 ${index + 1} 行`;
+    const equals = line.indexOf('=');
+    if (equals < 0) throw new Error(prefix + '缺少等号，请使用 变量名=值 格式。');
+    // 按 Docker 环境变量文件的规则保留等号右侧的空格和引号。
+    const entry = envEntry.safeParse({ key: line.slice(0, equals), value: line.slice(equals + 1) });
+    if (!entry.success) {
+      const issue = entry.error.issues[0];
+      throw new Error(prefix + (issue.path[0] === 'key' ? '的变量名无效。' : '：' + issue.message + '。'));
+    }
+    if (names.has(entry.data.key)) throw new Error(prefix + '的变量名重复。请移除文件内或表单中的同名变量后重试。');
+    if (existing.length + imported.length >= envLimit) throw new Error(envLimitMessage + '，请减少变量后重试。');
+    names.add(entry.data.key);
+    imported.push(entry.data);
+  }
+  if (!imported.length) throw new Error('文件中没有可导入的环境变量。');
+  return [...existing, ...imported];
+}
 
 function browserAddress(value: string) {
   if (ipv4.safeParse(value).success) return true;
@@ -24,10 +62,7 @@ export function createDockerRunSchema(isAddress: (value: string) => boolean = br
       address: z.string().max(50, '监听地址过长').refine((value) => value === '' || isAddress(value), '请输入有效的 IP 地址，或留空'),
       host: port, container: port, protocol: z.enum(['tcp', 'udp']),
     })).max(40, '最多添加 40 个端口映射'),
-    env: z.array(z.object({
-      key: z.string().regex(/^[a-zA-Z_][a-zA-Z0-9_]{0,127}$/, '请以字母或下划线开头，只使用字母、数字和下划线'),
-      value: dockerText('变量值过长或包含空字符').refine((value) => !/[\r\n]/.test(value), '环境变量值须为单行'),
-    })).max(100, '最多添加 100 个环境变量'),
+    env: z.array(envEntry).max(envLimit, envLimitMessage),
     mounts: z.array(z.object({
       type: z.enum(['bind', 'volume']), source: dockerResource, target: dockerAbsolutePath, readonly: z.boolean(),
     })).max(40, '最多添加 40 个挂载'),

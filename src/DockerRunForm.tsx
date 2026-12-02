@@ -1,8 +1,8 @@
-import { Eye, EyeOff, Plus, X } from 'lucide-react';
+import { Eye, EyeOff, FolderOpen, Plus, X } from 'lucide-react';
 import { useId, useRef, useState, type ComponentProps } from 'react';
 import { Button } from './design/ui/button';
 import { dockerDefaultPortBinding, imageIdValue, type DockerRun, type DockerSnapshot } from './docker-management';
-import { dockerRunFormSchema } from './docker-run-validation';
+import { dockerRunFormSchema, importDockerEnvFile } from './docker-run-validation';
 import { Field, Modal } from './ui';
 
 type Rows = 'ports' | 'env' | 'mounts';
@@ -32,8 +32,11 @@ export function DockerRunForm({ snapshot, seed, onClose, onPreview }: {
 }) {
   const formId = useId();
   const formRef = useRef<HTMLFormElement>(null);
+  const envFile = useRef<HTMLInputElement>(null);
   const [attempted, setAttempted] = useState(false);
   const [visibleEnv, setVisibleEnv] = useState<number>();
+  const [importing, setImporting] = useState(false);
+  const [importResult, setImportResult] = useState<{ text: string; failed?: boolean }>();
   const { images, networks, volumes } = snapshot.resources;
   const availableNetworks = networks.filter((row) => row.protected !== '由 Compose 项目管理');
   const [draft, setDraft] = useState<DockerRun>({
@@ -49,6 +52,25 @@ export function DockerRunForm({ snapshot, seed, onClose, onPreview }: {
     if (key === 'env') setVisibleEnv(undefined);
     setDraft((previous) => ({ ...previous, [key]: previous[key].filter((_, i) => i !== index) }));
   };
+  async function importEnv(file: File) {
+    if (file.size > 2 * 1024 * 1024) {
+      setImportResult({ text: '环境变量文件不能超过 2 MB。', failed: true });
+      return;
+    }
+    setImporting(true);
+    setImportResult(undefined);
+    try {
+      const bytes = await file.arrayBuffer().catch(() => { throw new Error('无法读取环境变量文件，请重新选择。'); });
+      const merged = importDockerEnvFile(bytes, draft.env);
+      set('env', merged);
+      setVisibleEnv(undefined);
+      setImportResult({ text: `已导入 ${merged.length - draft.env.length} 个环境变量。` });
+    } catch (error) {
+      setImportResult({ text: error instanceof Error ? error.message : '无法导入环境变量文件。', failed: true });
+    } finally {
+      setImporting(false);
+    }
+  }
   const validation = attempted ? dockerRunFormSchema.safeParse(draft) : undefined;
   const errors = new Map<string, string>();
   if (validation && !validation.success) {
@@ -61,7 +83,12 @@ export function DockerRunForm({ snapshot, seed, onClose, onPreview }: {
   const group = (label: string, action: string, key: Rows) => (
     <div className="row spread wrap">
       <h3>{label}</h3>
-      <Button type="button" variant="neutral" size="compact" onClick={() => add(key)}><Plus size={14} />{action}</Button>
+      <div className="row wrap">
+        {key === 'env' && <Button type="button" variant="neutral" size="compact" onClick={() => envFile.current?.click()}>
+          <FolderOpen size={14} />导入变量文件
+        </Button>}
+        <Button type="button" variant="neutral" size="compact" onClick={() => add(key)}><Plus size={14} />{action}</Button>
+      </div>
     </div>
   );
   const removeButton = (label: string, key: Rows, index: number) => (
@@ -70,10 +97,11 @@ export function DockerRunForm({ snapshot, seed, onClose, onPreview }: {
   return (
     <Modal title="运行容器" wide onClose={onClose} footer={<>
       <Button variant="neutral" onClick={onClose}>取消</Button>
-      <Button type="submit" form={formId} disabled={!images.length || !availableNetworks.length}>预览配置</Button>
+      <Button type="submit" form={formId} disabled={importing || !images.length || !availableNetworks.length}>预览配置</Button>
     </>}>
       <form id={formId} ref={formRef} className="docker-run-form" noValidate onSubmit={(event) => {
         event.preventDefault();
+        if (importing) return;
         const result = dockerRunFormSchema.safeParse(draft);
         if (result.success) {
           if (event.currentTarget.reportValidity()) onPreview(result.data);
@@ -115,8 +143,16 @@ export function DockerRunForm({ snapshot, seed, onClose, onPreview }: {
             </div>
           ))}
         </section>
-        <section className="docker-form-group">
+        <fieldset className="docker-form-group docker-env-group" aria-label="环境变量" disabled={importing}>
           {group('环境变量', '添加变量', 'env')}
+          <input ref={envFile} hidden type="file" aria-label="选择本机环境变量文件" onChange={(event) => {
+            const file = event.currentTarget.files?.[0];
+            event.currentTarget.value = '';
+            if (file) void importEnv(file);
+          }} />
+          <p className="note">支持 UTF-8 文件，每行填写「变量名=值」。保留值中的引号和空格。</p>
+          {importing && <p className="note" role="status">正在读取变量文件…</p>}
+          {importResult && <p className={importResult.failed ? 'field-error' : 'note'} role={importResult.failed ? 'alert' : 'status'}>{importResult.text}</p>}
           {errorFor('env') && <p className="field-error" tabIndex={-1} data-docker-group-error>{errorFor('env')}</p>}
           {draft.env.map((row, index) => (
             <div key={index} className="docker-form-row docker-form-row-short">
@@ -128,7 +164,7 @@ export function DockerRunForm({ snapshot, seed, onClose, onPreview }: {
               {removeButton('变量', 'env', index)}
             </div>
           ))}
-        </section>
+        </fieldset>
         <section className="docker-form-group">
           {group('挂载', '添加挂载', 'mounts')}
           {errorFor('mounts') && <p className="field-error" tabIndex={-1} data-docker-group-error>{errorFor('mounts')}</p>}
