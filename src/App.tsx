@@ -12,16 +12,8 @@ import type { ReleaseSchedule, ReleaseScheduleView } from './schedules';
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   Rocket,
-  Activity,
   Box,
-  CalendarClock,
-  ListOrdered,
   ChevronDown,
-  Settings as SettingsIcon,
-  Server as ServerIcon,
-  Wrench,
-  History as HistoryIcon,
-  SlidersHorizontal,
   Plus,
   ArrowLeft,
   RotateCcw,
@@ -30,7 +22,6 @@ import {
   Pencil,
   Loader2,
   FolderOpen,
-  Container,
   ScrollText,
 } from 'lucide-react';
 import {
@@ -84,7 +75,7 @@ import type { LocalPrecheck } from './features';
 import { RemoteBackups, BackupAudit } from './RemoteBackups';
 import { WorkbenchReviewPanel } from './WorkbenchReview';
 import { PresetShelf, EmptyServiceWorkspace } from './WorkspaceHome';
-import { preparePreset, type WorkspacePage } from './workspace-model';
+import { preparePreset, workspacePages, type WorkspacePage } from './workspace-model';
 import { releaseHistoryView, TaskHistory, type HistoryViewState } from './TaskHistory';
 import { useWorkspaceNavigation } from './workspace-navigation';
 import { MoreMenu, DeleteEntity } from './EntityActions';
@@ -101,11 +92,11 @@ import { TaskView } from './TaskView';
 import type { DiagnosticKind } from './features';
 import { AppPageHeader } from './design/shell/AppPageHeader';
 import { ServiceSidebar } from './design/shell/ServiceSidebar';
+import { settingsIcons, workspaceIcons } from './design/shell/workspace-icons';
 import { sidebarServices } from './sidebar-services';
 import { Button } from './design/ui/button';
 import { PageTabs } from './design/ui/page-tabs';
 import { BuildArtifactChoice } from './BuildArtifactChoice';
-import { workspacePages } from './workspace-model';
 import { SegmentedControl } from './design/ui/segmented-control';
 import { newService, newTargetTemplate, emptyDatabase, prototype } from './defaults';
 import {
@@ -139,14 +130,10 @@ type Dialog =
   | { kind: 'delete'; entity: 'service' | 'target' | 'server' | 'jdk'; id: string }
   | { kind: 'jdk' }
   | null;
-const nav = [
-  { page: 'deploy', name: '一键部署', icon: Rocket },
-  { page: 'targets', name: '部署目标', icon: SlidersHorizontal },
-  { page: 'servers', name: '服务器', icon: ServerIcon },
-  { page: 'tools', name: '构建环境', icon: Wrench },
-  { page: 'history', name: '部署历史', icon: HistoryIcon },
-] as const;
-const ImageWorkspace = lazy(() => import('./ImageWorkspace').then((module) => ({ default: module.ImageWorkspace })));
+const globalPages = ['targets', 'servers', 'tools', 'history', 'schedules', 'release-manifest', 'images'] as const;
+const CurrentTaskIcon = workspaceIcons.task;
+const HistoryIcon = workspaceIcons.history;
+const DockerWorkspace = lazy(() => import('./DockerWorkspace').then((module) => ({ default: module.DockerWorkspace })));
 const uid = () => Math.random().toString(36).slice(2, 10);
 const isActive = (t: Task | null) => !!t && ['running', 'cancelling'].includes(t.status);
 const failedStatuses = ['failed', 'rolledback'];
@@ -162,6 +149,7 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
   const [taskIssues, setTaskIssues] = useState(boot?.taskIssues || []);
   const [legacyReview, setLegacyReview] = useState(!!boot?.dataUsage?.legacy.pending);
   const credentials = useRef(new CredentialSession());
+  const [dockerServer, setDockerServer] = useState('');
   const [failureOverride, setFailureOverride] = useState<
     Database['settings']['failurePolicy'] | null
   >(null);
@@ -348,6 +336,7 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
   const selectedLogTarget = targets.find((target) => target.id === logTarget) ||
     targets.find((target) => !target.production) || targets[0];
   const viewingOperationLogs = page === 'deploy' && serviceTab === 'ops' && showOperationLogs;
+  const PageIcon = page === 'settings' && desktop ? settingsIcons[settingsSection] || workspaceIcons.settings : workspaceIcons[page];
   const chosen = targets.filter((t) => selected.includes(t.id));
   const effective = (t: Target) => overrides[t.id] || t.backup;
   const notify = (text: string) => setMessage(text);
@@ -1084,6 +1073,10 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
           ...(desktop
             ? [
                 {
+                label: '管理容器',
+                onClick: () => { setDockerServer(s.id); setPage('images'); },
+              },
+              {
                   label: '服务器体检（只读）',
                   onClick: () =>
                     setNativeDialog({
@@ -1389,25 +1382,34 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
             setInspected(-1);
             openTask();
           }} aria-label="当前任务">
-          <Activity size={16} aria-hidden="true" /><span>当前任务</span><small>{taskProgress(currentTask)}%</small>
+          <CurrentTaskIcon size={16} aria-hidden="true" /><span>当前任务</span><small>{taskProgress(currentTask)}%</small>
         </button>}
-        global={[
-          ...nav.filter((n) => n.page !== 'deploy').map((n) => ({ ...n })),
-          ...(desktop && desktopPreferences.showReleaseSchedules ? [{ page: 'schedules' as const, name: '发布计划', icon: CalendarClock }] : []),
-          ...(desktop && desktopPreferences.showReleaseManifest ? [{ page: 'release-manifest' as const, name: '发布清单', icon: ListOrdered }] : []),
-          ...(desktop && desktopPreferences.showImageTools ? [{ page: 'images' as const, name: '镜像工具', icon: Container }] : []),
-        ].map(({ page: id, name, icon: Icon }) => (
-          <button className="sidebar-link" key={id} aria-label={name} aria-current={page === id ? 'page' : undefined} onClick={() => setPage(id)} title={name}>
-            <Icon size={17} strokeWidth={1.6} /><span>{name}</span>
-          </button>
-        ))}
+        global={globalPages.filter((id) => {
+          if (id === 'schedules') return desktop && desktopPreferences.showReleaseSchedules;
+          if (id === 'release-manifest') return desktop && desktopPreferences.showReleaseManifest;
+          if (id === 'images') return desktop && desktopPreferences.showImageTools;
+          return true;
+        }).map((id) => {
+          const name = workspacePages.find((entry) => entry.page === id)?.name;
+          const Icon = workspaceIcons[id];
+          return (
+            <button className="sidebar-link" key={id} aria-label={name} aria-current={page === id ? 'page' : undefined} onClick={() => {
+              if (id === 'images' && page !== id) setDockerServer('');
+              setPage(id);
+            }} title={name}>
+              <Icon size={17} strokeWidth={1.6} aria-hidden="true" /><span>{name}</span>
+            </button>
+          );
+        })}
       />
       <div className="workspace" id="content-area">
         {page !== 'task' && page !== 'images' && (
           <AppPageHeader
             className="desktop-page-header"
             truncateTitle
-            icon={page === 'deploy' && db.services.length ? <EntityIconView kind="service" icon={service.icon} size={20} strokeWidth={1.5} /> : page === 'settings' ? <SettingsIcon size={18} strokeWidth={1.5} /> : undefined}
+            icon={page === 'deploy' && db.services.length
+              ? <EntityIconView kind="service" icon={service.icon} size={20} strokeWidth={1.5} />
+              : <PageIcon size={20} strokeWidth={1.5} />}
             title={viewingOperationLogs ? service.name + ' · ' + (selectedLogTarget?.name ?? '') + ' · 线上日志' :
               page === 'deploy' && db.services.length ? service.name :
               page === 'settings' && desktop ? settingsLabels[settingsSection] :
@@ -1888,9 +1890,10 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
               })} />
           )}
           {page === 'images' && desktop && (
-            <Suspense fallback={<p className="note workspace-panel" role="status">正在打开镜像工具…</p>}>
-              <ImageWorkspace api={desktop} db={db} serviceId={serviceId} saved={saved}
-                followLogs={desktopPreferences.followLogs} dataDir={boot?.dataDir || ''} />
+            <Suspense fallback={<p className="note workspace-panel" role="status">正在打开容器管理…</p>}>
+              <DockerWorkspace api={desktop} db={db} serviceId={serviceId} saved={saved}
+                followLogs={desktopPreferences.followLogs} dataDir={boot?.dataDir || ''}
+                serverId={dockerServer} onServer={setDockerServer} onOpenServers={() => setPage('servers')} />
             </Suspense>
           )}
           {page === 'settings' && (
@@ -1925,6 +1928,7 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
             <section className="task-page history-snapshot-page">
               <header className="task-page-header">
                 <div className="task-title">
+                  <HistoryIcon className="task-title-icon" aria-hidden="true" size={20} strokeWidth={1.5} />
                   <h1>{historySnapshot.service.name} · {historySnapshot.target.name} · 历史记录</h1>
                 </div>
                 <Button variant="neutral" size="compact" onClick={returnFromTask}>

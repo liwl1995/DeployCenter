@@ -1,12 +1,9 @@
 import { useRef, useState, type DragEvent, type ReactNode } from 'react';
 import {
   ArrowLeft,
-  Box,
   ChevronsLeft,
   ChevronsRight,
-  Layers,
   Search,
-  Settings,
 } from 'lucide-react';
 import { Button } from '../ui/button';
 import { HoverTip } from '../ui/hover-tip';
@@ -14,6 +11,9 @@ import { useSidebarCollapsed } from '../useSidebarCollapsed';
 import { EntityIcon } from '../../entity-icons';
 import type { EntityIcon as EntityIconType } from '../../model';
 import type { WorkspacePage } from '../../workspace-model';
+import { workspaceIcons } from './workspace-icons';
+
+const { deploy: DeployIcon, services: ServicesIcon, settings: SettingsIcon } = workspaceIcons;
 
 type DropPosition = 'before' | 'after';
 
@@ -177,7 +177,7 @@ export function ServiceSidebar({
                   aria-current={page === 'deploy' ? 'page' : undefined}
                   onClick={() => onPage('deploy')}
                 >
-                  <Box size={17} />
+                  <DeployIcon size={17} strokeWidth={1.6} aria-hidden="true" />
                   <span>一键部署</span>
                 </button>
               )}
@@ -194,7 +194,7 @@ export function ServiceSidebar({
           aria-current={page === 'services' ? 'page' : undefined}
           onClick={() => onPage('services')}
         >
-          <Layers size={16} strokeWidth={1.6} />
+          <ServicesIcon size={16} strokeWidth={1.6} aria-hidden="true" />
           <span>服务</span>
         </button>
         <button
@@ -204,7 +204,7 @@ export function ServiceSidebar({
           aria-current={page === 'settings' ? 'page' : undefined}
           onClick={() => onPage('settings')}
         >
-          <Settings size={16} strokeWidth={1.6} />
+          <SettingsIcon size={16} strokeWidth={1.6} aria-hidden="true" />
           <span>设置</span>
           {updateAvailable && <i className="update-notification-dot" aria-hidden="true" title="有可用的软件更新" />}
         </button>

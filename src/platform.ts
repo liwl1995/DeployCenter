@@ -16,6 +16,7 @@ import type {
 import type { Artifact, Backup, Database, History, Recovery, Task } from './model';
 import type { ImageBuild, ImageCheck, ImageEngine, ImageJob, ImageLogChunk, ImagePackage, ImageSource } from './images';
 import type { ReleaseRequest, ReleaseReview, ReleaseRun } from './serial-release';
+import type { DockerJob, DockerRead, DockerReadResult, DockerWrite } from './docker-management';
 
 export type PathKind = 'directory' | 'jar' | 'key' | 'maven' | 'dockerfile' | 'image-archive';
 
@@ -173,6 +174,10 @@ export interface DesktopAPI {
   startImageImport(token: string, credential: string): Promise<ImageJob>;
   cancelImageUpload(id: string): Promise<void>;
   cancelImageBuild(id: string): Promise<void>;
+  dockerRead(serverId: string, credential: string, request: DockerRead): Promise<DockerReadResult>;
+  dockerStart(serverId: string, credential: string, request: DockerWrite, confirmation: string): Promise<DockerJob>;
+  dockerJobs(): Promise<DockerJob[]>;
+  dockerCancel(id: string): Promise<void>;
   desktopPreferences(): Promise<import('./desktop-preferences').DesktopPreferences>;
   saveDesktopPreferences(value: Partial<import('./desktop-preferences').DesktopPreferences>): Promise<import('./desktop-preferences').DesktopPreferences>;
   canResetWindowSize(): Promise<boolean>;

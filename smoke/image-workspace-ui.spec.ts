@@ -22,6 +22,10 @@ test('镜像紧凑列表、返回位置、输入控件与固定操作栏', async
   try {
     const page = await app.firstWindow();
     const button = (name: string) => page.getByRole('button', { name, exact: true });
+    const openImageTools = async () => {
+      await button('容器管理').click();
+      await page.getByRole('tab', { name: '镜像工具', exact: true }).click();
+    };
     await button('服务管理').click();
     await button('添加服务').click();
     await page.getByLabel('服务名称', { exact: true }).fill('镜像界面验收服务');
@@ -57,7 +61,7 @@ test('镜像紧凑列表、返回位置、输入控件与固定操作栏', async
         { offset: 0, text: '镜像日志测试\n', time: Date.now(), step: '上传镜像包' },
       ]);
     });
-    await button('镜像工具').click();
+    await openImageTools();
     const tabs = page.getByRole('tablist', { name: '镜像工具' });
     const tab = (name: string) => tabs.getByRole('tab', { name, exact: true });
     await expect(page.getByRole('textbox', { name: 'Dockerfile' })).toHaveAttribute('readonly', '');
@@ -76,6 +80,7 @@ test('镜像紧凑列表、返回位置、输入控件与固定操作栏', async
         [width, height],
       );
       await expectViewport(page, width, height);
+      await expect(page.locator('.service-sidebar')).toHaveAttribute('data-collapsed', width === 900 ? 'true' : 'false');
       const footerBefore = (await footer.boundingBox())!;
       await view.evaluate((el) => {
         el.scrollTop = el.scrollHeight;
@@ -199,7 +204,7 @@ test('镜像紧凑列表、返回位置、输入控件与固定操作栏', async
       });
     }, { build, running: jobs[0] });
     await button('服务管理').click();
-    await button('镜像工具').click();
+    await openImageTools();
     await expect(button('构建并导出')).toBeVisible();
     await tab('镜像包').click();
     await filter.getByRole('button', { name: '已结束' }).click();
@@ -234,7 +239,7 @@ test('镜像紧凑列表、返回位置、输入控件与固定操作栏', async
       await page.getByRole('group', { name: '界面主题' }).getByRole('button', { name: label }).click();
       await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
       await button('返回应用').click();
-      await button('镜像工具').click();
+      await openImageTools();
       await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.setZoomFactor(1.5));
       await expectViewport(page, 600, 400);
       await quickOpen.press('Enter');

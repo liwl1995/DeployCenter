@@ -1,10 +1,11 @@
 import { Button } from './design/ui/button';
 import { useEffect, useLayoutEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { Search, ArrowLeft, Box, Settings, Rocket, HardDrive, CircleHelp, RefreshCw } from 'lucide-react';
+import { Search, ArrowLeft, Box } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import { Input } from './design/ui/input';
 import { EntityIcon, type EntityIconKind } from './entity-icons';
 import type { EntityIcon as EntityIconType } from './model';
+import { settingsIcons, workspaceIcons } from './design/shell/workspace-icons';
 
 /** 卡片入口和单项详情共用状态，返回时恢复列表位置与键盘焦点。 */
 export function EntityWorkspace<T extends { id: string }>({
@@ -205,7 +206,6 @@ export function WorkspaceTabs({
     setLocal(next);
     onChange?.(next);
   };
-  const icons = { general: Settings, deploy: Rocket, data: HardDrive, update: RefreshCw, help: CircleHelp };
   const navigation = (
     <div
       className={directory ? 'sidebar-settings-tabs' : 'workspace-tab-list'}
@@ -214,7 +214,7 @@ export function WorkspaceTabs({
       aria-orientation={directory ? 'vertical' : 'horizontal'}
     >
       {sections.map((section, index) => {
-        const Icon = icons[section.id as keyof typeof icons] || Settings;
+        const Icon = settingsIcons[section.id] || workspaceIcons.settings;
         return (
           <button
             key={section.id}
@@ -245,7 +245,7 @@ export function WorkspaceTabs({
               document.getElementById(id + '-tab-' + sections[next].id)?.focus();
             }}
           >
-            {directory && <Icon size={16} strokeWidth={1.6} />}
+            {directory && <Icon size={16} strokeWidth={1.6} aria-hidden="true" />}
             <span>{section.label}</span>
             {section.notification && <i className="update-notification-dot" aria-hidden="true" title={section.notification} />}
           </button>

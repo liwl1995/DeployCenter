@@ -24,10 +24,10 @@ for (const scale of [1, 1.25, 1.5]) {
       await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setBounds({
         x: 16, y: 20, width: 900, height: 600,
       }));
-      const optionalMenus = ['发布计划', '发布清单', '镜像工具'];
+      const optionalMenus = ['发布计划', '发布清单', '容器管理'];
       const sidebarMenu = (name: string) =>
         page.locator('.sidebar-global').getByRole('button', { name, exact: true });
-      const menuSwitch = (name: string) => page.getByRole('switch', { name: '显示' + name, exact: true });
+      const menuSwitch = (name: string) => page.getByRole('switch', { name, exact: true });
       for (const name of optionalMenus) await expect(sidebarMenu(name)).toBeVisible();
       await page.getByRole('button', { name: '设置', exact: true }).click();
       await expect(page.getByRole('tab')).toHaveText(['通用', '部署与构建', '数据与备份', '软件更新', '关于与帮助']);
@@ -51,7 +51,9 @@ for (const scale of [1, 1.25, 1.5]) {
         expect(labelStyles).toHaveLength(4);
         expect(labelStyles.slice(0, 3)).toEqual(Array(3).fill(labelStyles[3]));
         for (const name of ['通用', '部署与构建', '数据与备份', '软件更新', '关于与帮助']) {
-          await page.getByRole('tab', { name, exact: true }).click();
+          const entry = page.getByRole('tab', { name, exact: true });
+          await entry.click();
+          await expect(page.locator('.desktop-page-header svg').first()).toHaveAttribute('class', (await entry.locator('svg').getAttribute('class'))!);
           await expect(page.getByRole('combobox')).toHaveCount(0);
           expect(await page.locator('main').evaluate((main) => main.scrollWidth - main.clientWidth)).toBeLessThanOrEqual(1);
           if (name === '软件更新') {
@@ -129,7 +131,7 @@ for (const scale of [1, 1.25, 1.5]) {
       await page.getByRole('button', { name: '返回应用', exact: true }).click();
       await expect(sidebarMenu('发布清单')).toBeVisible();
       await expect(sidebarMenu('发布计划')).toHaveCount(0);
-      await expect(sidebarMenu('镜像工具')).toHaveCount(0);
+      await expect(sidebarMenu('容器管理')).toHaveCount(0);
       await page.getByRole('button', { name: '设置', exact: true }).click();
       await page.getByRole('tab', { name: '软件更新', exact: true }).click();
       await expect(page.getByRole('switch', { name: '启动时检查更新' })).not.toBeChecked();

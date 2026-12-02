@@ -13,6 +13,9 @@ import { diagnostics } from './validation';
 import { seconds, type RunTarget, type Task } from './model';
 import { failureAdvice, operationLabel, taskResult } from './presentation';
 import type { DiagnosticKind } from './features';
+import { workspaceIcons } from './design/shell/workspace-icons';
+
+const TaskIcon = workspaceIcons.task;
 
 const targetStatus: Record<RunTarget['status'], string> = {
   pending: '等待',
@@ -333,6 +336,7 @@ export function TaskView({
     <section className="task-page">
       <header className="task-page-header">
         <div className="task-title">
+          <TaskIcon className="task-title-icon" aria-hidden="true" size={20} strokeWidth={1.5} />
           <h1>
             {task.service.name} ·{' '}
             {task.targets.length > 1

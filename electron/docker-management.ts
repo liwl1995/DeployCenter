@@ -1,0 +1,322 @@
+import { randomUUID } from 'node:crypto';
+import { createReadStream, createWriteStream } from 'node:fs';
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { pipeline } from 'node:stream/promises';
+import type { Database, Server } from '../src/model';
+import { dockerConfirmation, type DockerJob, type DockerRead, type DockerReadResult, type DockerRow, type DockerTab, type DockerWrite } from '../src/docker-management';
+import type { Transport } from './ssh';
+import { dockerCommand, dockerExec, dockerRunArgs } from './docker-command';
+import { dockerTargets, readDockerSnapshot, type ComposeProject } from './docker-inventory';
+import { composeArgs, findComposeDirectory, putComposeFile, readComposeFile, validateCompose } from './docker-compose-workspace';
+
+type Connect = (server: Server, credential: string, signal?: AbortSignal) => Promise<{ transport: Transport; credential?: string }>;
+type FilePicker = (kind: 'save-image' | 'backup-volume' | 'restore-volume', name: string) => Promise<string | undefined>;
+type Inventory = Awaited<ReturnType<typeof readDockerSnapshot>>;
+type Job = DockerJob & { abort: AbortController };
+
+const localNames = { containers: '容器', images: '镜像', compose: 'Compose 项目', networks: '网络', volumes: '数据卷' };
+const operationNames: Record<string, string> = { start: '启动', stop: '停止', restart: '重启', pause: '暂停', unpause: '恢复运行', rm: '删除',
+  rename: '重命名', tag: '添加标签', push: '推送', save: '保存', up: '应用配置', pull: '拉取', connect: '连接容器', disconnect: '断开容器',
+  backup: '备份', restore: '恢复' };
+
+function titleOf(command: DockerWrite) {
+  if (command.kind === 'run') return '运行容器 · ' + command.config.name;
+  if (command.kind === 'cleanup') return '清理 Docker 资源';
+  if (command.kind === 'compose-register') return (command.yaml ? '导入' : '关联') + ' Compose 项目 · ' + command.name;
+  if (command.kind === 'image-pull') return '拉取镜像 · ' + command.name;
+  if (command.kind === 'image' && command.action === 'save') return '导出镜像 · ' + command.id;
+  if (command.kind === 'network-create') return '创建网络 · ' + command.name;
+  if (command.kind === 'volume-create') return '创建数据卷 · ' + command.name;
+  return operationNames[command.action] + { container: '容器', image: '镜像', compose: ' Compose 项目', network: '网络', volume: '数据卷' }[command.kind];
+}
+
+class DockerExit extends Error {}
+async function runWrite(transport: Transport, args: string[], input?: string) {
+  const response = await transport.exec(dockerCommand(args), { input, timeout: 10 * 60_000, maxOutput: 4 * 1024 * 1024 });
+  if (response.code < 0 || response.code === 255) throw new Error('远端连接中断或命令超时');
+  if (response.code) throw new DockerExit('Docker 返回失败，请刷新列表核实已执行的步骤及服务器权限');
+  return response.stdout.trim();
+}
+
+export class DockerManagement {
+  private readonly file: string;
+  private readonly jobs: Job[] = [];
+  private active?: Job;
+
+  constructor(dataDir: string, private readonly connect: Connect, private readonly pick: FilePicker, private readonly blocked: () => string | undefined) {
+    this.file = path.join(dataDir, 'docker-management', 'compose.json');
+  }
+  busy() { return !!this.active; }
+  listJobs(): DockerJob[] {
+    return this.jobs.map(({ abort: _abort, ...job }) => ({ ...job, lines: [...job.lines] }));
+  }
+  cancel(id: string) {
+    if (this.active?.id !== id || !this.active.canCancel) throw new Error('任务已进入远端执行阶段，请等待结果');
+    this.active.abort.abort();
+  }
+  private key(server: Server) {
+    return JSON.stringify([server.id, server.host, server.port, server.user, server.auth, server.alias, server.sshConfigFile]);
+  }
+  private async registrations() {
+    try {
+      return JSON.parse(await readFile(this.file, 'utf8')) as Record<string, ComposeProject[]>;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return {};
+      throw new Error('无法读取本机 Compose 项目列表');
+    }
+  }
+  private async inventory(transport: Transport, db: Database, server: Server) {
+    const registered = await this.registrations();
+    return readDockerSnapshot(transport, db, server, registered[this.key(server)] || []);
+  }
+  async read(db: Database, server: Server, supplied: string, request: DockerRead): Promise<DockerReadResult> {
+    const session = await this.connect(server, supplied);
+    try {
+      await session.transport.connect();
+      const redact = (text: string) => session.credential ? text.split(session.credential).join('••••••') : text;
+      const t = session.transport;
+      if (request.kind === 'list') return { kind: 'list', snapshot: (await this.inventory(t, db, server)).snapshot };
+      if (request.kind === 'storage')
+        return { kind: 'text', text: (await dockerExec(t, ['system', 'df'])).stdout };
+      if (request.kind === 'logs') {
+        const { stdout, stderr } = await dockerExec(t, ['container', 'logs', '--timestamps', '--tail', '300', '--', request.id],
+          { message: '无法读取容器日志，请检查容器状态和日志驱动' });
+        return { kind: 'text', text: redact(stdout + '\n' + stderr).split(/\r?\n/).filter(Boolean).sort().join('\n') };
+      }
+      if (request.kind === 'stats' || request.kind === 'top') {
+        const args = request.kind === 'stats' ? ['container', 'stats', '--no-stream', '--', request.id] : ['container', 'top', request.id, '-eo', 'pid,ppid,user,comm'];
+        return { kind: 'text', text: redact((await dockerExec(t, args, { message: '无法读取运行资源，请确认容器正在运行' })).stdout) };
+      }
+      if (request.kind === 'compose-config' || request.kind === 'compose-check') {
+        const inventory = await this.inventory(t, db, server);
+        const project = this.project(inventory, request.id);
+        if (request.kind === 'compose-config')
+          return { kind: 'config', ...(await readComposeFile(t, project)) };
+        const services = await validateCompose(t, project, inventory.targets, request.yaml);
+        return { kind: 'text', text: '校验通过\n' + services.join('\n') };
+      }
+      throw new Error('未知 Docker 操作');
+    } finally {
+      session.transport.close();
+    }
+  }
+  start(db: Database, server: Server, supplied: string, command: DockerWrite, confirmation: string) {
+    if (this.active) throw new Error('已有容器任务正在执行');
+    const reason = this.blocked();
+    if (reason) throw new Error(reason);
+    const required = dockerConfirmation(command, server.name, dockerTargets(db, server).some((target) => target.production));
+    if (required && confirmation !== required) throw new Error('确认内容不匹配');
+    const job: Job = {
+      id: randomUUID(), server: server.name, title: titleOf(command), status: 'running',
+      started: Date.now(), lines: ['准备操作，等待 SSH 连接和资源核对'], canCancel: true, abort: new AbortController(),
+    };
+    this.active = job;
+    this.jobs.unshift(job);
+    this.jobs.splice(80);
+    void this.execute(db, server, supplied, command, job);
+    return this.listJobs()[0];
+  }
+  private async execute(db: Database, server: Server, supplied: string, command: DockerWrite, job: Job) {
+    let transport: Transport | undefined;
+    let secret = supplied;
+    try {
+      const session = await this.connect(server, supplied, job.abort.signal);
+      transport = session.transport;
+      secret = session.credential || secret;
+      job.abort.signal.throwIfAborted();
+      await transport.connect();
+      const inventory = await this.inventory(transport, db, server);
+      job.abort.signal.throwIfAborted();
+      const perform = await this.prepare(transport, server, inventory, command, job);
+      job.abort.signal.throwIfAborted();
+      job.canCancel = false;
+      job.lines.push('资源核对通过，正在执行；等待远端返回');
+      await perform();
+      job.status = 'done';
+      job.lines.push('操作完成');
+    } catch (error) {
+      if (job.abort.signal.aborted) {
+        job.status = 'cancelled';
+        job.lines.push('已取消，未执行远端写操作');
+      } else {
+        job.status = job.canCancel || error instanceof DockerExit ? 'failed' : 'unknown';
+        const message = error instanceof Error ? error.message : '操作失败';
+        job.lines.push(secret ? message.split(secret).join('••••••') : message);
+        if (job.status === 'unknown') job.lines.push('请刷新列表及远端状态后决定下一步');
+      }
+    } finally {
+      transport?.close();
+      job.canCancel = false;
+      this.active = undefined;
+    }
+  }
+  private row(inventory: Inventory, tab: DockerTab, id: string) {
+    const row = inventory.snapshot.resources[tab].find((item) => item.id === id);
+    if (!row) throw new Error(localNames[tab] + '不存在或已变化，请刷新列表');
+    return row;
+  }
+  private project(inventory: Inventory, id: string) {
+    const project = inventory.projects.get(id);
+    if (!project) throw new Error('Compose 项目已变化，请刷新列表');
+    return project;
+  }
+  private unlocked(row: DockerRow) {
+    if (row.protected) throw new Error(row.protected);
+  }
+  private remove(inventory: Inventory, tab: DockerTab, id: string) {
+    const row = this.row(inventory, tab, id);
+    this.unlocked(row);
+    if (!row.removable) throw new Error(row.name + ' 正在运行或被引用');
+    return [{ containers: 'container', images: 'image', compose: 'compose', networks: 'network', volumes: 'volume' }[tab], 'rm', '--', row.id];
+  }
+  private async prepare(t: Transport, server: Server, state: Inventory, command: DockerWrite, job: Job): Promise<() => Promise<unknown>> {
+    switch (command.kind) {
+      case 'run': {
+        const config = command.config;
+        if (state.targets.has(config.name) || state.snapshot.resources.containers.some((row) => row.name === config.name))
+          throw new Error('容器名称已使用或由部署目标保留');
+        const image = this.row(state, 'images', config.image);
+        const network = state.snapshot.resources.networks.find((entry) => entry.name === config.network);
+        if (!network || network.protected === '由 Compose 项目管理') throw new Error('请选择可用的独立容器网络');
+        if (config.ports.length && ['host', 'none'].includes(network.name)) throw new Error('此网络模式不支持端口映射');
+        for (const mount of config.mounts) {
+          if (mount.type === 'volume') this.unlocked(this.row(state, 'volumes', mount.source));
+        }
+        // 只启动本次预检确认的镜像 ID，避免同名标签在执行时被换成另一份镜像。
+        const id = image.facts[0][1];
+        const env = config.env.length ? config.env.map((entry) => entry.key + '=' + entry.value).join('\n') + '\n' : undefined;
+        return () => runWrite(t, dockerRunArgs(config, id), env);
+      }
+      case 'container': {
+        const row = this.row(state, 'containers', command.id);
+        if (command.project) {
+          if (row.project !== command.project || row.columns[0] !== 'Compose' || !['start', 'stop', 'restart'].includes(command.action))
+            throw new Error('该容器不允许从此 Compose 项目执行操作');
+          this.unlocked(this.row(state, 'compose', command.project));
+        } else this.unlocked(row);
+        if (command.action === 'rm') return () => runWrite(t, this.remove(state, 'containers', row.id));
+        if (command.action === 'rename') {
+          if (!command.name || state.targets.has(command.name)) throw new Error('请输入可用的容器名称');
+          return () => runWrite(t, ['container', 'rename', '--', row.id, command.name!]);
+        }
+        return () => runWrite(t, ['container', command.action, '--', row.id]);
+      }
+      case 'image-pull':
+        return () => runWrite(t, ['image', 'pull', ...(command.platform ? ['--platform', command.platform] : []), '--', command.name]);
+      case 'image': {
+        const row = this.row(state, 'images', command.id);
+        if (command.action === 'rm') return () => runWrite(t, this.remove(state, 'images', row.id));
+        if (command.action === 'tag') {
+          if (!command.name || state.snapshot.resources.images.some((item) => item.id === command.name))
+            throw new Error('请选择尚未使用的镜像标签');
+          return () => runWrite(t, ['image', 'tag', '--', row.facts[0][1], command.name!]);
+        }
+        if (command.action === 'push') return () => runWrite(t, ['image', 'push', '--', row.id]);
+        const file = await this.pick('save-image', row.name);
+        if (!file) { job.abort.abort(); job.abort.signal.throwIfAborted(); }
+        return () => transfer(t, ['image', 'save', '--', row.id], { output: file });
+      }
+      case 'compose-register': {
+        if (!state.snapshot.compose) throw new Error('服务器未检测到 Docker Compose V2');
+        if (state.projects.has(command.name)) throw new Error('已有同名项目，请刷新后在列表中操作');
+        const project = await findComposeDirectory(t, command.name, command.directory, command.yaml !== undefined);
+        await validateCompose(t, project, state.targets, command.yaml);
+        return async () => {
+          if (command.yaml !== undefined) await putComposeFile(t, project, command.yaml);
+          const entries = await this.registrations();
+          const key = this.key(server);
+          entries[key] = [...(entries[key] || []), project];
+          await mkdir(path.dirname(this.file), { recursive: true });
+          const temp = this.file + '.' + randomUUID() + '.tmp';
+          try {
+            await writeFile(temp, JSON.stringify(entries, null, 2), { flag: 'wx' });
+            await rename(temp, this.file);
+          } finally {
+            await rm(temp, { force: true });
+          }
+        };
+      }
+      case 'compose': {
+        this.unlocked(this.row(state, 'compose', command.id));
+        const project = this.project(state, command.id);
+        if (command.action === 'save') {
+          if (command.yaml === undefined || !command.revision) throw new Error('请先读取配置文件');
+          await validateCompose(t, project, state.targets, command.yaml);
+          return () => putComposeFile(t, project, command.yaml!, command.revision);
+        }
+        await validateCompose(t, project, state.targets);
+        const args = command.action === 'up' ? ['up', '--detach']
+          : command.action === 'rm' ? ['rm', '--stop', '--force'] : [command.action];
+        return () => runWrite(t, [...composeArgs(project), ...args]);
+      }
+      case 'network-create':
+        this.ensureName(state, 'networks', command.name);
+        return () => runWrite(t, ['network', 'create', '--driver', 'bridge', ...(command.subnet ? ['--subnet', command.subnet] : []), '--', command.name]);
+      case 'network': {
+        const row = this.row(state, 'networks', command.id);
+        this.unlocked(row);
+        if (command.action === 'rm') return () => runWrite(t, this.remove(state, 'networks', row.id));
+        if (!command.container) throw new Error('请选择独立容器');
+        this.unlocked(this.row(state, 'containers', command.container));
+        return () => runWrite(t, ['network', command.action, '--', row.id, command.container!]);
+      }
+      case 'volume-create':
+        this.ensureName(state, 'volumes', command.name);
+        return () => runWrite(t, ['volume', 'create', '--driver', 'local', '--', command.name]);
+      case 'volume': {
+        const row = this.row(state, 'volumes', command.id);
+        if (!row.removable) throw new Error('请先解除容器引用，并确认数据卷由 Docker 管理页维护');
+        if (command.action === 'rm') return () => runWrite(t, this.remove(state, 'volumes', row.id));
+        if (row.state !== 'local') throw new Error('仅支持本地驱动数据卷的备份与恢复');
+        const helper = state.snapshot.resources.images.find((item) => item.id === 'busybox:1.37');
+        if (!helper) throw new Error('请先在镜像页拉取 busybox:1.37');
+        const backup = command.action === 'backup';
+        const file = await this.pick(backup ? 'backup-volume' : 'restore-volume', row.name);
+        if (!file) { job.abort.abort(); job.abort.signal.throwIfAborted(); }
+        const mount = 'type=volume,source=' + row.id + ',target=/data,volume-nocopy' + (backup ? ',readonly' : '');
+        const args = ['run', '--rm', '--pull=never', '--network=none', '--read-only', '--security-opt=no-new-privileges',
+          '--mount', mount, ...(backup ? [] : ['--interactive']), '--', helper.facts[0][1]];
+        return backup ? () => transfer(t, [...args, 'tar', '-C', '/data', '-czf', '-', '.'], { output: file })
+          : () => transfer(t, [...args, 'sh', '-c', 'test -z "$(ls -A /data)" && tar -C /data -xzf -'], { input: file });
+      }
+      case 'cleanup': {
+        const unique = new Map(command.entries.map((entry) => [entry.tab + ':' + entry.id, entry]));
+        const list = [...unique.values()].map((entry) => ({ args: this.remove(state, entry.tab, entry.id), name: this.row(state, entry.tab, entry.id).name }));
+        return async () => {
+          for (const item of list) {
+            await runWrite(t, item.args);
+            job.lines.push('已移除 ' + item.name);
+          }
+        };
+      }
+    }
+  }
+  private ensureName(state: Inventory, tab: DockerTab, name: string) {
+    if (state.snapshot.resources[tab].some((item) => item.name === name))
+      throw new Error('已存在同名' + localNames[tab]);
+  }
+}
+
+async function transfer(transport: Transport, args: string[], file: { input?: string; output?: string }) {
+  const channel = await transport.channel(dockerCommand(args));
+  channel.error.resume();
+  const temporary = file.output ? file.output + '.' + randomUUID() + '.partial' : undefined;
+  const timer = setTimeout(() => channel.stop(), 10 * 60_000);
+  try {
+    if (temporary) {
+      channel.input.end();
+      const [code] = await Promise.all([channel.done, pipeline(channel.output, createWriteStream(temporary, { flags: 'wx' }))]);
+      if (code) throw new Error('远端导出没有完成');
+      await rename(temporary, file.output!);
+    } else {
+      channel.output.resume();
+      const [code] = await Promise.all([channel.done, pipeline(createReadStream(file.input!), channel.input)]);
+      if (code) throw new Error('恢复没有完成，请查看数据卷状态；恢复要求目标卷为空');
+    }
+  } finally {
+    clearTimeout(timer);
+    channel.stop();
+    if (temporary) await rm(temporary, { force: true });
+  }
+}

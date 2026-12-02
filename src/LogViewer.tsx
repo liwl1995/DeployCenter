@@ -360,7 +360,7 @@ export function VirtualLogs({
             )}
           </div>
           <p className="note">
-            显示接收时间与接收时的步骤上下文；旧日志缺失的信息标为未记录。共 {entries.length}{' '}
+            {grouped && '显示接收时间与接收时的步骤上下文；旧日志缺失的信息标为未记录。'}共 {entries.length}{' '}
             行，当前筛选 {filtered.length} 行。
           </p>
         </>

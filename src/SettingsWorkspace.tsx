@@ -207,7 +207,7 @@ export function SettingsWorkspace({
                 onChange={(showReleaseSchedules) => void changePreferences({ showReleaseSchedules })} />
               <Switch label="发布清单" checked={preferences.showReleaseManifest} disabled={saving}
                 onChange={(showReleaseManifest) => void changePreferences({ showReleaseManifest })} />
-              <Switch label="镜像工具" checked={preferences.showImageTools} disabled={saving}
+              <Switch label="容器管理" checked={preferences.showImageTools} disabled={saving}
                 onChange={(showImageTools) => void changePreferences({ showImageTools })} />
             </Card>
           )}

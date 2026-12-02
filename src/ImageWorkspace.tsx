@@ -72,6 +72,9 @@ export function ImageWorkspace({
   saved,
   followLogs,
   dataDir,
+  embedded = false,
+  importServer,
+  importSignal,
 }: {
   api: DesktopAPI;
   db: Database;
@@ -79,8 +82,11 @@ export function ImageWorkspace({
   saved: string[];
   followLogs: boolean;
   dataDir: string;
+  embedded?: boolean;
+  importServer?: string;
+  importSignal?: number;
 }) {
-  const [page, setPage] = useState<ImageTab>('build');
+  const [page, setPage] = useState<ImageTab>(importServer ? 'import' : 'build');
   const [packageFilter, setPackageFilter] = useState<PackageFilter>('running');
   const [jobs, setJobs] = useState<ImageJob[]>();
   const [error, setError] = useState('');
@@ -97,6 +103,11 @@ export function ImageWorkspace({
   const busy = jobs?.some((job) => job.status === 'running') ?? false;
   const activeJob = jobs?.find((job) => job.status === 'running');
   const task = jobs?.find((job) => job.id === taskId);
+  useEffect(() => {
+    if (importSignal === undefined) return;
+    setTaskId('');
+    setPage('import');
+  }, [importSignal]);
   const record = (job: ImageJob) => {
     setJobs((previous) =>
       [job, ...(previous || []).filter((item) => item.id !== job.id)].sort(
@@ -152,39 +163,24 @@ export function ImageWorkspace({
     setCancelError('');
     void api.cancelImageUpload(id).catch((error) => setCancelError(message(error)));
   };
+  const actions = task ? (
+    <ImageTaskActions job={task} onCancelUpload={cancelUpload} onBack={() => { setCancelError(''); setTaskId(''); }} />
+  ) : activeJob ? (
+    <Button variant="neutral" size="compact" onClick={() => { setPage('packages'); openTask(activeJob.id); }}>
+      {activeJob.kind === 'import' ? '查看导入任务' : '查看构建任务'}
+    </Button>
+  ) : undefined;
   return (
     <section className="image-workspace">
-      <AppPageHeader
+      {embedded ? (task && <header className="image-embedded-task row spread wrap"><h2>{task.name} · {task.kind === 'build' ? '镜像构建' : '镜像导入'}</h2>{actions}</header>) : <AppPageHeader
         className="desktop-page-header"
         title={
           task ? task.name + ' · ' + (task.kind === 'build' ? '镜像构建' : '镜像导入') : '镜像工具'
         }
         truncateTitle
         icon={!task ? <Container size={20} strokeWidth={1.5} /> : undefined}
-        actions={
-          task ? (
-            <ImageTaskActions
-              job={task}
-              onCancelUpload={cancelUpload}
-              onBack={() => {
-                setCancelError('');
-                setTaskId('');
-              }}
-            />
-          ) : activeJob ? (
-            <Button
-              variant="neutral"
-              size="compact"
-              onClick={() => {
-                setPage('packages');
-                openTask(activeJob.id);
-              }}
-            >
-              {activeJob.kind === 'import' ? '查看导入任务' : '查看构建任务'}
-            </Button>
-          ) : undefined
-        }
-      />
+        actions={actions}
+      />}
       {cancelError && (
         <p className="image-list-error warning" role="alert">
           {cancelError}
@@ -196,12 +192,14 @@ export function ImageWorkspace({
         <>
           <PageTabs<ImageTab>
             className="service-workspace-tabs"
+            size={embedded ? 'sm' : undefined}
             aria-label="镜像工具"
             value={page}
             onValueChange={setPage}
             items={[...tabs]}
             idPrefix={tabsId}
             controls={(value) => tabsId + '-panel-' + value}
+            trailing={embedded ? actions : undefined}
           />
           {error && (
             <div className="image-list-error warning row spread" role="alert">
@@ -272,11 +270,13 @@ export function ImageWorkspace({
           >
             {page === 'import' && (
               <ImportImageForm
+                key={importSignal}
                 api={api}
                 db={db}
                 saved={saved}
                 jobs={jobs || []}
                 initialBuild={importBuild}
+                initialServer={importServer}
                 busy={busy}
                 record={record}
                 followLogs={followLogs}
@@ -1021,6 +1021,7 @@ function ImportImageForm({
   saved,
   jobs,
   initialBuild,
+  initialServer,
   busy,
   record,
   followLogs,
@@ -1030,6 +1031,7 @@ function ImportImageForm({
   saved: string[];
   jobs: ImageJob[];
   initialBuild: string;
+  initialServer?: string;
   busy: boolean;
   record: (job: ImageJob) => void;
   followLogs: boolean;
@@ -1042,7 +1044,7 @@ function ImportImageForm({
   );
   const [buildId, setBuildId] = useState(initialBuild || packages[0]?.id || '');
   const [file, setFile] = useState('');
-  const [serverId, setServerId] = useState(db.servers[0]?.id || '');
+  const [serverId, setServerId] = useState(initialServer || db.servers[0]?.id || '');
   const [credential, setCredential] = useState('');
   const [active, setActive] = useState('');
   const [opened, setOpened] = useState<'inspect' | 'check' | 'confirm' | 'task'>();

@@ -335,6 +335,13 @@ test('部署设置的锁阈值草稿与健康检查回滚说明在最小窗口�
 });
 
 test('界面收尾统一各主页面标题、卡片间距和正式环境标记', async ({}, info) => {
+  await app.evaluate(({ ipcMain }) => {
+    ipcMain.removeHandler('deploy:docker-read');
+    ipcMain.handle('deploy:docker-read', () => ({ kind: 'list', snapshot: {
+      engine: '29.1.3', compose: '', production: true,
+      resources: { containers: [], images: [], compose: [], networks: [], volumes: [] },
+    } }));
+  });
   const page = await app.firstWindow();
   const button = (name: string) => page.getByRole('button', { name, exact: true });
   const option = (label: string, name: string) => page.getByRole('group', { name: label, exact: true })
@@ -388,9 +395,11 @@ test('界面收尾统一各主页面标题、卡片间距和正式环境标记',
     );
     await fs.writeFile(info.outputPath('工作台-' + layout.theme + '.png'), Buffer.from(png, 'base64'));
 
-    for (const name of ['服务管理', '部署目标', '服务器', '构建环境', '发布计划', '发布清单', '部署历史', '镜像工具']) {
-      await button(name).click();
+    for (const name of ['服务管理', '部署目标', '服务器', '构建环境', '发布计划', '发布清单', '部署历史', '容器管理']) {
+      const entry = button(name);
+      await entry.click();
       await expect(page.getByRole('heading', { name, level: 1, exact: true })).toBeVisible();
+      await expect(page.locator('.desktop-page-header svg').first()).toHaveAttribute('class', (await entry.locator('svg').getAttribute('class'))!);
       const typography = await page.evaluate(() => {
         const style = getComputedStyle(document.querySelector('#content-area h1')!);
         return { size: style.fontSize, line: style.lineHeight, weight: style.fontWeight, body: getComputedStyle(document.body).fontSize };

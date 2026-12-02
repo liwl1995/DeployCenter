@@ -1,0 +1,87 @@
+export const dockerTabs = [
+  { value: 'containers', label: '容器' },
+  { value: 'images', label: '镜像' },
+  { value: 'compose', label: 'Compose 项目' },
+  { value: 'networks', label: '网络' },
+  { value: 'volumes', label: '数据卷' },
+] as const;
+
+export type DockerTab = (typeof dockerTabs)[number]['value'];
+export type DockerRow = {
+  id: string;
+  name: string;
+  subtitle?: string;
+  state: string;
+  tone?: 'good' | 'warn' | 'bad';
+  facts: [string, string][];
+  ports?: string[];
+  mounts?: { source: string; destination: string; type: string; readonly: boolean }[];
+  lists?: { label: string; values: string[] }[];
+  columns: [string, string];
+  protected?: string;
+  removable?: boolean;
+  members?: string[];
+  containerCounts?: { running: number; total: number };
+  project?: string;
+  running?: boolean;
+};
+export type DockerSnapshot = {
+  engine: string;
+  compose: string;
+  production: boolean;
+  resources: Record<DockerTab, DockerRow[]>;
+};
+
+export type DockerRun = {
+  name: string;
+  image: string;
+  network: string;
+  restart: 'no' | 'unless-stopped' | 'always' | 'on-failure';
+  ports: { address: string; host: number; container: number; protocol: 'tcp' | 'udp' }[];
+  env: { key: string; value: string }[];
+  mounts: { type: 'bind' | 'volume'; source: string; target: string; readonly: boolean }[];
+  args: string[];
+  cpu?: number;
+  memory?: number;
+};
+
+export type DockerWrite =
+  | { kind: 'run'; config: DockerRun }
+  | { kind: 'container'; id: string; action: 'start' | 'stop' | 'restart' | 'pause' | 'unpause' | 'rm' | 'rename'; name?: string; project?: string }
+  | { kind: 'image-pull'; name: string; platform: string }
+  | { kind: 'image'; id: string; action: 'rm' | 'tag' | 'push' | 'save'; name?: string }
+  | { kind: 'compose-register'; name: string; directory: string; yaml?: string }
+  | { kind: 'compose'; id: string; action: 'save' | 'pull' | 'up' | 'start' | 'stop' | 'restart' | 'rm'; yaml?: string; revision?: string }
+  | { kind: 'network-create'; name: string; subnet?: string }
+  | { kind: 'network'; id: string; action: 'rm' | 'connect' | 'disconnect'; container?: string }
+  | { kind: 'volume-create'; name: string }
+  | { kind: 'volume'; id: string; action: 'rm' | 'backup' | 'restore' }
+  | { kind: 'cleanup'; entries: { tab: 'containers' | 'images' | 'networks'; id: string }[] };
+
+export type DockerRead =
+  | { kind: 'list' | 'storage' }
+  | { kind: 'logs' | 'stats' | 'top'; id: string }
+  | { kind: 'compose-config' | 'compose-check'; id: string; yaml?: string };
+
+export type DockerReadResult =
+  | { kind: 'list'; snapshot: DockerSnapshot }
+  | { kind: 'text'; text: string }
+  | { kind: 'config'; yaml: string; revision: string };
+
+export type DockerJob = {
+  id: string;
+  server: string;
+  title: string;
+  status: 'running' | 'done' | 'failed' | 'unknown' | 'cancelled';
+  started: number;
+  lines: string[];
+  canCancel: boolean;
+};
+
+/** 正式服务器及不可逆操作要求明确核对对象。 */
+export function dockerConfirmation(command: DockerWrite, server: string, production: boolean) {
+  if (command.kind === 'volume' && ['rm', 'restore'].includes(command.action)) return command.id;
+  if (command.kind === 'compose' && command.action === 'rm') return command.id;
+  if (production || command.kind === 'cleanup') return server;
+  return '';
+}

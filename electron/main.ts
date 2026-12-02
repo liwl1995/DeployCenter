@@ -45,6 +45,8 @@ import { reschedulePlan, scheduleViews } from './schedule-adjustment';
 import { SerialRelease } from './serial-release';
 import { pendingSchedule } from '../src/schedules';
 import { ServiceOperations } from './service-operations';
+import { DockerManagement } from './docker-management';
+import { dockerReadSchema, dockerWriteSchema } from './docker-command';
 import { parseApproval } from './validate';
 import { Controller } from './controller';
 import { detectJdks, inspectJar, checkJdk, resolveBuild, serviceInfo } from './files';
@@ -415,6 +417,7 @@ async function boot() {
     });
     const approvedImagePaths = new Map<string, Set<string>>();
     let operations: ServiceOperations;
+    let dockerManagement: DockerManagement;
     let release: SerialRelease | undefined;
     const releaseBusy = () => release?.active() === true;
     controller = new Controller(
@@ -436,6 +439,7 @@ async function boot() {
       {
         releaseActive: releaseBusy,
         operationBlock: (task) =>
+          dockerManagement?.busy() ? '容器管理任务正在执行，请等待结束' :
           operations?.isBusy() ? '服务运维正在执行，请等待结束' :
             task.dryRun ? undefined : task.targets.map((run) => operations?.reason(workbenchScope(run.target, run.server))).find(Boolean),
         onFinished: (task, credentials) => {
@@ -483,7 +487,7 @@ async function boot() {
         };
       },
       () => controller.active() || releaseBusy() || scheduler?.isDispatching() ? '有部署、回滚或定时发布任务正在执行' :
-        migrating || pendingRestart || backups.isBusy() || workbench.isBusy() ? '其他远程维护或数据迁移正在进行' :
+        migrating || pendingRestart || backups.isBusy() || workbench.isBusy() || dockerManagement?.busy() ? '其他远程维护或数据迁移正在进行' :
         storage.recovery || storage.hasUnreadableTasks() || storage.unfinished().length ? '请先核实中断部署或恢复记录' :
         undefined,
       (record) => emit({ kind: 'operation', record: { ...record } }),
@@ -516,7 +520,7 @@ async function boot() {
         migrating || pendingRestart ? '请先完成数据迁移并重启' :
         updater?.isInstalling() ? '正在准备安装更新' :
         scheduler?.isDispatching() ? '定时发布正在启动，请稍后再操作' :
-        imageJobs.busy() || backups.isBusy() || workbench.isBusy() || operations.isBusy() || storage.artifacts.isBusy()
+        imageJobs.busy() || backups.isBusy() || workbench.isBusy() || operations.isBusy() || dockerManagement?.busy() || storage.artifacts.isBusy()
           ? '请等待镜像任务、远程维护或本地清理结束' : undefined,
     }, (run) => storage.saveReleaseRun(run), (run) => emit({ kind: 'release-run', run }), storage.releaseRun());
     const scheduleNotices = new Map<string, string>();
@@ -575,7 +579,7 @@ async function boot() {
         imageJobs.usingMaven() ||
         backups.isBusy() ||
         workbench.isBusy() ||
-        operations.isBusy() ||
+        operations.isBusy() || dockerManagement?.busy() ||
         storage.artifacts.isBusy(),
       publishSchedules,
     );
@@ -854,6 +858,11 @@ async function boot() {
           'prepare', 'start', 'recover', 'create-schedule', 'reschedule', 'takeover-lock',
           'resolve-workbench', 'apply-backups', 'migrate-directory', 'restart', 'import-config',
         ].includes(name)) throw new Error('服务运维正在执行，请等待结束');
+        if (dockerManagement?.busy() && [
+          'save', 'prepare', 'start', 'recover', 'takeover-lock', 'apply-backups', 'reconcile-backup',
+          'create-schedule', 'reschedule', 'resolve-workbench', 'operations-run', 'image-start-import',
+          'migrate-directory', 'restart', 'remove-old-data', 'import-config',
+        ].includes(name)) throw new Error('容器管理任务正在执行，请等待结束');
         return fn(...args);
       });
     handle('copy-text', (value) => {
@@ -907,6 +916,7 @@ async function boot() {
           return '请先等待部署结束，并核实尚未结束的任务，再安装更新';
         if (migrating || pendingRestart) return '请先完成数据迁移并重启，再安装更新';
         if (imageJobs.busy()) return '镜像任务正在执行，请等待完成后再安装更新';
+        if (dockerManagement?.busy()) return '容器管理任务正在执行，请等待完成后再安装更新';
         if (onlineLogs.isExporting()) return '线上日志正在下载，请完成或取消后再安装更新';
         if (backups.isBusy() || workbench.isBusy() || operations.isBusy() || storage.artifacts.isBusy())
           return '远程维护或本地清理尚未结束，请等待后再安装更新';
@@ -1238,18 +1248,39 @@ async function boot() {
         throw new Error('请先通过文件选择器选择本机镜像包');
       return source;
     };
-    const connectImage = async (server: import('../src/model').Server, supplied: string) => {
+    const connectDockerServer = async (server: import('../src/model').Server, supplied: string, signal?: AbortSignal) => {
       const credential = supplied || (server.credentialMode === 'windows' ? await storage.credential(server.id) : undefined);
       if (server.auth === 'password' && !credential) throw new Error('请输入 SSH 登录密码');
       return {
         credential,
         transport: createTransport(server, {
-          credential,
+          credential, signal,
           pins: storage.pins(),
           trust: (request, key) => controller.trust.request(request, key),
         }),
       };
     };
+    dockerManagement = new DockerManagement(dataDir, connectDockerServer, async (kind, name) => {
+      if (!win || win.isDestroyed()) throw new Error('请打开主窗口后选择文件');
+      const filters = kind === 'save-image' ? [{ name: 'Docker 镜像包', extensions: ['tar'] }] : [{ name: '数据卷备份', extensions: ['tar.gz', 'tgz'] }];
+      if (kind === 'restore-volume') {
+        const result = await dialog.showOpenDialog(win, { filters, properties: ['openFile'] });
+        return result.canceled ? undefined : result.filePaths[0];
+      }
+      const defaultPath = name.replace(/[^a-zA-Z0-9_.-]/g, '-') + (kind === 'save-image' ? '.tar' : '.tar.gz');
+      const result = await dialog.showSaveDialog(win, { defaultPath, filters });
+      return result.canceled ? undefined : result.filePath;
+    }, () => {
+      if (controller.active() || releaseBusy() || scheduler?.isDispatching() || operations.isBusy() || backups.isBusy() || workbench.isBusy() || imageJobs.busy())
+        return '有部署、镜像或远程维护任务正在执行，请等待结束';
+      if (storage.recovery || storage.hasUnreadableTasks() || storage.unfinished().length) return '请先核实中断部署或恢复记录';
+    });
+    handle('docker-read', (serverId, supplied, raw) =>
+      dockerManagement.read(storage.database(), getServer(serverId), text(supplied, 8192), dockerReadSchema.parse(raw)));
+    handle('docker-start', (serverId, supplied, raw, approval) =>
+      dockerManagement.start(storage.database(), getServer(serverId), text(supplied, 8192), dockerWriteSchema.parse(raw), text(approval, 1000)));
+    handle('docker-jobs', () => dockerManagement.listJobs());
+    handle('docker-cancel', (value) => dockerManagement.cancel(text(value, 100)));
     handle('image-distributions', () => imageDistributions());
     handle('image-probe-engine', (value) => probeImageEngine(imageEngineSchema.parse(value)));
     handle('image-list', async () => ({ directory: imageJobs.directory, jobs: await imageJobs.list() }));
@@ -1281,7 +1312,7 @@ async function boot() {
       const source = imageSource(value);
       const server = getServer(serverId);
       const archive = await imageJobs.archive(source);
-      const { transport, credential } = await connectImage(server, text(supplied, 8192));
+      const { transport, credential } = await connectDockerServer(server, text(supplied, 8192));
       const secret = new MemoryCredentials({ image: credential || '' });
       try {
         await transport.connect();
@@ -1305,7 +1336,7 @@ async function boot() {
       const server = getServer(approved.server.id);
       if (!sameServer(approved.server, server)) throw new Error('服务器配置已变化，请重新检查');
       const credential = text(supplied, 8192);
-      const job = imageJobs.import(token, approved.source, server.name, () => connectImage(server, credential), approved.check);
+      const job = imageJobs.import(token, approved.source, server.name, () => connectDockerServer(server, credential), approved.check);
       imageApproval = undefined;
       return job;
     });
@@ -1743,7 +1774,7 @@ async function boot() {
     });
     handle('migrate-directory', async (value) => {
       if (migrating || pendingRestart) throw new Error('已有迁移或待重启切换');
-      if (imageJobs.busy()) throw new Error('镜像任务正在执行，请等待完成后再迁移数据目录');
+      if (imageJobs.busy() || dockerManagement.busy()) throw new Error('镜像或容器任务正在执行，请等待完成后再迁移数据目录');
       if (onlineLogs.isExporting()) throw new Error('线上日志正在下载，请完成或取消后再迁移数据目录');
       if (updater?.isBusy()) throw new Error('正在检查或下载更新，请完成或取消后再迁移数据目录');
       migrating = true;
@@ -1807,7 +1838,7 @@ async function boot() {
       }
     });
     handle('restart', async () => {
-      if (migrating || controller.active() || operations.isBusy() || imageJobs.busy() || onlineLogs.isExporting()) throw new Error('请等待任务、下载或迁移结束');
+      if (migrating || controller.active() || operations.isBusy() || imageJobs.busy() || dockerManagement.busy() || onlineLogs.isExporting()) throw new Error('请等待任务、下载或迁移结束');
       if (!(await confirmScheduleExit())) return;
       app.relaunch();
       app.quit();
@@ -1835,9 +1866,9 @@ async function boot() {
         win?.hide();
         return;
       }
-      if (imageJobs.busy()) {
+      if (imageJobs.busy() || dockerManagement.busy()) {
         event.preventDefault();
-        void dialog.showMessageBox(win!, { message: '镜像任务仍在执行，请等待完成后再退出', buttons: ['返回'] });
+        void dialog.showMessageBox(win!, { message: '镜像或容器任务仍在执行，请等待完成后再退出', buttons: ['返回'] });
         return;
       }
       if (onlineLogs.isExporting()) {

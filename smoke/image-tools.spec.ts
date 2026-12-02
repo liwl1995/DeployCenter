@@ -50,7 +50,8 @@ test('Windows 界面通过 WSL 构建 Docker 镜像、实时查看日志并导�
           (await page.evaluate(() => window.deployCenter!.load())).database.services.length,
       )
       .toBe(1);
-    await page.getByRole('button', { name: '镜像工具', exact: true }).click();
+    await page.getByRole('button', { name: '容器管理', exact: true }).click();
+    await page.getByRole('tab', { name: '镜像工具', exact: true }).click();
     await expect(page.getByRole('heading', { name: '构建配置' })).toBeVisible();
     await page.getByLabel('WSL 发行版', { exact: true }).selectOption(distro!);
     await expect(page.getByRole('button', { name: '浏览… Dockerfile', exact: true })).toHaveText(
