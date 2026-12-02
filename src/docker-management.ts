@@ -101,9 +101,12 @@ export type DockerJob = {
   title: string;
   status: 'running' | 'done' | 'failed' | 'unknown' | 'cancelled';
   started: number;
+  finished?: number;
+  target?: string;
   lines: string[];
   canCancel: boolean;
 };
+export const dockerJobLimit = 80;
 
 /** 正式服务器及不可逆操作要求明确核对对象。 */
 export function dockerConfirmation(command: DockerWrite, server: string, production: boolean) {

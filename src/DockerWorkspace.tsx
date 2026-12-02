@@ -413,6 +413,7 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
   const version = snapshot ? 'Docker ' + snapshot.engine + (snapshot.compose ? ' · Compose ' + snapshot.compose : '') : '';
   const lastUpdated = currentId && updated[currentId] ? new Date(updated[currentId]).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
   const activeJob = dialog?.kind === 'jobs' ? jobs.find((job) => job.id === dialog.id) : undefined;
+  const visibleJobs = jobOnly ? jobs.filter((job) => job.status === 'running') : jobs;
   const proof = dialog?.kind === 'confirm' && server ? dockerConfirmation(dialog.command, server.name, !!isProduction) : '';
   return (<>
     {activeLogs && server && <DockerLogWorkspace name={activeLogs.name} server={server.name} request={activeLogs.request} read={read} followLogs={followLogs} onBack={backFromLogs} />}
@@ -687,11 +688,18 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
         <div className="docker-modal-stack">
           {activeJob ? <>
             <p className="note" role="status">{activeJob.server} · {statuses[activeJob.status]}{activeJob.status === 'running' && !activeJob.canCancel ? ' · 正在执行远端操作' : ''}</p>
+            <p className="note">开始于 {new Date(activeJob.started).toLocaleString()}{activeJob.finished && ' · 结束于 ' + new Date(activeJob.finished).toLocaleString()}</p>
+            {activeJob.target && <p className="note">资源 · {activeJob.target}</p>}
             <div className="docker-log-body"><VirtualLogs compact grouped={false} initialFollow={followLogs} entries={activeJob.lines.map((text, index) => ({ text, id: String(index) }))} /></div>
           </> : <>
             <label className="row"><input type="checkbox" checked={jobOnly} onChange={(event) => setJobOnly(event.target.checked)} />仅显示执行中的任务</label>
-            {jobs.filter((job) => !jobOnly || job.status === 'running').map((job) => <div className="row spread wrap docker-task-row" key={job.id}>
-              <span>{job.title} · {job.server}</span><div className="row">{statuses[job.status]}<Button variant="neutral" size="compact" onClick={() => open({ kind: 'jobs', id: job.id })}>查看详情</Button></div>
+            {!visibleJobs.length && <p className="note">{jobOnly ? '没有执行中的容器任务。' : '暂无容器任务记录。'}</p>}
+            {visibleJobs.map((job) => <div className="row spread wrap docker-task-row" key={job.id}>
+              <div className="docker-task-summary">
+                <span>{job.title}{job.target && ' · ' + job.target}</span>
+                <p className="note">{job.server} · {new Date(job.started).toLocaleString()}</p>
+              </div>
+              <div className="row">{statuses[job.status]}<Button variant="neutral" size="compact" onClick={() => open({ kind: 'jobs', id: job.id })}>查看详情</Button></div>
             </div>)}
             <Button variant="neutral" size="compact" onClick={() => { close(); setImageTasksRequest((value) => value + 1); showPage('tools'); }}>查看镜像包任务</Button>
           </>}

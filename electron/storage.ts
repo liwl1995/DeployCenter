@@ -24,6 +24,7 @@ import { backupConnection, RemoteBackupCatalog } from './backup-catalog';
 import type { Receipt } from './workbench';
 import type { MaintenanceRecord } from '../src/features';
 import type { OperationRecord } from '../src/operations';
+import { dockerJobLimit, type DockerJob } from '../src/docker-management';
 
 export type Cryptography = {
   encrypt(value: string): Promise<Buffer>;
@@ -102,6 +103,8 @@ export class Storage {
           this.sql.pragma('user_version = ' + databaseVersion);
         })();
       }
+      // 附加历史表独立于现有记录结构，旧版程序仍可读取原有配置与历史。
+      this.sql.exec('CREATE TABLE IF NOT EXISTS docker_jobs (seq INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, json TEXT NOT NULL CHECK(json_valid(json)));');
     } catch (e) {
       try {
         this.sql?.close();
@@ -169,6 +172,18 @@ export class Storage {
   operations(scope: string) {
     return (this.sql.prepare('SELECT json FROM service_operations WHERE scope=? ORDER BY started DESC LIMIT 30')
       .all(scope) as { json: string }[]).map(({ json }) => JSON.parse(json) as OperationRecord);
+  }
+  saveDockerJob(record: DockerJob) {
+    this.sql.transaction(() => {
+      this.sql.prepare('INSERT INTO docker_jobs (id,json) VALUES (?,?) ON CONFLICT(id) DO UPDATE SET json=excluded.json')
+        .run(record.id, JSON.stringify(record));
+      this.sql.prepare('DELETE FROM docker_jobs WHERE seq IN (SELECT seq FROM docker_jobs ORDER BY seq DESC LIMIT -1 OFFSET ?)')
+        .run(dockerJobLimit);
+    })();
+  }
+  listDockerJobs() {
+    return (this.sql.prepare('SELECT json FROM docker_jobs ORDER BY seq DESC LIMIT ?')
+      .all(dockerJobLimit) as { json: string }[]).map(({ json }) => JSON.parse(json) as DockerJob);
   }
   private writeState() {
     if (!this.recovery)

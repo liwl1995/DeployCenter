@@ -118,6 +118,24 @@ test('容器管理仅保存验证成功的 SSH 密码，重新进入自动连接
     await expect(page.getByText('回环日志', { exact: true })).toBeVisible();
     await button('返回列表').click();
     await expect.poll(() => clients.size).toBe(0);
+    await page.getByRole('tab', { name: '网络', exact: true }).click();
+    await button('创建网络').click();
+    await page.getByLabel('网络名称', { exact: true }).fill('history-fixture');
+    await button('下一步').click();
+    await button('确认执行').click();
+    const networkJob = page.getByRole('dialog', { name: '创建网络 · history-fixture' });
+    await expect(networkJob.getByRole('status').filter({ hasText: '已完成' })).toBeVisible();
+    await app.close();
+    app = await electron.launch({ executablePath: path.resolve('node_modules/electron/dist/electron.exe'), args: [path.resolve('.')],
+      env: { ...process.env, DEPLOY_CENTER_DATA_DIR: dir, DEPLOY_CENTER_TESTING: '1' } });
+    const reopened = await app.firstWindow();
+    await reopened.getByRole('button', { name: '容器管理', exact: true }).click();
+    await reopened.getByRole('button', { name: '任务记录', exact: true }).click();
+    const history = reopened.getByRole('dialog', { name: '任务记录', exact: true });
+    await expect(history.getByText('创建网络 · history-fixture', { exact: true })).toBeVisible();
+    await history.getByRole('button', { name: '查看详情' }).click();
+    const detail = reopened.getByRole('dialog', { name: '创建网络 · history-fixture' });
+    await expect(detail.getByText('操作完成', { exact: true })).toBeVisible();
   } finally {
     await app?.close();
     for (const client of clients) client.end();

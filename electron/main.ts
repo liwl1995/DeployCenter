@@ -1283,7 +1283,7 @@ async function boot() {
         storage.pins()[endpoint]?.key || '',
         !supplied && server.credentialMode === 'windows' ? storage.credentialVersion(server.id) : '',
       ]);
-    });
+    }, storage);
     win.webContents.on('did-start-navigation', (details) => {
       if (details.isMainFrame && !details.isSameDocument) dockerManagement.closeLogConnection();
     });

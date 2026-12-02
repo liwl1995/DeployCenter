@@ -6,7 +6,7 @@ import { finished, pipeline } from 'node:stream/promises';
 import { stripVTControlCharacters } from 'node:util';
 import { z } from 'zod';
 import type { Database, Server } from '../src/model';
-import { dockerConfirmation, dockerLogServerKey, type DockerJob, type DockerLogRead, type DockerRead, type DockerReadResult, type DockerRow, type DockerTab, type DockerWrite } from '../src/docker-management';
+import { dockerConfirmation, dockerJobLimit, dockerLogServerKey, type DockerJob, type DockerLogRead, type DockerRead, type DockerReadResult, type DockerRow, type DockerTab, type DockerWrite } from '../src/docker-management';
 import type { Transport } from './ssh';
 import { DockerConnectionError, dockerCommand, dockerExec, dockerRunArgs } from './docker-command';
 import { dockerTargets, readDockerSnapshot, type ComposeProject } from './docker-inventory';
@@ -31,6 +31,10 @@ type LogConnection = {
 type FilePicker = (kind: 'save-image' | 'backup-volume' | 'restore-volume', name: string) => Promise<string | undefined>;
 type Inventory = Awaited<ReturnType<typeof readDockerSnapshot>>;
 type Job = DockerJob & { abort: AbortController };
+type JobHistory = {
+  listDockerJobs(): DockerJob[];
+  saveDockerJob(job: DockerJob): void;
+};
 
 const localNames = { containers: '容器', images: '镜像', compose: 'Compose 项目', networks: '网络', volumes: '数据卷' };
 const operationNames: Record<string, string> = { start: '启动', stop: '停止', restart: '重启', pause: '暂停', unpause: '恢复运行', rm: '删除',
@@ -49,6 +53,7 @@ function titleOf(command: DockerWrite) {
 }
 
 class DockerExit extends Error {}
+class DockerJobRecordError extends Error {}
 class ComposeRegistrationsUnavailable extends Error {}
 const registrationPath = z.string().refine((value) => path.posix.isAbsolute(value) && !/[\0\r\n]/.test(value));
 const registrationFile = z.record(z.string(), z.array(z.object({
@@ -134,13 +139,41 @@ async function runStreamingWrite(transport: Transport, args: string[], job: Job,
 
 export class DockerManagement {
   private readonly file: string;
-  private readonly jobs: Job[] = [];
+  private readonly jobs: DockerJob[];
   private active?: Job;
   private logConnection?: LogConnection;
 
   constructor(dataDir: string, private readonly connect: Connect, private readonly pick: FilePicker, private readonly blocked: () => string | undefined,
-    private readonly logIdentity: (server: Server, supplied: string) => string = () => '') {
+    private readonly logIdentity: (server: Server, supplied: string) => string = () => '', private readonly history?: JobHistory) {
     this.file = path.join(dataDir, 'docker-management', 'compose.json');
+    this.jobs = (history?.listDockerJobs() || []).map((job) => {
+      if (job.status !== 'running') return job;
+      const recovered: DockerJob = { ...job, status: 'unknown', canCancel: false,
+        lines: [...job.lines, '应用退出前未确认执行结果，请刷新列表并核实远端状态。'] };
+      try { history?.saveDockerJob(recovered); }
+      catch { recovered.lines.push('本地任务记录暂时无法更新。'); }
+      return recovered;
+    });
+  }
+  private jobSnapshot({ id, server, title, target, status, started, finished, lines, canCancel }: DockerJob): DockerJob {
+    return { id, server, title, target, status, started, finished, lines: [...lines], canCancel };
+  }
+  private saveJob(job: DockerJob, credentials: Record<string, string>) {
+    if (!this.history) return;
+    const record = this.jobSnapshot(job);
+    const mask = new MemoryCredentials(credentials);
+    try {
+      // 只保存界面所需的任务摘要和脱敏日志，凭据、请求参数及运行状态留在内存。
+      record.server = mask.redact(record.server).slice(0, 256);
+      record.title = mask.redact(record.title).slice(0, 512);
+      if (record.target) record.target = mask.redact(record.target).slice(0, 512);
+      record.lines = record.lines.map((line) => mask.redact(line).slice(0, 4096));
+      this.history.saveDockerJob(record);
+    } catch {
+      throw new DockerJobRecordError('无法写入本地容器任务记录，请检查数据目录。');
+    } finally {
+      mask.clear();
+    }
   }
   closeLogConnection(viewId?: string) {
     const connection = this.logConnection;
@@ -217,7 +250,7 @@ export class DockerManagement {
   }
   busy() { return !!this.active; }
   listJobs(): DockerJob[] {
-    return this.jobs.map(({ abort: _abort, ...job }) => ({ ...job, lines: [...job.lines] }));
+    return this.jobs.map((job) => this.jobSnapshot(job));
   }
   cancel(id: string) {
     if (this.active?.id !== id || !this.active.canCancel) throw new Error('任务已进入远端执行阶段，请等待结果');
@@ -313,9 +346,12 @@ export class DockerManagement {
       id: randomUUID(), server: server.name, title: titleOf(command), status: 'running',
       started: Date.now(), lines: ['准备操作，等待 SSH 连接和资源核对'], canCancel: true, abort: new AbortController(),
     };
+    if ('id' in command && !(command.kind === 'image' && command.action === 'save')) job.target = command.id;
+    if (command.kind === 'cleanup') job.target = command.entries.length + ' 项资源';
+    this.saveJob(job, { supplied });
     this.active = job;
     this.jobs.unshift(job);
-    this.jobs.splice(80);
+    this.jobs.splice(dockerJobLimit);
     void this.execute(db, server, supplied, command, job);
     return this.listJobs()[0];
   }
@@ -330,10 +366,15 @@ export class DockerManagement {
       await transport.connect();
       const inventory = await this.inventory(transport, db, server);
       job.abort.signal.throwIfAborted();
+      if (job.target && 'id' in command) {
+        const tab = { container: 'containers', image: 'images', compose: 'compose', network: 'networks', volume: 'volumes' } as const;
+        job.target = inventory.snapshot.resources[tab[command.kind]].find((row) => row.id === command.id)?.name || job.target;
+      }
       const perform = await this.prepare(transport, server, inventory, command, job, secret);
       job.abort.signal.throwIfAborted();
       job.canCancel = false;
       job.lines.push('资源核对通过，正在执行远端操作');
+      this.saveJob(job, { supplied, active: secret });
       await perform();
       job.status = 'done';
       job.lines.push('操作完成');
@@ -342,15 +383,21 @@ export class DockerManagement {
         job.status = 'cancelled';
         job.lines.push('已取消，未执行远端写操作');
       } else {
-        job.status = job.canCancel || error instanceof DockerExit || error instanceof ComposeRegistrationsUnavailable ? 'failed' : 'unknown';
+        job.status = job.canCancel || error instanceof DockerExit || error instanceof ComposeRegistrationsUnavailable ||
+          error instanceof DockerJobRecordError ? 'failed' : 'unknown';
         const message = error instanceof Error ? error.message : '操作失败';
         job.lines.push(secret ? message.split(secret).join('••••••') : message);
         if (job.status === 'unknown') job.lines.push('请刷新列表及远端状态后决定下一步');
       }
     } finally {
-      transport?.close();
       job.canCancel = false;
-      this.active = undefined;
+      job.finished = Date.now();
+      try { this.saveJob(job, { supplied, active: secret }); }
+      catch { job.lines.push('当前任务结果未能保存到本地记录。'); }
+      finally {
+        this.active = undefined;
+        transport?.close();
+      }
     }
   }
   private row(inventory: Inventory, tab: DockerTab, id: string) {

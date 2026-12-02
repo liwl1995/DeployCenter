@@ -1577,6 +1577,8 @@ p.code,
 }
 .docker-log-body .log-viewport { flex: 1; height: auto; }
 .docker-task-row { padding-block: var(--space-2); border-bottom: 1px solid var(--line); }
+.docker-task-summary { min-width: 0; overflow-wrap: anywhere; }
+.docker-task-summary > p { margin: 0; }
 .docker-cleanup-group label { padding-top: var(--space-2); overflow-wrap: anywhere; }
 @media (max-width: 960px) {
   .docker-resources, .image-embedded-task { padding-inline: var(--space-4); }
