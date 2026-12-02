@@ -60,7 +60,7 @@
     "appId": "local.deploycenter.desktop",
     "productName": "YOTOO 部署中心",
     "directories": {
-      "output": "release"
+      "output": "release/${version}"
     },
     "files": [
       "dist/**/*",
