@@ -201,15 +201,26 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
         if (value !== copies.shift()) throw new Error('复制内容应为没有前缀的完整 ID');
       });
       let job: DockerJob | undefined;
+      let automaticReads = 0;
       const records: DockerJob[] = [
         { id: 'recent-done', server: 'Docker 验收服务器', title: '拉取验收镜像', status: 'done', started: 1, canCancel: false, lines: [] },
-        { id: 'recent-unknown', server: 'Docker 验收服务器', title: '验收应用配置', status: 'unknown', started: 1, canCancel: false, lines: [] },
+        { id: 'recent-unknown', server: 'Docker 验收服务器', title: '验收应用配置', target: 'fixture-stack', status: 'unknown', started: 1, canCancel: false, lines: [] },
         { id: 'other-unknown', server: '已移除的验收服务器', title: '另一台服务器的任务', status: 'unknown', started: 1, canCancel: false, lines: [] },
       ];
       ipcMain.removeHandler('deploy:docker-read');
       ipcMain.removeHandler('deploy:resolve-alias');
       ipcMain.handle('deploy:resolve-alias', () => ({ host: '192.0.2.25', user: 'test', port: 22 }));
       ipcMain.handle('deploy:docker-read', (_event, _server, _secret, request) => {
+        if (request.kind === 'logs' && request.range) {
+          if (request.since || request.range.from !== new Date('2026-12-02T09:00').toISOString() ||
+            request.range.to !== new Date('2026-12-02T10:00').toISOString()) throw new Error('自定义时段应按本机时间转换为 UTC');
+          return { kind: 'text', text: '2026-12-02T01:02:04.000000000Z Historical fixture' };
+        }
+        if (request.kind === 'logs' && request.since === '24h') {
+          automaticReads++;
+          if (automaticReads === 2) throw new Error('模拟连接中断');
+          return { kind: 'text', text: automaticReads === 1 ? 'Last successful read' : 'Recovered log' };
+        }
         if (request.kind === 'logs') return { kind: 'text', text: request.since === '15m'
           ? '2026-12-02T01:02:04.000000000Z Filtered fixture'
           : '2026-12-02T01:02:03.000000000Z An isolated log line with enough text to check the console width.\n  at fixture.source\n2026-12-02T01:02:03.000000000Z A same-time fixture' };
@@ -281,9 +292,12 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
     const jobList = page.getByRole('dialog', { name: '任务记录', exact: true });
     const jobServer = jobList.getByRole('combobox', { name: '服务器', exact: true });
     const jobResult = jobList.getByRole('combobox', { name: '执行结果', exact: true });
+    const jobSearch = jobList.getByRole('searchbox', { name: '搜索任务' });
     await expect(jobList.getByText('另一台服务器的任务', { exact: true })).toBeVisible();
     await jobServer.selectOption('Docker 验收服务器');
     await jobResult.selectOption('unknown');
+    await jobSearch.fill(' FIXTURE-STACK ');
+    await expect(jobList.getByRole('status')).toContainText('匹配 1 条任务');
     const viewJob = jobList.getByRole('button', { name: '查看详情', exact: true });
     await expect(viewJob).toHaveCount(1);
     await viewJob.click();
@@ -293,9 +307,11 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
     await expect(viewJob).toBeFocused();
     await expect(jobServer).toHaveValue('Docker 验收服务器');
     await expect(jobResult).toHaveValue('unknown');
+    await expect(jobSearch).toHaveValue(' FIXTURE-STACK ');
     await jobResult.selectOption('cancelled');
     await expect(jobList.getByText('没有符合筛选条件的任务。')).toBeVisible();
     await jobList.getByRole('button', { name: '清空筛选' }).click();
+    await expect(jobSearch).toBeFocused();
     await expect(viewJob).toHaveCount(3);
     await jobList.getByRole('button', { name: '关闭', exact: true }).click();
     const tableScroll = page.locator('.docker-table-wrap');
@@ -352,6 +368,27 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
     expect(await readFile(exportFile, 'utf8')).toBe('2026-12-02T01:02:04.000000000Z Filtered fixture');
     await logLevel.selectOption('all');
     await button('关闭提示').click();
+    await range.selectOption('custom');
+    const customRange = page.getByRole('form', { name: '自定义日志时间' });
+    const start = customRange.getByLabel('开始时间');
+    const end = customRange.getByLabel('结束时间');
+    await start.fill('2026-12-02T09:00');
+    await end.fill('2026-12-02T08:00');
+    await customRange.getByRole('button', { name: '查询' }).click();
+    await expect(page.getByRole('alert')).toContainText('开始时间须早于结束时间');
+    await expect(button('导出已加载日志')).toBeDisabled();
+    await end.fill('2026-12-02T10:00');
+    await customRange.getByRole('button', { name: '查询' }).press('Enter');
+    await expect(page.getByText('Historical fixture', { exact: true })).toBeVisible();
+    await expect(page.getByRole('checkbox', { name: '自动刷新' })).toHaveCount(0);
+    await range.selectOption('24h');
+    await expect(page.getByText('Last successful read', { exact: true })).toBeVisible();
+    await page.getByRole('checkbox', { name: '自动刷新' }).check();
+    await expect(page.getByRole('alert')).toContainText('自动刷新已暂停');
+    await expect(page.getByText('Last successful read', { exact: true })).toBeVisible();
+    await button('刷新').click();
+    await expect(page.getByText('Recovered log', { exact: true })).toBeVisible();
+    await page.getByRole('checkbox', { name: '自动刷新' }).uncheck();
     await range.selectOption('');
     await expect(page.getByText(/An isolated log line/)).toBeVisible();
     await expect.poll(() => page.locator('.docker-container-logs').evaluate((console) => {
@@ -516,6 +553,11 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
       await drawer.getByRole('button', { name: '查看日志', exact: true }).press('Enter');
       await expect(button('导出已加载日志')).toBeEnabled();
       await expect(button('导出已加载日志')).toBeInViewport({ ratio: 1 });
+      await page.getByRole('combobox', { name: '时间范围' }).selectOption('custom');
+      const dates = page.getByRole('form', { name: '自定义日志时间' });
+      await expect(dates.getByLabel('开始时间')).toBeInViewport({ ratio: 1 });
+      await expect(dates.getByLabel('结束时间')).toBeInViewport({ ratio: 1 });
+      await expect(dates.getByRole('button', { name: '查询' })).toBeInViewport({ ratio: 1 });
       await button('返回列表').press('Enter');
       await expect(drawer.getByRole('button', { name: '查看日志', exact: true })).toBeFocused();
       await page.keyboard.press('Escape');

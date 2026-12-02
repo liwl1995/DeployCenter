@@ -6,7 +6,7 @@ import { PassThrough } from 'node:stream';
 import { describe, expect, it, vi } from 'vitest';
 import { dockerCommand, dockerExec, dockerReadSchema, dockerRunArgs, dockerWriteSchema } from '../electron/docker-command';
 import { DockerManagement } from '../electron/docker-management';
-import type { Transport } from '../electron/ssh';
+import { SshOutputLimitError, type Transport } from '../electron/ssh';
 import { seed } from '../src/model';
 import type { DockerRun } from '../src/docker-management';
 import { dockerRunFormSchema } from '../src/docker-run-validation';
@@ -119,6 +119,28 @@ describe('容器管理命令', () => {
     });
     expect(exec).toHaveBeenCalledWith(dockerCommand(['container', 'logs', '--timestamps', '--tail', '300', '--since', '1h', '--', id]) + ' 2>&1', expect.any(Object));
     expect(dockerReadSchema.safeParse({ kind: 'logs', since: '5m', id }).success).toBe(false);
+  });
+
+  it('自定义日志时段先按时间查询，再保留该时段最后 300 行', async () => {
+    const db = seed();
+    const id = 'b'.repeat(64);
+    const range = { from: '2026-12-02T01:00:00.000Z', to: '2026-12-02T02:00:00.000Z' };
+    const lines = Array.from({ length: 301 }, (_, index) => '日志 ' + index);
+    const exec = vi.fn().mockResolvedValue({ code: 0, stdout: lines.join('\r\n') + '\r\n', stderr: '' });
+    const transport = { exec, connect: vi.fn(), close: vi.fn() } as unknown as Transport;
+    const manager = new DockerManagement(tmpdir(), async () => ({ transport }), async () => undefined, () => undefined);
+    const request = dockerReadSchema.parse({ kind: 'logs', id, range });
+    await expect(manager.read(db, db.servers[0], '', request)).resolves.toEqual({
+      kind: 'text', text: lines.slice(1).join('\r\n') + '\r\n', limited: true,
+    });
+    expect(exec).toHaveBeenCalledWith(dockerCommand(['container', 'logs', '--timestamps', '--since', range.from, '--until', range.to, '--', id]) + ' 2>&1', expect.any(Object));
+    exec.mockResolvedValueOnce({ code: 0, stdout: lines.slice(1).join('\n'), stderr: '' });
+    await expect(manager.read(db, db.servers[0], '', request)).resolves.toEqual({ kind: 'text', text: lines.slice(1).join('\n') });
+    exec.mockRejectedValueOnce(new SshOutputLimitError());
+    await expect(manager.read(db, db.servers[0], '', request)).rejects.toThrow('请缩短时间范围后重试');
+    expect(dockerReadSchema.safeParse({ kind: 'logs', id, range, since: '1h' }).success).toBe(false);
+    expect(dockerReadSchema.safeParse({ kind: 'logs', id, range: { from: range.to, to: range.from } }).success).toBe(false);
+    expect(dockerReadSchema.safeParse({ kind: 'logs', id, range: { ...range, from: '2026-12-02T01:00:00.000' } }).success).toBe(false);
   });
 
   it('容器日志按页面及服务器复用连接，凭据或主机信任变化后重新连接', async () => {

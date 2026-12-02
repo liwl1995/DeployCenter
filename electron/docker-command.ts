@@ -11,11 +11,15 @@ const yaml = z.string().min(1).max(256 * 1024).refine((value) => !value.includes
 const platform = z.enum(['', 'linux/amd64', 'linux/arm64']);
 const containerId = z.string().regex(/^[a-f0-9]{64}$/, '容器标识无效');
 const run = createDockerRunSchema((value) => isIP(value) !== 0);
+const logTime = z.iso.datetime({ precision: 3 });
+const logRange = z.object({ from: logTime, to: logTime })
+  .refine(({ from, to }) => Date.parse(from) < Date.parse(to), '开始时间须早于结束时间');
 
 export const dockerReadSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('list') }),
   z.object({ kind: z.literal('storage') }),
-  z.object({ kind: z.literal('logs'), id: containerId, since: z.enum(dockerLogWindows).optional(), viewId: z.uuid().optional() }),
+  z.object({ kind: z.literal('logs'), id: containerId, since: z.enum(dockerLogWindows).optional(), range: logRange.optional(), viewId: z.uuid().optional() })
+    .refine(({ since, range }) => !since || !range, '请选择一种日志时间范围'),
   ...(['stats', 'top'] as const).map((kind) => z.object({ kind: z.literal(kind), id: containerId })),
   z.object({ kind: z.literal('compose-config'), id: project }),
   z.object({ kind: z.literal('compose-check'), id: project, yaml: yaml.optional() }),

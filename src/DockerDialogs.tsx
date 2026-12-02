@@ -4,7 +4,7 @@ import { AppPageHeader } from './design/shell/AppPageHeader';
 import { Button } from './design/ui/button';
 import { Field, Modal } from './ui';
 import { VirtualLogs } from './LogViewer';
-import { dockerLogWindows, imageIdValue, type DockerLogRead, type DockerLogWindow, type DockerRead, type DockerReadResult, type DockerSnapshot, type DockerStorageRow, type DockerWrite } from './docker-management';
+import { dockerLogLineLimit, dockerLogWindows, imageIdValue, type DockerLogRange, type DockerLogRead, type DockerLogWindow, type DockerRead, type DockerReadResult, type DockerSnapshot, type DockerStorageRow, type DockerWrite } from './docker-management';
 
 export const dockerError = (error: unknown) =>
   (error instanceof Error ? error.message : String(error)).replace(/^Error invoking remote method '[^']+': (?:Error:\s*)?/, '');
@@ -64,32 +64,38 @@ export function DockerActionForm({ title, fields, note, draft, onClose, onSubmit
 }
 
 function useDockerText(request: DockerRead, read: DockerReadFn, poll = false) {
-  const [outcome, setOutcome] = useState<{ request: DockerRead; content: string; error: string }>();
-  const [pending, setPending] = useState(true);
+  const [outcome, setOutcome] = useState<{ request: DockerRead; read: DockerReadFn; refresh: number;
+    content: string; receivedAt?: number; limited?: boolean; error?: string }>();
   const [refresh, setRefresh] = useState(0);
+  const current = outcome?.request === request && outcome.read === read ? outcome : undefined;
+  const pending = current?.refresh !== refresh;
   useEffect(() => {
     let alive = true;
-    let timer: ReturnType<typeof setTimeout>;
     const load = async () => {
       try {
         const result = await read(request);
         if (result.kind !== 'text') throw new Error('服务器返回了无效的日志或资源数据');
-        if (alive) setOutcome({ request, content: result.text, error: '' });
+        if (alive) setOutcome({ request, read, refresh, content: result.text, limited: result.limited, receivedAt: Date.now() });
       } catch (reason) {
-        if (alive) setOutcome((previous) => ({ request, content: previous?.request === request ? previous.content : '', error: dockerError(reason) }));
-        return;
-      } finally {
-        if (alive) setPending(false);
+        if (alive) setOutcome((previous) => {
+          const sameQuery = previous?.request === request && previous.read === read;
+          return { request, read, refresh, content: sameQuery ? previous.content : '',
+            receivedAt: sameQuery ? previous.receivedAt : undefined, limited: sameQuery && previous.limited, error: dockerError(reason) };
+        });
       }
-      if (alive && poll) timer = setTimeout(load, 3000);
     };
     void load();
-    return () => { alive = false; clearTimeout(timer); };
-  }, [request, read, poll, refresh]);
-  const current = outcome?.request === request ? outcome : undefined;
+    return () => { alive = false; };
+  }, [request, read, refresh]);
+  useEffect(() => {
+    if (!poll || pending || current?.error) return;
+    const timer = setTimeout(() => setRefresh((now) => now + 1), 3000);
+    return () => clearTimeout(timer);
+  }, [poll, pending, current]);
   return {
-    content: current?.content || '', error: current?.error || '', pending: pending || !current,
-    reload: () => { setPending(true); setRefresh((now) => now + 1); },
+    content: current?.content || '', error: pending ? undefined : current?.error, pending,
+    limited: current?.limited, receivedAt: current?.receivedAt,
+    reload: () => setRefresh((now) => now + 1),
   };
 }
 
@@ -112,6 +118,7 @@ export function DockerReadModal({ title, request, read, onClose }: {
 }
 
 const dockerLogWindowLabels: Record<DockerLogWindow, string> = { '15m': '最近 15 分钟', '1h': '最近 1 小时', '24h': '最近 24 小时' };
+type LogWindowChoice = DockerLogWindow | '' | 'custom';
 
 export function DockerLogWorkspace({ name, server, request, read, followLogs, onBack, onExport, onNotify }: {
   name: string; server: string; request: DockerLogRead; read: DockerReadFn; followLogs: boolean; onBack: () => void;
@@ -120,9 +127,35 @@ export function DockerLogWorkspace({ name, server, request, read, followLogs, on
 }) {
   const [poll, setPoll] = useState(false);
   const [exporting, setExporting] = useState(false);
-  const [since, setSince] = useState<DockerLogWindow | ''>(request.since || '');
-  const query = useMemo(() => ({ ...request, since: since || undefined }), [request, since]);
-  const { content, error, pending, reload } = useDockerText(query, read, poll);
+  const [choice, setChoice] = useState<LogWindowChoice>(request.since || '');
+  const [scope, setScope] = useState<Pick<DockerLogRead, 'since' | 'range'>>({ since: request.since });
+  const [draft, setDraft] = useState<DockerLogRange>({ from: '', to: '' });
+  const [applied, setApplied] = useState<DockerLogRange>();
+  const [rangeError, setRangeError] = useState('');
+  const custom = choice === 'custom';
+  const customDirty = custom && (!scope.range || applied?.from !== draft.from || applied?.to !== draft.to);
+  const query = useMemo(() => ({ ...request, ...scope }), [request, scope]);
+  const { content, error, pending, reload, limited, receivedAt } = useDockerText(query, read, poll && !custom);
+  function selectWindow(next: LogWindowChoice) {
+    setChoice(next);
+    setRangeError('');
+    if (next !== 'custom') setScope({ since: next || undefined, range: undefined });
+  }
+  function applyRange() {
+    const from = new Date(draft.from);
+    const to = new Date(draft.to);
+    if (!Number.isFinite(from.getTime()) || !Number.isFinite(to.getTime())) {
+      setRangeError('请选择有效的开始和结束时间。');
+      return;
+    }
+    if (from >= to) {
+      setRangeError('开始时间须早于结束时间。');
+      return;
+    }
+    setRangeError('');
+    setApplied(draft);
+    setScope({ since: undefined, range: { from: from.toISOString(), to: to.toISOString() } });
+  }
   async function exportLoaded() {
     setExporting(true);
     try {
@@ -140,29 +173,53 @@ export function DockerLogWorkspace({ name, server, request, read, followLogs, on
     const time = timestamp ? Date.parse(timestamp[1]) : NaN;
     return { id: index + ':' + line, time: Number.isFinite(time) ? time : undefined, text: timestamp && Number.isFinite(time) ? timestamp[2] : line };
   }), [content]);
+  const readStatus = pending ? '读取中' : error ? '读取失败' : '已读取';
+  const readTime = receivedAt && new Date(receivedAt).toLocaleTimeString();
+  const source = '只读 · ' + server + ' · ' + name;
+  const resultStatus = [readStatus, readTime && (error ? '保留 ' + readTime + ' 的结果' : '上次读取 ' + readTime),
+    receivedAt && (limited ? `仅显示该时段最后 ${dockerLogLineLimit} 行` : `已加载 ${entries.length} 行`)].filter(Boolean).join(' · ');
   return <section className="docker-workspace" aria-label="容器日志">
     <AppPageHeader className="desktop-page-header" icon={<FileText size={20} strokeWidth={1.5} />} title={'容器日志 · ' + name} truncateTitle
       actions={<Button ref={back} variant="neutral" size="compact" onClick={onBack}><ArrowLeft size={15} />返回列表</Button>} />
     <div className="service-workspace-scroll online-log-workspace">
       <div className="online-logs">
         <div className="online-log-header">
-          <span className="online-log-source" title={server + ' · ' + name}>只读 · 最多 300 行 · {pending ? '读取中' : error ? '读取失败' : '已读取'} · {server} · {name}</span>
+          <span className="online-log-source" title={source}>{source}</span>
           <div className="online-log-actions">
             <label className="row docker-log-window">时间范围
-              <select value={since} onChange={(event) => setSince(event.target.value as DockerLogWindow | '')}>
-                <option value="">最近 300 行</option>
+              <select value={choice} onChange={(event) => selectWindow(event.target.value as LogWindowChoice)}>
+                <option value="">最近 {dockerLogLineLimit} 行</option>
                 {dockerLogWindows.map((window) => <option key={window} value={window}>{dockerLogWindowLabels[window]}</option>)}
+                <option value="custom">自定义时间</option>
               </select>
             </label>
-            <label className="check-row"><input type="checkbox" className="ui-checkbox" checked={poll} onChange={(e) => setPoll(e.target.checked)} />自动刷新</label>
-            <Button variant="neutral" size="compact" onClick={reload} disabled={pending}><RefreshCw size={15} />刷新</Button>
-            <Button variant="neutral" size="compact" onClick={() => void exportLoaded()} disabled={!content || exporting}
+            {!custom && <label className="check-row"><input type="checkbox" className="ui-checkbox" checked={poll} onChange={(event) => {
+              const enabled = event.target.checked;
+              setPoll(enabled);
+              if (enabled && !pending) reload();
+            }} />自动刷新</label>}
+            <Button variant="neutral" size="compact" onClick={reload} disabled={pending || customDirty}><RefreshCw size={15} />刷新</Button>
+            <Button variant="neutral" size="compact" onClick={() => void exportLoaded()} disabled={!content || exporting || customDirty}
               title="导出当前时间范围内已读取的日志，包含本机筛选隐藏的行"><Download size={15} />{exporting ? '正在导出…' : '导出已加载日志'}</Button>
           </div>
         </div>
-        {error && <p className="online-log-notice warning" role="alert">{error}</p>}
+        {custom && <form className="row wrap docker-log-range" aria-label="自定义日志时间" onSubmit={(event) => { event.preventDefault(); applyRange(); }}>
+          {(['from', 'to'] as const).map((field) => <label className="row" key={field}>{field === 'from' ? '开始时间' : '结束时间'}
+            <input type="datetime-local" value={draft[field]} onChange={(event) => {
+              setDraft({ ...draft, [field]: event.target.value });
+              setRangeError('');
+            }} />
+          </label>)}
+          <Button type="submit" variant="neutral" size="compact" disabled={pending && !customDirty}>查询</Button>
+          <span className="note">按本机时间查询，最多显示 {dockerLogLineLimit} 行。</span>
+        </form>}
+        {rangeError && <p className="online-log-notice warning" role="alert">{rangeError}</p>}
+        {error && !customDirty && <p className="online-log-notice warning" role="alert">{error}
+          {poll && !custom && ' 自动刷新已暂停，点击「刷新」重试。'}</p>}
+        {!customDirty && <p className="note docker-log-status">{resultStatus}</p>}
         <div className="online-log-console docker-container-logs">
-          {entries.length ? <VirtualLogs grouped={false} label="容器日志内容" initialFollow={followLogs} entries={entries} />
+          {customDirty ? <div className="online-log-empty">等待查询自定义时间范围。</div>
+            : entries.length ? <VirtualLogs grouped={false} label="容器日志内容" initialFollow={followLogs} entries={entries} />
             : <div className="online-log-empty" role="status">{pending ? '正在读取容器日志…' : error ? '可刷新重试。' : '所选范围内没有容器日志。'}</div>}
         </div>
       </div>

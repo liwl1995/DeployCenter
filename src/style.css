@@ -1588,6 +1588,7 @@ p.code,
 .docker-task-summary > p { margin: 0; }
 .docker-job-filters label { white-space: nowrap; }
 .docker-job-filters select { max-width: 200px; text-overflow: ellipsis; }
+.docker-job-filters input[type='search'] { width: 190px; max-width: 100%; }
 .docker-cleanup-group label { padding-top: var(--space-2); overflow-wrap: anywhere; }
 @media (max-width: 960px) {
   .docker-resources, .image-embedded-task { padding-inline: var(--space-4); }
@@ -2911,6 +2912,9 @@ th {
   margin-inline-start: auto;
 }
 .docker-log-window { white-space: nowrap; }
+.docker-log-range > label { flex-wrap: wrap; }
+.docker-log-range input { min-width: 0; max-width: 100%; }
+.docker-log-status { margin: 0; }
 .online-log-notice {
   margin: 0;
   padding: var(--space-1) var(--space-2);

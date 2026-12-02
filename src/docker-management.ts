@@ -71,8 +71,10 @@ export type DockerWrite =
   | { kind: 'cleanup'; entries: { tab: 'containers' | 'images' | 'networks'; id: string }[] };
 
 export const dockerLogWindows = ['15m', '1h', '24h'] as const;
+export const dockerLogLineLimit = 300;
 export type DockerLogWindow = (typeof dockerLogWindows)[number];
-export type DockerLogRead = { kind: 'logs'; id: string; since?: DockerLogWindow; viewId?: string };
+export type DockerLogRange = { from: string; to: string };
+export type DockerLogRead = { kind: 'logs'; id: string; since?: DockerLogWindow; range?: DockerLogRange; viewId?: string };
 
 export function dockerLogServerKey(server: Server) {
   return JSON.stringify([server.id, server.auth, server.host, server.port, server.user, server.alias,
@@ -88,7 +90,7 @@ export type DockerRead =
 
 export type DockerReadResult =
   | { kind: 'list'; snapshot: DockerSnapshot; credentialSaved?: boolean }
-  | { kind: 'text'; text: string }
+  | { kind: 'text'; text: string; limited?: boolean }
   | { kind: 'storage'; rows: DockerStorageRow[] }
   | { kind: 'services'; names: string[] }
   | { kind: 'config'; yaml: string; revision: string };

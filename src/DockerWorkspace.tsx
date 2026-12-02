@@ -118,6 +118,7 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
   const [imageTasksRequest, setImageTasksRequest] = useState(0);
   const [composeServices, setComposeServices] = useState<{ key: string; names?: string[]; error?: string }>();
   const [jobs, setJobs] = useState<DockerJob[]>([]);
+  const [jobQuery, setJobQuery] = useState('');
   const [jobServer, setJobServer] = useState('');
   const [jobResult, setJobResult] = useState<DockerJob['status'] | ''>('');
   const [dialogError, setDialogError] = useState('');
@@ -419,8 +420,10 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
   const activeJob = dialog?.kind === 'jobs' ? jobs.find((job) => job.id === dialog.id) : undefined;
   const activeJobId = activeJob?.id;
   const jobServers = [...new Set([...jobs.map((job) => job.server), jobServer].filter(Boolean))].sort((left, right) => left.localeCompare(right));
-  const jobFilterActive = !!(jobServer || jobResult);
-  const visibleJobs = jobs.filter((job) => (!jobServer || job.server === jobServer) && (!jobResult || job.status === jobResult));
+  const jobTerm = jobQuery.trim().toLocaleLowerCase();
+  const jobFilterActive = !!(jobServer || jobResult || jobTerm);
+  const visibleJobs = jobs.filter((job) => (!jobServer || job.server === jobServer) && (!jobResult || job.status === jobResult) &&
+    (!jobTerm || [job.title, job.target, job.server].some((value) => value?.toLocaleLowerCase().includes(jobTerm))));
   useLayoutEffect(() => {
     if (activeJobId) {
       jobBack.current?.focus();
@@ -716,6 +719,8 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
             <div className="docker-log-body"><VirtualLogs compact grouped={false} initialFollow={followLogs} entries={activeJob.lines.map((text, index) => ({ text, id: String(index) }))} /></div>
           </> : <div ref={jobList} className="docker-modal-stack">
             <div className="row wrap docker-job-filters">
+              <input type="search" aria-label="搜索任务" placeholder="搜索任务、资源或服务器" value={jobQuery}
+                onChange={(event) => setJobQuery(event.target.value)} />
               <label className="row">服务器
                 <select value={jobServer} onChange={(event) => setJobServer(event.target.value)}>
                   <option value="">全部服务器</option>
@@ -729,11 +734,13 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
                 </select>
               </label>
               {jobFilterActive && <Button variant="quiet" size="compact" onClick={() => {
+                setJobQuery('');
                 setJobServer('');
                 setJobResult('');
-                jobList.current?.querySelector('select')?.focus({ preventScroll: true });
+                jobList.current?.querySelector('input')?.focus({ preventScroll: true });
               }}>清空筛选</Button>}
             </div>
+            {jobFilterActive && !!visibleJobs.length && <p className="note" role="status">匹配 {visibleJobs.length} 条任务</p>}
             {!visibleJobs.length && <p className="note" role="status">{jobFilterActive ? '没有符合筛选条件的任务。' : '暂无容器任务记录。'}</p>}
             {visibleJobs.map((job) => <div className="row spread wrap docker-task-row" key={job.id}>
               <div className="docker-task-summary">

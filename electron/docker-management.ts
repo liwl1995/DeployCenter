@@ -6,8 +6,8 @@ import { finished, pipeline } from 'node:stream/promises';
 import { stripVTControlCharacters } from 'node:util';
 import { z } from 'zod';
 import type { Database, Server } from '../src/model';
-import { dockerConfirmation, dockerJobLimit, dockerLogServerKey, type DockerJob, type DockerLogRead, type DockerRead, type DockerReadResult, type DockerRow, type DockerTab, type DockerWrite } from '../src/docker-management';
-import type { Transport } from './ssh';
+import { dockerConfirmation, dockerJobLimit, dockerLogLineLimit, dockerLogServerKey, type DockerJob, type DockerLogRead, type DockerRead, type DockerReadResult, type DockerRow, type DockerTab, type DockerWrite } from '../src/docker-management';
+import { SshOutputLimitError, type Transport } from './ssh';
 import { DockerConnectionError, dockerCommand, dockerExec, dockerRunArgs } from './docker-command';
 import { dockerTargets, readDockerSnapshot, type ComposeProject } from './docker-inventory';
 import { composeArgs, findComposeDirectory, putComposeFile, readComposeFile, validateCompose } from './docker-compose-workspace';
@@ -190,12 +190,31 @@ export class DockerManagement {
   }
 
   private async readLogText(session: Awaited<ReturnType<Connect>>, request: DockerLogRead): Promise<DockerReadResult> {
-    const args = ['container', 'logs', '--timestamps', '--tail', '300'];
+    const args = ['container', 'logs', '--timestamps'];
+    // Docker 的 --tail 可能先取容器最新日志，再按时间过滤，导致较早时段漏读。
+    if (request.range) args.push('--since', request.range.from, '--until', request.range.to);
+    else args.push('--tail', String(dockerLogLineLimit));
     if (request.since) args.push('--since', request.since);
     // 远端合并 Docker 的两个输出流，保留同一时间戳和无时间戳行的原始顺序。
-    const { stdout } = await dockerExec(session.transport, [...args, '--', request.id],
-      { message: '无法读取容器日志，请检查容器状态和日志驱动', mergeStderr: true });
-    return { kind: 'text', text: session.credential ? stdout.split(session.credential).join('••••••') : stdout };
+    let stdout: string;
+    try {
+      ({ stdout } = await dockerExec(session.transport, [...args, '--', request.id],
+        { message: '无法读取容器日志，请检查容器状态和日志驱动', mergeStderr: true }));
+    } catch (reason) {
+      if (reason instanceof SshOutputLimitError) throw new Error('容器日志超过读取上限，请缩短时间范围后重试。');
+      throw reason;
+    }
+    let limited = false;
+    if (request.range) {
+      let boundary = stdout.endsWith('\n') ? stdout.length - 1 : stdout.length;
+      for (let line = 0; line < dockerLogLineLimit && boundary >= 0; line++) {
+        boundary = boundary > 0 ? stdout.lastIndexOf('\n', boundary - 1) : -1;
+      }
+      limited = boundary >= 0;
+      stdout = stdout.slice(boundary + 1);
+    }
+    const text = session.credential ? stdout.split(session.credential).join('••••••') : stdout;
+    return { kind: 'text', text, ...(limited && { limited }) };
   }
 
   private async readLogWithConnection(server: Server, supplied: string, request: DockerLogRead & { viewId: string }, retry = true): Promise<DockerReadResult> {

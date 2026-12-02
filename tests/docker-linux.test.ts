@@ -9,6 +9,7 @@ import { expect, it, vi } from 'vitest';
 import { DockerManagement } from '../electron/docker-management';
 import { createTransport } from '../electron/ssh';
 import type { DockerRun, DockerWrite } from '../src/docker-management';
+import { importDockerEnvFile } from '../src/docker-run-validation';
 import { seed, shellQuote as q } from '../src/model';
 
 const distro = process.env.DEPLOY_CENTER_TEST_WSL;
@@ -98,13 +99,13 @@ it.skipIf(process.platform !== 'win32' || !distro)(
       await operation({ kind: 'volume-create', name: target });
       const config: DockerRun = {
         name: container, image: 'busybox:1.37', network: prefix, restart: 'no', ports: [],
-        env: [{ key: 'FIXTURE_VALUE', value: 'fixture-value' }],
+        env: importDockerEnvFile(new TextEncoder().encode('FIXTURE_VALUE=fixture-value\r\nFIXTURE_RAW= two=parts ').buffer, []),
         mounts: [{ type: 'volume', source, target: '/test', readonly: false }],
         args: ['sh', '-c', 'printf "%s" fixture-value > /test/value; echo fixture-value; sleep 0.1; echo fixture-stderr >&2; exec sleep 120'],
       };
       await operation({ kind: 'run', config });
-      expect(await linux('docker inspect --format ' + q('{{json .Config.Env}}') + ' -- ' + q(container), '核对环境变量'))
-        .toContain('FIXTURE_VALUE=fixture-value');
+      const containerEnv = JSON.parse(await linux('docker inspect --format ' + q('{{json .Config.Env}}') + ' -- ' + q(container), '核对环境变量'));
+      expect(containerEnv).toEqual(expect.arrayContaining(['FIXTURE_VALUE=fixture-value', 'FIXTURE_RAW= two=parts ']));
       const snapshot = await read();
       const row = snapshot.resources.containers.find((entry) => entry.name === container)!;
       expect(row).toMatchObject({ running: true, protected: undefined, startedAt: expect.any(String), exitCode: 0 });
@@ -114,6 +115,10 @@ it.skipIf(process.platform !== 'win32' || !distro)(
       const logs = await manager.read(db, server, 'docker-fixture', { kind: 'logs', id: row.id, since: '15m' });
       expect(logs.kind === 'text' && logs.text).toContain('fixture-value');
       expect(logs.kind === 'text' && logs.text).toMatch(/fixture-value[\s\S]*fixture-stderr/);
+      const startedAt = Date.parse(row.startedAt!);
+      const range = { from: new Date(startedAt - 1000).toISOString(), to: new Date(startedAt + 60_000).toISOString() };
+      const historical = await manager.read(db, server, 'docker-fixture', { kind: 'logs', id: row.id, range });
+      expect(historical.kind === 'text' && historical.text).toMatch(/fixture-value[\s\S]*fixture-stderr/);
       await operation({ kind: 'container', id: row.id, action: 'stop' });
       await operation({ kind: 'container', id: row.id, action: 'rm' });
       await operation({ kind: 'volume', id: source, action: 'backup' });

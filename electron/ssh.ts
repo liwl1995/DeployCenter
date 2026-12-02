@@ -48,6 +48,8 @@ export interface Transport {
   read(file: string, offset: number, max?: number): Promise<Buffer>;
   close(): void;
 }
+export class SshOutputLimitError extends Error {}
+
 class BaseTransport {
   /** 同一 SSH 通道读取有边界的二进制响应，避免别名模式为每个日志文件重复握手。 */
   async execBytes(this: Transport, command: string, input: string, maxOutput: number) {
@@ -101,7 +103,7 @@ class BaseTransport {
     ch.input.end(options.input || '');
     try {
       const code = await ch.done;
-      if (bytes > limit) throw new Error('远程命令输出超过限制，请使用日志查看功能');
+      if (bytes > limit) throw new SshOutputLimitError('远程命令输出超过限制，请使用日志查看功能');
       return {
         code,
         stdout: Buffer.concat(chunks).toString('utf8'),
