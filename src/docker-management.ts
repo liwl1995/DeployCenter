@@ -64,7 +64,7 @@ export type DockerRead =
   | { kind: 'compose-config' | 'compose-check'; id: string; yaml?: string };
 
 export type DockerReadResult =
-  | { kind: 'list'; snapshot: DockerSnapshot }
+  | { kind: 'list'; snapshot: DockerSnapshot; credentialSaved?: boolean }
   | { kind: 'text'; text: string }
   | { kind: 'config'; yaml: string; revision: string };
 

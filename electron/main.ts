@@ -1275,8 +1275,19 @@ async function boot() {
         return '有部署、镜像或远程维护任务正在执行，请等待结束';
       if (storage.recovery || storage.hasUnreadableTasks() || storage.unfinished().length) return '请先核实中断部署或恢复记录';
     });
-    handle('docker-read', (serverId, supplied, raw) =>
-      dockerManagement.read(storage.database(), getServer(serverId), text(supplied, 8192), dockerReadSchema.parse(raw)));
+    handle('docker-read', async (serverId, supplied, raw) => {
+      const server = getServer(serverId);
+      const secret = text(supplied, 8192);
+      const result = await dockerManagement.read(storage.database(), server, secret, dockerReadSchema.parse(raw));
+      if (result.kind !== 'list' || !secret || server.auth === 'alias' || server.credentialMode !== 'windows') return result;
+      // 仅在凭据已通过连接验证且服务器身份未变时保存。
+      await storage.saveCredential(server.id, secret, () => {
+        if (migrating || pendingRestart) return false;
+        const current = storage.database().servers.find((entry) => entry.id === server.id);
+        return !!current && current.credentialMode === 'windows' && sameServer(server, current);
+      });
+      return { ...result, credentialSaved: true };
+    });
     handle('docker-start', (serverId, supplied, raw, approval) =>
       dockerManagement.start(storage.database(), getServer(serverId), text(supplied, 8192), dockerWriteSchema.parse(raw), text(approval, 1000)));
     handle('docker-jobs', () => dockerManagement.listJobs());

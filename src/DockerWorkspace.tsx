@@ -52,7 +52,7 @@ function runDetails(config: DockerRun): [string, string][] {
   ];
 }
 
-export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir, serverId, onServer, onOpenServers }: {
+export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir, serverId, onServer, onCredentialSaved, onOpenServers }: {
   api: DesktopAPI;
   db: Database;
   serviceId: string;
@@ -61,6 +61,7 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
   dataDir: string;
   serverId: string;
   onServer: (id: string) => void;
+  onCredentialSaved: (id: string) => void;
   onOpenServers: () => void;
 }) {
   const id = useId();
@@ -86,6 +87,8 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
   const logOrigin = useRef<{ scrollTop: number; focus: HTMLElement | null; members?: Extract<Dialog, { kind: 'members' }> }>(undefined);
   const server = db.servers.find((item) => item.id === serverId);
   const currentId = server?.id;
+  const auth = server?.auth;
+  const credentialMode = server?.credentialMode;
   const snapshot = currentId ? result[currentId] : undefined;
   const isProduction = !!server && (snapshot?.production || db.targets.some((target) => target.serverId === currentId && target.production));
   const busy = jobs.some((job) => job.status === 'running');
@@ -104,7 +107,10 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
     setError('');
     try {
       const response = await api.dockerRead(target, supplied, { kind: 'list' });
+      if (response.kind === 'list' && response.credentialSaved) onCredentialSaved(target);
       if (sequence === requestId.current && response.kind === 'list') {
+        if (response.credentialSaved) secrets.current.delete(target);
+        else if (supplied) secrets.current.set(target, supplied);
         setResult((previous) => ({ ...previous, [target]: response.snapshot }));
       }
     } catch (reason) {
@@ -112,15 +118,18 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
     } finally {
       if (sequence === requestId.current) setWorking(false);
     }
-  }, [api]);
-  const allowCredential = server && server.auth !== 'alias' && (!saved.includes(server.id) || !!error);
-  const requiresPassword = server?.auth === 'password' && !saved.includes(server.id) && !secrets.current.has(server.id);
+  }, [api, onCredentialSaved]);
+  const requiresPassword = auth === 'password' && credentialMode === 'ask' && !!currentId && !secrets.current.has(currentId);
+  const credentialError = /请输入 SSH 登录密码|已存凭据无法解密|认证失败|private\s*key|passphrase/i.test(error);
+  const allowCredential = server && auth !== 'alias' && !working &&
+    (requiresPassword || credentialError || (!snapshot && auth === 'key' && !!error));
   useEffect(() => {
     setError('');
     setWorking(false);
-    if (currentId && !requiresPassword) void load(currentId, secrets.current.get(currentId));
+    if (currentId && (auth !== 'password' || credentialMode === 'windows' || secrets.current.has(currentId)))
+      void load(currentId, secrets.current.get(currentId));
     return () => { requestId.current++; };
-  }, [currentId, load, requiresPassword]);
+  }, [currentId, load, auth, credentialMode]);
   useEffect(() => () => { secrets.current.clear(); }, []);
   useEffect(() => {
     let active = true;
@@ -296,8 +305,8 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
     <section className="docker-workspace" hidden={!!logs && !!server}>
       <AppPageHeader className="desktop-page-header" title="容器管理" icon={<DockerIcon size={20} strokeWidth={1.5} />} truncateTitle
         actions={<Button variant="neutral" size="compact" onClick={() => { setJobOnly(false); open({ kind: 'jobs' }); }}><Clock3 size={15} />任务记录{busy ? ' · 执行中' : ''}</Button>} />
-      <div className="row spread wrap docker-server">
-        <div className="row wrap docker-server-context">
+      <div className="row spread docker-server">
+        <div className="row docker-server-context">
           <div className="row">
             <label htmlFor={id + '-server'} className="row muted"><ServerIcon size={16} />服务器</label>
             <select id={id + '-server'} aria-label="选择服务器" value={currentId || ''} disabled={working || !db.servers.length}
@@ -308,10 +317,10 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
               </option>)}
             </select>
           </div>
-          {snapshot && <div className="row wrap docker-server-status"><span className="docker-state docker-state-good"><i />Docker 可用</span>
-            <small>Docker {snapshot.engine}{snapshot.compose && ' · Compose ' + snapshot.compose}</small></div>}
+          {snapshot && <div className="row docker-server-status"><span className="docker-state docker-state-good"><i />Docker 可用</span>
+            <small title={'Docker ' + snapshot.engine + (snapshot.compose ? ' · Compose ' + snapshot.compose : '')}>Docker {snapshot.engine}{snapshot.compose && ' · Compose ' + snapshot.compose}</small></div>}
         </div>
-        {(snapshot || allowCredential) && <div className="row wrap">
+        {(snapshot || allowCredential) && <div className="row docker-server-actions">
           {snapshot && <Button variant="ghost" size="compact" onClick={() => open({ kind: 'cleanup' })}><DatabaseIcon size={15} />存储与清理</Button>}
           {allowCredential && <Button variant="neutral" size="compact" disabled={working} onClick={() => open({ kind: 'credential' })}>输入 SSH 凭据</Button>}
         </div>}
@@ -327,7 +336,7 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
       {page !== 'tools' && <section ref={resources} className="docker-resources" id={id + '-' + page + '-panel'} role="tabpanel" aria-labelledby={id + '-' + page}>
         {server ? <>
           {error && <div className="warning row spread wrap" role="alert"><span>{error}</span>
-            <Button variant="neutral" size="compact" disabled={working} onClick={() => requiresPassword ? open({ kind: 'credential' }) : void load(server.id, secrets.current.get(server.id))}>重试</Button></div>}
+            <Button variant="neutral" size="compact" disabled={working} onClick={() => allowCredential ? open({ kind: 'credential' }) : void load(server.id, secrets.current.get(server.id))}>重试</Button></div>}
           {!snapshot && <p className="empty" role="status">{working ? '正在连接服务器并读取 Docker 资源…' : requiresPassword ? '请输入 SSH 登录密码后读取 Docker 资源。' : error ? '检查连接和服务器 Docker 权限后重试。' : '正在准备读取 Docker 资源…'}</p>}
           {snapshot && <>
             <div className="row spread wrap docker-toolbar">
@@ -420,13 +429,12 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
         <Button variant="neutral" onClick={close}>取消</Button>
         <Button disabled={server.auth === 'password' && !credentials} onClick={() => {
           const supplied = credentials;
-          secrets.current.set(server.id, supplied);
           close();
-          if (!requiresPassword) void load(server.id, supplied);
+          void load(server.id, supplied);
         }}>连接</Button>
       </>}>
         <Field label={server.auth === 'password' ? 'SSH 登录密码' : 'SSH 私钥口令'}><input type="password" autoComplete="off" value={credentials} onChange={(e) => setCredentials(e.target.value)} /></Field>
-        <p className="note">仅在当前容器管理页面使用。</p>
+        <p className="note">{server.credentialMode === 'windows' ? '连接成功后通过 Windows 加密保存。' : '仅在当前容器管理页面使用。'}</p>
       </Modal>}
       {dialog?.kind === 'run' && snapshot && <DockerRunForm snapshot={snapshot} seed={dialog.seed} onClose={close}
         onPreview={(config) => confirm('确认运行容器', { kind: 'run', config }, runDetails(config))} />}

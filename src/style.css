@@ -1191,8 +1191,18 @@ p.code,
 .docker-server select {
   max-width: min(52vw, 280px);
 }
-.docker-server-context { column-gap: var(--space-4); }
-.docker-server-status small { color: var(--text-3); }
+.docker-server-context { flex: 1; min-width: 0; column-gap: var(--space-4); }
+.docker-server-context > .row { min-width: 0; }
+.docker-server-context label,
+.docker-server-actions,
+.docker-server-status .docker-state { flex: none; }
+.docker-server-status small {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-3);
+}
 .docker-toolbar {
   padding-block: var(--space-3) var(--space-1);
 }

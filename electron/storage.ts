@@ -681,8 +681,9 @@ export class Storage {
   credentialIds(): string[] {
     return (this.sql.prepare('SELECT id FROM secrets').all() as { id: string }[]).map((x) => x.id);
   }
-  async saveCredential(id: string, value: string) {
+  async saveCredential(id: string, value: string, isCurrent?: () => boolean) {
     const encrypted = await this.crypto.encrypt(value);
+    if (isCurrent && !isCurrent()) throw new Error('服务器配置已变化，请重新连接');
     this.sql
       .prepare(
         'INSERT INTO secrets VALUES (?,?) ON CONFLICT(id) DO UPDATE SET encrypted=excluded.encrypted',

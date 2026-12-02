@@ -284,6 +284,9 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
   const [busy, setBusy] = useState(false);
   const [trust, setTrust] = useState<TrustRequest | undefined>(boot?.pendingTrust);
   const [saved, setSaved] = useState(boot?.savedCredentials || []);
+  const markCredentialSaved = useCallback((id: string) => {
+    setSaved((current) => current.includes(id) ? current : [...current, id]);
+  }, []);
   const [serverChecks, setServerChecks] = useState<
     Record<string, { ok: boolean; time: string; identity: string }>
   >({});
@@ -1892,7 +1895,7 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
           {page === 'images' && desktop && (
             <DockerWorkspace api={desktop} db={db} serviceId={serviceId} saved={saved}
               followLogs={desktopPreferences.followLogs} dataDir={boot?.dataDir || ''}
-              serverId={dockerServer} onServer={setDockerServer} onOpenServers={() => setPage('servers')} />
+              serverId={dockerServer} onServer={setDockerServer} onCredentialSaved={markCredentialSaved} onOpenServers={() => setPage('servers')} />
           )}
           {page === 'settings' && (
             <SettingsWorkspace

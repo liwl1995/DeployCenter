@@ -1,11 +1,85 @@
 import { test, expect, _electron as electron } from '@playwright/test';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import type { AddressInfo } from 'node:net';
 import path from 'node:path';
+import ssh2 from 'ssh2';
 import { seed } from '../src/model';
 import type { DockerSnapshot, DockerWrite } from '../src/docker-management';
 import { expectViewport } from './window-size';
 
 test.skip(process.platform !== 'win32', '桌面验收在 Windows 运行');
+
+test('容器管理仅保存验证成功的 SSH 密码，重新进入自动连接', async () => {
+  test.setTimeout(60_000);
+  await mkdir(path.resolve('.test-data'), { recursive: true });
+  const dir = await mkdtemp(path.resolve('.test-data/docker-password-'));
+  const password = 'isolated-docker-ssh-fixture';
+  const clients = new Set<ssh2.Connection>();
+  const ssh = new ssh2.Server({ hostKeys: [ssh2.utils.generateKeyPairSync('ed25519').private] }, (client) => {
+    clients.add(client);
+    client.on('error', () => {});
+    client.on('close', () => clients.delete(client));
+    client.on('authentication', (request) => request.method === 'password' && request.password === password ? request.accept() : request.reject());
+    client.on('ready', () => client.on('session', (accept) => accept().on('exec', (open, _reject, info) => {
+      const stream = open();
+      stream.on('error', () => {});
+      const output = info.command.startsWith("docker 'version'") ? '29.1.3\n'
+        : info.command === 'docker compose version --short' ? '2.40.3+ds1-0ubuntu1~24.04.1\n'
+        : info.command === 'docker compose ls --all --format json' ? '[]\n' : '';
+      stream.write(output);
+      stream.exit(0);
+      stream.end();
+    })));
+  });
+  let app: Awaited<ReturnType<typeof electron.launch>> | undefined;
+  try {
+    await new Promise<void>((resolve, reject) => { ssh.once('error', reject); ssh.listen(0, '127.0.0.1', resolve); });
+    app = await electron.launch({ executablePath: path.resolve('node_modules/electron/dist/electron.exe'), args: [path.resolve('.')],
+      env: { ...process.env, DEPLOY_CENTER_DATA_DIR: dir, DEPLOY_CENTER_TESTING: '1' } });
+    const page = await app.firstWindow();
+    const db = seed();
+    const server = { ...db.servers[0], host: '127.0.0.1', user: 'fixture', alias: '', port: (ssh.address() as AddressInfo).port,
+      auth: 'password' as const, credentialMode: 'windows' as const };
+    db.servers = [server];
+    db.targets = [];
+    await page.evaluate((config) => window.deployCenter!.save(config), db);
+    await page.reload();
+    const button = (name: string) => page.getByRole('button', { name, exact: true });
+    const enter = async () => {
+      await button('容器管理').click();
+      await page.getByRole('combobox', { name: '选择服务器' }).selectOption(server.id);
+    };
+    const supply = async (value: string) => {
+      await button('输入 SSH 凭据').click();
+      await page.getByLabel('SSH 登录密码', { exact: true }).fill(value);
+      await button('连接').click();
+    };
+    const saved = () => page.evaluate(async (id) => (await window.deployCenter!.load()).savedCredentials.includes(id), server.id);
+    await enter();
+    await supply('incorrect-fixture');
+    await button('信任并继续').click();
+    await expect(page.getByText(/认证失败/)).toBeVisible();
+    expect(await saved()).toBe(false);
+    await supply(password);
+    await expect(page.getByText('Docker 可用')).toBeVisible();
+    expect(await saved()).toBe(true);
+    await expect(button('输入 SSH 凭据')).toHaveCount(0);
+    await page.reload();
+    await enter();
+    await expect(page.getByText('Docker 可用')).toBeVisible();
+    await expect(button('输入 SSH 凭据')).toHaveCount(0);
+    await expect.poll(() => page.locator('.docker-server').evaluate((row) => {
+      const select = row.querySelector('select')!.getBoundingClientRect();
+      const action = row.querySelector('.docker-server-actions button')!.getBoundingClientRect();
+      return Math.abs((select.top + select.bottom) - (action.top + action.bottom));
+    })).toBeLessThanOrEqual(2);
+  } finally {
+    await app?.close();
+    for (const client of clients) client.end();
+    ssh.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
 
 test('容器管理保留布局与焦点，镜像导入继承服务器，正式操作需要确认', async ({}, info) => {
   test.setTimeout(90_000);
