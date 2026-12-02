@@ -106,6 +106,67 @@ describe('容器管理命令', () => {
     );
   });
 
+  it.each(['complete', 'stream-stall', 'no-confirmation'])('数据卷备份持续传输可超过十分钟（%s）', async (outcome) => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'deploy-docker-transfer-'));
+    const destination = path.join(dir, 'archive.tar.gz');
+    const db = seed();
+    db.targets = [];
+    const input = new PassThrough();
+    const output = new PassThrough();
+    const error = new PassThrough();
+    let complete!: (code: number) => void;
+    const done = new Promise<number>((resolve) => { complete = resolve; });
+    const stop = vi.fn(() => {
+      input.destroy();
+      output.destroy();
+      error.destroy();
+      complete(-1);
+    });
+    const exec = vi.fn(async (command: string) => ({
+      code: 0, stderr: '',
+      stdout: command.startsWith("docker 'image' 'ls'") ? JSON.stringify({
+        Repository: 'busybox', Tag: '1.37', ID: 'sha256:' + 'a'.repeat(64), Size: '1 MB',
+      }) : command.startsWith("docker 'volume' 'ls'") ? JSON.stringify({ Name: 'archive', Driver: 'local', Scope: 'local' }) : '',
+    }));
+    const channel = vi.fn(async () => ({ input, output, error, done, stop }));
+    const transport = { exec, channel, connect: vi.fn(), close: vi.fn() } as unknown as Transport;
+    const manager = new DockerManagement(dir, async () => ({ transport }), async () => destination, () => undefined);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      manager.start(db, db.servers[0], '', { kind: 'volume', id: 'archive', action: 'backup' }, '');
+      await vi.waitFor(() => expect(channel).toHaveBeenCalledTimes(1));
+      output.write('first');
+      await vi.waitFor(() => expect(manager.listJobs()[0].volumeTransfer?.bytes).toBe(5));
+      await vi.advanceTimersByTimeAsync(9 * 60_000);
+      output.write('second');
+      await vi.waitFor(() => expect(manager.listJobs()[0].volumeTransfer?.bytes).toBe(11));
+      await vi.advanceTimersByTimeAsync(9 * 60_000);
+      expect(manager.listJobs()[0].status).toBe('running');
+      expect(stop).not.toHaveBeenCalled();
+      if (outcome === 'no-confirmation') {
+        output.end();
+        await vi.waitFor(() => expect(manager.listJobs()[0].volumeTransfer?.awaitingConfirmation).toBe(true));
+        await expect(readFile(destination)).rejects.toMatchObject({ code: 'ENOENT' });
+      }
+      if (outcome !== 'complete') {
+        await vi.advanceTimersByTimeAsync(60_000);
+        await vi.waitFor(() => expect(manager.listJobs()[0].status).toBe('unknown'));
+        expect(manager.listJobs()[0].lines.at(-2)).toContain('连续 10 分钟无传输进展');
+        await expect(readFile(destination)).rejects.toMatchObject({ code: 'ENOENT' });
+      } else {
+        output.end();
+        complete(0);
+        await vi.waitFor(() => expect(manager.listJobs()[0].status).toBe('done'));
+        expect(await readFile(destination, 'utf8')).toBe('firstsecond');
+      }
+    } finally {
+      vi.useRealTimers();
+      stop();
+      await vi.waitFor(() => expect(manager.busy()).toBe(false));
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it('容器日志按远端输出顺序保留同时间戳及无时间戳行，限制查询范围', async () => {
     const db = seed();
     const id = 'b'.repeat(64);

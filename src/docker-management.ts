@@ -99,6 +99,8 @@ export type DockerReadResult =
 
 export type DockerStorageRow = { name: string; total: string; active: string; size: string; reclaimable: string };
 
+export type DockerVolumeTransfer = { kind: 'backup' | 'restore'; bytes: number; total?: number; awaitingConfirmation?: boolean };
+
 export type DockerJob = {
   id: string;
   server: string;
@@ -109,6 +111,7 @@ export type DockerJob = {
   target?: string;
   lines: string[];
   canCancel: boolean;
+  volumeTransfer?: DockerVolumeTransfer;
 };
 export const dockerJobLimit = 80;
 

@@ -1,12 +1,13 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { createReadStream, createWriteStream } from 'node:fs';
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { createWriteStream } from 'node:fs';
+import { mkdir, open, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { finished, pipeline } from 'node:stream/promises';
+import { Transform } from 'node:stream';
 import { stripVTControlCharacters } from 'node:util';
 import { z } from 'zod';
 import type { Database, Server } from '../src/model';
-import { dockerConfirmation, dockerJobLimit, dockerLogLineLimit, dockerLogServerKey, type DockerJob, type DockerLogRead, type DockerRead, type DockerReadResult, type DockerRow, type DockerTab, type DockerWrite } from '../src/docker-management';
+import { dockerConfirmation, dockerJobLimit, dockerLogLineLimit, dockerLogServerKey, type DockerJob, type DockerLogRead, type DockerRead, type DockerReadResult, type DockerRow, type DockerTab, type DockerVolumeTransfer, type DockerWrite } from '../src/docker-management';
 import { SshOutputLimitError, type Transport } from './ssh';
 import { DockerConnectionError, dockerCommand, dockerExec, dockerRunArgs } from './docker-command';
 import { dockerTargets, readDockerSnapshot, type ComposeProject } from './docker-inventory';
@@ -159,8 +160,9 @@ export class DockerManagement {
       return recovered;
     });
   }
-  private jobSnapshot({ id, server, title, target, status, started, finished, lines, canCancel }: DockerJob): DockerJob {
-    return { id, server, title, target, status, started, finished, lines: [...lines], canCancel };
+  private jobSnapshot({ id, server, title, target, status, started, finished, lines, canCancel, volumeTransfer }: DockerJob): DockerJob {
+    return { id, server, title, target, status, started, finished, lines: [...lines], canCancel,
+      ...(volumeTransfer && { volumeTransfer }) };
   }
   private saveJob(job: DockerJob, credentials: Record<string, string>) {
     if (!this.history) return;
@@ -536,7 +538,7 @@ export class DockerManagement {
         }
         if (command.action === 'push') return () => runStreamingWrite(t, ['image', 'push', '--', row.id], job, credential);
         const file = await this.pick('save-image', row.name);
-        if (!file) { job.abort.abort(); job.abort.signal.throwIfAborted(); }
+        if (!file) { job.abort.abort(); throw job.abort.signal.reason; }
         return () => transfer(t, ['image', 'save', '--', row.id], { output: file });
       }
       case 'compose-register': {
@@ -593,12 +595,13 @@ export class DockerManagement {
         if (!helper) throw new Error('请先在镜像页拉取 busybox:1.37');
         const backup = command.action === 'backup';
         const file = await this.pick(backup ? 'backup-volume' : 'restore-volume', row.name);
-        if (!file) { job.abort.abort(); job.abort.signal.throwIfAborted(); }
+        if (!file) { job.abort.abort(); throw job.abort.signal.reason; }
         const mount = 'type=volume,source=' + row.id + ',target=/data,volume-nocopy' + (backup ? ',readonly' : '');
         const args = ['run', '--rm', '--pull=never', '--network=none', '--read-only', '--security-opt=no-new-privileges',
           '--mount', mount, ...(backup ? [] : ['--interactive']), '--', helper.facts[0][1]];
-        return backup ? () => transfer(t, [...args, 'tar', '-C', '/data', '-czf', '-', '.'], { output: file })
-          : () => transfer(t, [...args, 'sh', '-c', 'test -z "$(ls -A /data)" && tar -C /data -xzf -'], { input: file });
+        const report = (progress: DockerVolumeTransfer) => { job.volumeTransfer = progress; };
+        return backup ? () => transfer(t, [...args, 'tar', '-C', '/data', '-czf', '-', '.'], { output: file }, report)
+          : () => transfer(t, [...args, 'sh', '-c', 'test -z "$(ls -A /data)" && tar -C /data -xzf -'], { input: file }, report);
       }
       case 'cleanup': {
         const unique = new Map(command.entries.map((entry) => [entry.tab + ':' + entry.id, entry]));
@@ -641,25 +644,72 @@ export class DockerManagement {
   }
 }
 
-async function transfer(transport: Transport, args: string[], file: { input?: string; output?: string }) {
-  const channel = await transport.channel(dockerCommand(args));
-  channel.error.resume();
-  const temporary = file.output ? file.output + '.' + randomUUID() + '.partial' : undefined;
-  const timer = setTimeout(() => channel.stop(), 10 * 60_000);
+type TransferFile = { input: string } | { output: string };
+
+async function transfer(transport: Transport, args: string[], file: TransferFile, report?: (progress: DockerVolumeTransfer) => void) {
+  const output = 'output' in file ? file.output : undefined;
+  const input = 'input' in file ? await open(file.input, 'r').catch(() => { throw new DockerExit('无法打开本机备份文件。'); }) : undefined;
   try {
-    if (temporary) {
-      channel.input.end();
-      const [code] = await Promise.all([channel.done, pipeline(channel.output, createWriteStream(temporary, { flags: 'wx' }))]);
-      if (code) throw new Error('远端导出没有完成');
-      await rename(temporary, file.output!);
-    } else {
-      channel.output.resume();
-      const [code] = await Promise.all([channel.done, pipeline(createReadStream(file.input!), channel.input)]);
-      if (code) throw new Error('恢复没有完成，请查看数据卷状态；恢复要求目标卷为空');
+    const info = await input?.stat();
+    if (info && (!info.isFile() || !info.size)) throw new DockerExit('请选择非空的本机备份文件。');
+    const total = info?.size;
+    const sizeChanged = '本机备份文件大小在恢复过程中发生变化，请核实目标卷状态。';
+    const kind = input ? 'restore' : 'backup';
+    let bytes = 0;
+    report?.({ kind, bytes, total });
+    const channel = await transport.channel(dockerCommand(args));
+    channel.error.resume();
+    const abort = new AbortController();
+    const temporary = output ? output + '.' + randomUUID() + '.partial' : undefined;
+    let stalled = false;
+    const timer = setTimeout(() => {
+      stalled = true;
+      abort.abort();
+      channel.stop();
+    }, 10 * 60_000);
+    const meter = new Transform({
+      transform(chunk: Buffer, _encoding, callback) {
+        const next = bytes + chunk.length;
+        if (total !== undefined && next > total) return callback(new Error(sizeChanged));
+        bytes = next;
+        if (report) {
+          // 数据卷按无进展时间判定超时，持续传输时重新计时。
+          timer.refresh();
+          report({ kind, bytes, total });
+        }
+        callback(null, chunk);
+      },
+    });
+    const options = { signal: abort.signal };
+    let transferBytes: Promise<void> | undefined;
+    try {
+      if (temporary) {
+        channel.input.end();
+        transferBytes = pipeline(channel.output, meter, createWriteStream(temporary, { flags: 'wx' }), options);
+      } else {
+        channel.output.resume();
+        transferBytes = pipeline(input!.createReadStream({ autoClose: false }), meter, channel.input, options);
+      }
+      const [code] = await Promise.all([channel.done, transferBytes.then(() => {
+        if (input && bytes !== total) throw new Error(sizeChanged);
+        report?.({ kind, bytes, total, awaitingConfirmation: true });
+      })]);
+      clearTimeout(timer);
+      if (code) throw new Error(input ? '恢复没有完成，请核实数据卷状态。恢复要求目标卷为空。' : '远端导出没有完成。');
+      if (temporary) await rename(temporary, output!);
+    } catch (reason) {
+      if (stalled && report) throw new Error(input
+        ? '连续 10 分钟无传输进展或远端完成响应，恢复已中断，目标卷可能已部分写入。'
+        : '连续 10 分钟无传输进展或远端完成响应，备份已中断。');
+      throw reason;
+    } finally {
+      clearTimeout(timer);
+      abort.abort();
+      channel.stop();
+      await transferBytes?.catch(() => {});
+      if (temporary) await rm(temporary, { force: true });
     }
   } finally {
-    clearTimeout(timer);
-    channel.stop();
-    if (temporary) await rm(temporary, { force: true });
+    await input?.close();
   }
 }

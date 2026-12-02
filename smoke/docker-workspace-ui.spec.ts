@@ -225,6 +225,8 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
       let retriedConfig = false;
       const records: DockerJob[] = [
         { id: 'recent-done', server: 'Docker 验收服务器', title: '拉取验收镜像', status: 'done', started: 1, canCancel: false, lines: [] },
+        { id: 'recent-volume', server: 'Docker 验收服务器', title: '恢复验收数据卷', status: 'done', started: 2, canCancel: false, lines: [],
+          volumeTransfer: { kind: 'restore', bytes: 2 * 1024 * 1024, total: 2 * 1024 * 1024 } },
         { id: 'recent-unknown', server: 'Docker 验收服务器', title: '验收应用配置', target: 'fixture-stack', status: 'unknown', started: 1, canCancel: false, lines: [] },
         { id: 'other-unknown', server: '已移除的验收服务器', title: '另一台服务器的任务', status: 'unknown', started: 1, canCancel: false, lines: [] },
       ];
@@ -370,7 +372,14 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
     await expect(jobList.getByText('没有符合筛选条件的任务。')).toBeVisible();
     await jobList.getByRole('button', { name: '清空筛选' }).click();
     await expect(jobSearch).toBeFocused();
-    await expect(viewJob).toHaveCount(5);
+    await expect(viewJob).toHaveCount(6);
+    await jobSearch.fill('恢复验收数据卷');
+    await viewJob.press('Enter');
+    const volumeTransfer = page.getByRole('dialog', { name: '恢复验收数据卷' });
+    await expect(volumeTransfer.getByText('2.0 MB / 2.0 MB', { exact: true })).toBeVisible();
+    await expect(volumeTransfer.getByRole('progressbar')).toHaveCount(0);
+    await backToJobs.press('Enter');
+    await jobList.getByRole('button', { name: '清空筛选' }).click();
     await jobList.getByRole('button', { name: '关闭', exact: true }).click();
     const tableScroll = page.locator('.docker-table-wrap');
     await tableScroll.evaluate((scroll) => { scroll.scrollTop = 300; });
@@ -712,7 +721,9 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
       }
       await tab('Compose 项目').click();
       await button('展开 all-running 详情').press('Enter');
-      await button('查看配置').press('Enter');
+      const composeEditDrawer = page.getByRole('complementary', { name: 'all-running', exact: true });
+      await expect(composeEditDrawer.getByRole('button', { name: '关闭资源详情' })).toBeFocused();
+      await composeEditDrawer.getByRole('button', { name: '查看配置', exact: true }).click();
       await editableConfig.getByRole('textbox', { name: '配置文件' }).fill(composeYaml);
       await editableConfig.getByRole('button', { name: '保存配置', exact: true }).press('Enter');
       await expect(composeReview.getByRole('list', { name: '配置差异' })).toBeVisible();
@@ -828,6 +839,30 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
         await page.screenshot({ path: info.outputPath('container-task-log.png') });
       }
     }
+    await page.keyboard.press('Escape');
+    const setRestoreProgress = async (finishedSending: boolean) => app.evaluate(({ BrowserWindow, ipcMain }, sent) => {
+      const window = BrowserWindow.getAllWindows()[0];
+      window.setContentSize(900, 600);
+      window.webContents.setZoomFactor(1.5);
+      ipcMain.removeHandler('deploy:docker-jobs');
+      ipcMain.handle('deploy:docker-jobs', () => [{
+        id: 'restore-progress', server: 'Docker 验收服务器', title: '恢复发送夹具', status: 'running', started: 1,
+        canCancel: false, lines: [],
+        volumeTransfer: { kind: 'restore', bytes: (sent ? 2 : 1) * 1024 * 1024, total: 2 * 1024 * 1024, awaitingConfirmation: sent },
+      }]);
+    }, finishedSending);
+    await setRestoreProgress(false);
+    await expectViewport(page, 600, 400);
+    await button('任务记录').press('Enter');
+    await jobSearch.fill('恢复发送夹具');
+    await jobList.getByRole('button', { name: '查看详情' }).press('Enter');
+    const liveRestore = page.getByRole('dialog', { name: '恢复发送夹具' });
+    const progress = liveRestore.getByRole('progressbar', { name: '发送备份进度' });
+    await expect(progress).toBeInViewport({ ratio: 1 });
+    await expect(progress).toHaveAttribute('value', String(1024 * 1024));
+    await setRestoreProgress(true);
+    await expect(liveRestore.getByText('传输结束，等待服务器确认')).toBeVisible();
+    await expect(liveRestore.getByRole('button', { name: '后台执行' })).toBeInViewport({ ratio: 1 });
   } finally {
     await app.close();
     await rm(dir, { recursive: true, force: true });

@@ -131,6 +131,7 @@ it.skipIf(process.platform !== 'win32' || !distro)(
         await vi.waitFor(() => expect(manager.busy()).toBe(false), { timeout: 60_000, interval: 400 });
         const outcome = manager.listJobs().find((entry) => entry.id === job.id)!;
         expect(outcome.status, outcome.title + ' · ' + outcome.lines.join(' / ') + '\n' + stderr.trim()).toBe('done');
+        return outcome;
       };
       const buildContext = root + '/image';
       await linux('mkdir -- ' + q(buildContext) + '\nprintf %s ' + q(prefix) + ' > ' + q(buildContext + '/marker') +
@@ -202,12 +203,20 @@ it.skipIf(process.platform !== 'win32' || !distro)(
       const range = { from: new Date(startedAt - 1000).toISOString(), to: new Date(startedAt + 60_000).toISOString() };
       const historical = await manager.read(db, server, 'docker-fixture', { kind: 'logs', id: row.id, range });
       expect(historical.kind === 'text' && historical.text).toMatch(/fixture-value[\s\S]*fixture-stderr/);
+      await linux('docker exec ' + q(container) + ' dd if=/dev/urandom of=/test/blob bs=1048576 count=2', '生成数据卷备份夹具');
+      const originalHash = await linux('docker exec ' + q(container) + ' sha256sum /test/blob', '校验源数据卷');
       await operation({ kind: 'container', id: row.id, action: 'stop' });
       await operation({ kind: 'container', id: row.id, action: 'rm' });
-      await operation({ kind: 'volume', id: source, action: 'backup' });
-      await operation({ kind: 'volume', id: target, action: 'restore' }, target);
+      const backup = await operation({ kind: 'volume', id: source, action: 'backup' });
+      const size = (await stat(archive)).size;
+      expect(size).toBeGreaterThan(2 * 1024 * 1024);
+      expect(backup.volumeTransfer).toMatchObject({ kind: 'backup', bytes: size });
+      const restore = await operation({ kind: 'volume', id: target, action: 'restore' }, target);
+      expect(restore.volumeTransfer).toMatchObject({ kind: 'restore', bytes: size, total: size });
       expect(await linux('docker run --rm --network none --mount ' + q('type=volume,source=' + target + ',target=/test,readonly') +
         ' busybox:1.37 cat /test/value', '核对恢复内容')).toBe('fixture-value');
+      expect(await linux('docker run --rm --network none --mount ' + q('type=volume,source=' + target + ',target=/test,readonly') +
+        ' busybox:1.37 sha256sum /test/blob', '核对恢复文件哈希')).toBe(originalHash);
 
       const yaml = 'services:\n  app:\n    image: busybox:1.37\n    network_mode: none\n    command: ["sleep", "60"]\n';
       await operation({ kind: 'compose-register', name: project, directory: root, yaml });

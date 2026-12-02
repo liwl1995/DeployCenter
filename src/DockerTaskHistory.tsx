@@ -1,7 +1,7 @@
 import { lazy, Suspense, useLayoutEffect, useRef, useState } from 'react';
 import { Button } from './design/ui/button';
 import type { DockerJob } from './docker-management';
-import { canCancelImageUpload, type ImageJob } from './images';
+import { canCancelImageUpload, imageSize, type ImageJob } from './images';
 import { VirtualLogs } from './LogViewer';
 import type { DesktopAPI } from './platform';
 import { Badge, Modal } from './ui';
@@ -26,6 +26,19 @@ type Task = {
 } & ({ kind: 'docker'; job: DockerJob } | { kind: 'build' | 'import'; job: ImageJob });
 
 const initialFilters = { query: '', kind: '', server: '', status: '' };
+
+function VolumeTransferProgress({ transfer, running }: { transfer: NonNullable<DockerJob['volumeTransfer']>; running: boolean }) {
+  const label = transfer.kind === 'backup' ? '接收备份' : '发送备份';
+  const size = (bytes: number) => bytes < 1024 * 1024 ? bytes.toLocaleString() + ' 字节' : imageSize(bytes);
+  return <div className="docker-volume-transfer">
+    <div className="row spread wrap">
+      <span>{running ? transfer.awaitingConfirmation ? '传输结束，等待服务器确认' : '正在' + label : '已传输'}</span>
+      <span>{size(transfer.bytes)}{transfer.total !== undefined && ' / ' + size(transfer.total)}</span>
+    </div>
+    {running && <progress aria-label={label + '进度'} max={transfer.total}
+      value={transfer.total === undefined ? undefined : Math.min(transfer.bytes, transfer.total)} />}
+  </div>;
+}
 
 export function DockerTaskHistory({ api, open, selectedKey, dockerJobs, dockerError, imageHistory, followLogs, onSelect, onClose }: {
   api: DesktopAPI;
@@ -116,6 +129,8 @@ export function DockerTaskHistory({ api, open, selectedKey, dockerJobs, dockerEr
           {active.kind === 'docker' && active.status === 'running' && !active.job.canCancel && ' · 正在执行远端操作'}</p>
         <p className="note">开始于 {new Date(active.started).toLocaleString()}{active.finished && ' · 结束于 ' + new Date(active.finished).toLocaleString()}</p>
         {active.target && <p className="note path">资源 · {active.target}</p>}
+        {active.kind === 'docker' && active.job.volumeTransfer &&
+          <VolumeTransferProgress transfer={active.job.volumeTransfer} running={active.status === 'running'} />}
         {active.kind === 'docker'
           ? <div className="docker-log-body"><VirtualLogs compact grouped={false} initialFollow={followLogs}
             entries={active.job.lines.map((text, index) => ({ text, id: String(index) }))} /></div>

@@ -1598,6 +1598,8 @@ p.code,
 .docker-job-filters label { white-space: nowrap; }
 .docker-job-filters select { max-width: 200px; text-overflow: ellipsis; }
 .docker-job-filters input[type='search'] { width: 190px; max-width: 100%; }
+.docker-volume-transfer { display: grid; gap: var(--space-1); font-size: var(--fs-caption); }
+.docker-volume-transfer progress { width: 100%; accent-color: var(--action-bg); }
 .docker-cleanup-group label { padding-top: var(--space-2); overflow-wrap: anywhere; }
 .docker-compose-diff {
   display: grid;
