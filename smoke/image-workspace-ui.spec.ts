@@ -50,8 +50,12 @@ test('镜像紧凑列表、返回位置、输入控件与固定操作栏', async
     await page.keyboard.press('Escape');
 
     await app.evaluate(({ ipcMain }) => {
+      let attempts = 0;
       ipcMain.removeHandler('deploy:image-distributions');
-      ipcMain.handle('deploy:image-distributions', () => ['Ubuntu-24.04']);
+      ipcMain.handle('deploy:image-distributions', () => {
+        if (++attempts === 1) throw new Error('模拟 WSL 读取失败');
+        return ['Ubuntu-24.04'];
+      });
       ipcMain.removeHandler('deploy:image-list');
       ipcMain.handle('deploy:image-list', () => {
         throw new Error('测试镜像读取失败');
@@ -66,6 +70,9 @@ test('镜像紧凑列表、返回位置、输入控件与固定操作栏', async
     await openImageTools();
     const tabs = page.getByRole('tablist', { name: '镜像工具' });
     const tab = (name: string) => tabs.getByRole('tab', { name, exact: true });
+    await expect(page.getByText('模拟 WSL 读取失败')).toBeVisible();
+    await button('重新查找发行版').press('Enter');
+    await expect(page.getByLabel('WSL 发行版', { exact: true })).toHaveValue('Ubuntu-24.04');
     await expect(page.getByRole('textbox', { name: 'Dockerfile' })).toHaveAttribute('readonly', '');
     await expect(page.getByRole('textbox', { name: '构建目录' })).toHaveAttribute('readonly', '');
     await expect(button('选择本地 JAR')).toBeVisible();
@@ -160,6 +167,13 @@ test('镜像紧凑列表、返回位置、输入控件与固定操作栏', async
     );
     await button('返回镜像包').click();
     await filter.getByRole('button', { name: '已结束' }).click();
+    const jobSearch = page.getByRole('searchbox', { name: '搜索镜像任务' });
+    await jobSearch.fill('记录 29');
+    await expect(table.locator('tr[data-image-job]')).toHaveCount(1);
+    await expect(table.getByRole('row', { name: '查看镜像任务：完成记录 29' })).toBeVisible();
+    await jobSearch.fill('不存在的任务');
+    await expect(page.getByText('没有匹配的镜像任务')).toBeVisible();
+    await jobSearch.clear();
     await expect(table.locator('tr[data-image-job]')).toHaveCount(32);
     const row = table.getByRole('row', { name: '查看镜像任务：完成记录 29' });
     await row.scrollIntoViewIfNeeded();
@@ -195,6 +209,7 @@ test('镜像紧凑列表、返回位置、输入控件与固定操作栏', async
     await app.evaluate(({ BrowserWindow, ipcMain }, { build, running }) => {
       let job: ImageJob | undefined;
       let checks = 0;
+      let starts = 0;
       let cancelRequests = 0;
       const handle = (channel: string, listener: Parameters<typeof ipcMain.handle>[1]) => {
         ipcMain.removeHandler(channel);
@@ -202,7 +217,7 @@ test('镜像紧凑列表、返回位置、输入控件与固定操作栏', async
       };
       handle('deploy:image-list', () => ({ directory: 'data/images', jobs: job ? [job, build] : [build] }));
       handle('deploy:image-check-import', () => ({
-        token: 'test-confirmation',
+        token: 'test-confirmation-' + (checks + 1),
         archive: build.archive,
         server: '界面验收服务器',
         remoteDirectory: '/fixture/.deploy-center/image-imports',
@@ -210,7 +225,11 @@ test('镜像紧凑列表、返回位置、输入控件与固定操作栏', async
         free: 4_000_000,
         alreadyPresent: ++checks === 1,
       }));
-      handle('deploy:image-start-import', () => (job = running));
+      handle('deploy:image-start-import', (_event, token) => {
+        if (token !== 'test-confirmation-' + checks) throw new Error('应提交本次检查的凭据');
+        if (++starts === 1) throw new Error('检查已过期，请重新执行导入前检查');
+        return (job = running);
+      });
       handle('deploy:image-cancel-upload', (_event, id) => {
         if (!job || job.id !== id) throw new Error('任务编号不匹配');
         if (++cancelRequests === 1) throw new Error('验收取消失败提示');
@@ -235,6 +254,11 @@ test('镜像紧凑列表、返回位置、输入控件与固定操作栏', async
     await button('导入镜像').click();
     await expect(confirm.getByText('上传路径', { exact: true })).toBeVisible();
     await expect(confirm.getByText(/上传阶段可取消/)).toBeVisible();
+    await button('确认导入').click();
+    await expect(confirm.getByRole('alert')).toContainText('检查已过期');
+    await expect(button('确认导入')).toBeDisabled();
+    await confirm.getByRole('button', { name: '重新检查服务器' }).click();
+    await expect(button('确认导入')).toBeEnabled();
     await button('确认导入').click();
     const progress = page.getByRole('dialog', { name: '导入镜像' });
     await expect(progress.getByRole('button', { name: '取消上传' })).toBeEnabled();
@@ -268,6 +292,22 @@ test('镜像紧凑列表、返回位置、输入控件与固定操作栏', async
     await button('取消上传').press('Enter');
     await expect(page.getByText('已取消', { exact: true })).toBeVisible();
     await expect(button('取消上传')).toHaveCount(0);
+    await app.evaluate(({ BrowserWindow, ipcMain }, fixture) => {
+      ipcMain.removeHandler('deploy:image-start-build');
+      ipcMain.handle('deploy:image-start-build', () => {
+        const running: ImageJob = { ...fixture, name: '快速失败构建', status: 'running', finished: undefined };
+        const failed: ImageJob = { ...running, status: 'failed', finished: Date.now(), message: '模拟构建失败' };
+        BrowserWindow.getAllWindows()[0].webContents.send('deploy:event', { kind: 'image-job', job: failed });
+        return running;
+      });
+    }, jobs[1]);
+    await button('返回镜像包').press('Enter');
+    await tab('构建镜像包').click();
+    await button('构建并导出').click();
+    const failedBuild = table.getByRole('row', { name: '查看镜像任务：快速失败构建' });
+    await expect(failedBuild.getByText('失败', { exact: true })).toBeVisible();
+    await failedBuild.press('Enter');
+    await expect(page.getByText('模拟构建失败')).toBeVisible();
   } finally {
     await app.close();
     if (path.dirname(dir) === base && path.basename(dir).startsWith('image-ui-'))

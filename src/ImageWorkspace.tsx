@@ -95,6 +95,7 @@ export function ImageWorkspace({
 }) {
   const [page, setPage] = useState<ImageTab>(importServer ? 'import' : 'build');
   const [packageFilter, setPackageFilter] = useState<PackageFilter>('running');
+  const [packageQuery, setPackageQuery] = useState('');
   const [jobs, setJobs] = useState<ImageJob[]>();
   const [error, setError] = useState('');
   const [cancelError, setCancelError] = useState('');
@@ -112,6 +113,7 @@ export function ImageWorkspace({
   const task = jobs?.find((job) => job.id === taskId);
   useEffect(() => {
     if (importSignal === undefined) return;
+    setImportBuild('');
     setTaskId('');
     setPage('import');
   }, [importSignal]);
@@ -119,14 +121,15 @@ export function ImageWorkspace({
     if (!jobsSignal) return;
     setTaskId('');
     setPackageFilter('all');
+    setPackageQuery('');
     setPage('packages');
   }, [jobsSignal]);
-  const record = (job: ImageJob) => {
-    setJobs((previous) =>
-      [job, ...(previous || []).filter((item) => item.id !== job.id)].sort(
-        (a, b) => b.started - a.started,
-      ),
-    );
+  const record = (job: ImageJob, started = false) => {
+    setJobs((previous) => {
+      // IPC 启动响应可能晚于任务事件，不能用旧的初始状态覆盖已收到的进度或结果。
+      if (started && previous?.some((item) => item.id === job.id)) return previous;
+      return [job, ...(previous || []).filter((item) => item.id !== job.id)].sort((a, b) => b.started - a.started);
+    });
   };
   useEffect(() => {
     let alive = true;
@@ -179,7 +182,12 @@ export function ImageWorkspace({
   const actions = task ? (
     <ImageTaskActions job={task} onCancelUpload={cancelUpload} onBack={() => { setCancelError(''); setTaskId(''); }} />
   ) : activeJob ? (
-    <Button variant="neutral" size="compact" onClick={() => { setPage('packages'); openTask(activeJob.id); }}>
+    <Button variant="neutral" size="compact" onClick={() => {
+      setPage('packages');
+      setPackageFilter('all');
+      setPackageQuery('');
+      openTask(activeJob.id);
+    }}>
       {activeJob.kind === 'import' ? '查看导入任务' : '查看构建任务'}
     </Button>
   ) : undefined;
@@ -243,8 +251,9 @@ export function ImageWorkspace({
                 selectService={setSelected}
                 busy={busy}
                 onStart={(job) => {
-                  record(job);
-                  setPackageFilter('running');
+                  record(job, true);
+                  setPackageFilter('all');
+                  setPackageQuery('');
                   setPage('packages');
                 }}
               />
@@ -265,11 +274,13 @@ export function ImageWorkspace({
               error={error}
               filter={packageFilter}
               onFilter={setPackageFilter}
+              query={packageQuery}
+              onQuery={setPackageQuery}
               onBuild={() => setPage('build')}
               onTask={openTask}
               onCancelBuild={(id) => {
-                setError('');
-                void api.cancelImageBuild(id).catch((error) => setError(String(error)));
+                setCancelError('');
+                void api.cancelImageBuild(id).catch((error) => setCancelError(message(error)));
               }}
               onCancelUpload={cancelUpload}
               onImport={(id) => {
@@ -295,7 +306,7 @@ export function ImageWorkspace({
                 initialBuild={importBuild}
                 initialServer={importServer}
                 busy={busy}
-                record={record}
+                record={(job) => record(job, true)}
                 followLogs={followLogs}
               />
             )}
@@ -325,6 +336,7 @@ function BuildImageForm({
 }) {
   const [engine, setEngine] = useState<ImageEngine['kind']>('wsl');
   const [distributions, setDistributions] = useState<string[]>();
+  const [distributionsAttempt, setDistributionsAttempt] = useState(0);
   const [distro, setDistro] = useState('');
   const [wslError, setWslError] = useState('');
   const [engineResult, setEngineResult] = useState('');
@@ -401,7 +413,7 @@ function BuildImageForm({
     return () => {
       alive = false;
     };
-  }, [api, engine]);
+  }, [api, engine, distributionsAttempt]);
   const selection = { kind: engine, distro: engine === 'wsl' ? distro || undefined : undefined };
   const ready = engine === 'windows' || !!distro;
   const checkEngine = async () => {
@@ -417,7 +429,7 @@ function BuildImageForm({
     }
   };
   const start = async () => {
-    if (!ready || starting || busy) return;
+    if (!ready || checking || starting || busy) return;
     setStarting(true);
     setError('');
     try {
@@ -493,7 +505,15 @@ function BuildImageForm({
               {checking ? '检测中…' : '检测环境'}
             </Button>
           </div>
-          {wslError && <p className="note wide image-build-wsl-error" data-inactive={engine !== 'wsl'}>{wslError}</p>}
+          {wslError && <div className="row wrap wide image-build-wsl-error" data-inactive={engine !== 'wsl'} inert={engine !== 'wsl'}>
+            <span className="note">{wslError}</span>
+            <Button type="button" variant="neutral" size="compact" onClick={() => {
+              setDistributions(undefined);
+              setDistro('');
+              setWslError('');
+              setDistributionsAttempt((attempt) => attempt + 1);
+            }}>重新查找发行版</Button>
+          </div>}
           {engineResult && (
             <p className="note wide" role="status">
               {engineResult}
@@ -587,7 +607,7 @@ function BuildImageForm({
         )}
       </div>
       <footer className="deployment-footer image-footer" role="group" aria-label="镜像构建操作">
-        <Button type="submit" disabled={!ready || busy || starting}>
+        <Button type="submit" disabled={!ready || checking || busy || starting}>
           <Hammer size={16} />
           {starting ? '正在启动…' : '构建并导出'}
         </Button>
@@ -601,6 +621,8 @@ function ImagePackages({
   error,
   filter,
   onFilter,
+  query,
+  onQuery,
   onTask,
   onImport,
   onBuild,
@@ -611,28 +633,35 @@ function ImagePackages({
   error: string;
   filter: PackageFilter;
   onFilter: (filter: PackageFilter) => void;
+  query: string;
+  onQuery: (query: string) => void;
   onTask: (id: string) => void;
   onImport: (id: string) => void;
   onBuild: () => void;
   onCancelBuild: (id: string) => void;
   onCancelUpload: (id: string) => void;
 }) {
-  const visible = (jobs || []).filter(
-    (job) =>
-      filter === 'all' ||
-      (filter === 'running' ? job.status === 'running' : job.status !== 'running'),
+  const term = query.trim().toLocaleLowerCase();
+  const visible = (jobs || []).filter((job) =>
+    (filter === 'all' || (filter === 'running' ? job.status === 'running' : job.status !== 'running')) &&
+    (!term || [job.name, job.archive?.name, job.archive?.reference, job.server]
+      .some((value) => value?.toLocaleLowerCase().includes(term))),
   );
   const now = useImageTime(visible.some((job) => job.status === 'running'));
   return (
     <section className="image-package-section">
-      <div className="row spread">
-        <SegmentedControl<PackageFilter>
-          aria-label="镜像任务状态筛选"
-          size="sm"
-          items={[...packageFilters]}
-          value={filter}
-          onValueChange={onFilter}
-        />
+      <div className="row spread wrap">
+        <div className="row wrap">
+          <SegmentedControl<PackageFilter>
+            aria-label="镜像任务状态筛选"
+            size="sm"
+            items={[...packageFilters]}
+            value={filter}
+            onValueChange={onFilter}
+          />
+          <input className="image-task-search" type="search" aria-label="搜索镜像任务" placeholder="搜索任务、镜像或服务器"
+            value={query} onChange={(event) => onQuery(event.target.value)} />
+        </div>
         <Button size="compact" onClick={onBuild}>
           构建镜像包
         </Button>
@@ -643,9 +672,9 @@ function ImagePackages({
         </p>
       ) : !jobs ? null : !visible.length ? (
         <div className="empty service-empty">
-          <strong>{jobs.length ? '当前状态下暂无镜像任务' : '暂无镜像任务'}</strong>
+          <strong>{jobs.length ? term ? '没有匹配的镜像任务' : '当前状态下暂无镜像任务' : '暂无镜像任务'}</strong>
           {jobs.length > 0 && (
-            <Button variant="link" size="compact" onClick={() => onFilter('all')}>
+            <Button variant="link" size="compact" onClick={() => { onQuery(''); onFilter('all'); }}>
               查看全部任务
             </Button>
           )}
@@ -1042,10 +1071,11 @@ function ImportImageForm({
   const packages = jobs.filter(
     (job) => job.kind === 'build' && job.status === 'success' && job.archive,
   );
-  const [sourceKind, setSourceKind] = useState<'build' | 'file'>(
-    packages.length ? 'build' : 'file',
-  );
-  const [buildId, setBuildId] = useState(initialBuild || packages[0]?.id || '');
+  const [sourceChoice, setSourceChoice] = useState<'build' | 'file'>();
+  const [buildChoice, setBuildChoice] = useState<string>();
+  const sourceKind = sourceChoice ?? (initialBuild || packages.length ? 'build' : 'file');
+  const buildId = buildChoice ?? (initialBuild || packages[0]?.id || '');
+  const selectedPackage = packages.find((job) => job.id === buildId);
   const [file, setFile] = useState('');
   const [serverId, setServerId] = useState(initialServer || db.servers[0]?.id || '');
   const [credential, setCredential] = useState('');
@@ -1060,7 +1090,7 @@ function ImportImageForm({
   const server = db.servers.find((entry) => entry.id === serverId);
   const task = jobs.find((entry) => entry.id === active);
   const source: ImageSource | undefined =
-    sourceKind === 'file' ? (file ? { file } : undefined) : buildId ? { buildId } : undefined;
+    sourceKind === 'file' ? (file ? { file } : undefined) : selectedPackage ? { buildId } : undefined;
   const clearCheck = () => {
     setCheck(undefined);
     setArchive(undefined);
@@ -1068,14 +1098,17 @@ function ImportImageForm({
   };
   const close = () => {
     setOpened(undefined);
-    setError('');
+    clearCheck();
   };
-  const open = async (next: 'inspect' | 'check' | 'confirm', button: HTMLElement) => {
+  const open = async (next: 'inspect' | 'check' | 'confirm', button?: HTMLElement) => {
     if (!source || working) return;
-    focusFrom.current = button;
-    setError('');
+    if (button) focusFrom.current = button;
+    if ('buildId' in source) {
+      setSourceChoice('build');
+      setBuildChoice(source.buildId);
+    }
+    clearCheck();
     setOpened(next);
-    if (next === 'confirm' && check) return;
     setWorking(true);
     try {
       if (next === 'inspect') setArchive(await api.inspectImagePackage(source));
@@ -1087,7 +1120,7 @@ function ImportImageForm({
     }
   };
   const start = async () => {
-    if (!check) return;
+    if (!check || busy || working) return;
     setWorking(true);
     setError('');
     try {
@@ -1124,7 +1157,7 @@ function ImportImageForm({
                 size="sm"
                 value={sourceKind}
                 onValueChange={(value) => {
-                  setSourceKind(value);
+                  setSourceChoice(value);
                   clearCheck();
                 }}
                 items={[
@@ -1137,9 +1170,9 @@ function ImportImageForm({
           {sourceKind === 'build' ? (
             <Field label="镜像包">
               <select
-                value={buildId}
+                value={selectedPackage?.id || ''}
                 onChange={(event) => {
-                  setBuildId(event.target.value);
+                  setBuildChoice(event.target.value);
                   clearCheck();
                 }}
               >
@@ -1150,6 +1183,7 @@ function ImportImageForm({
                   </option>
                 ))}
               </select>
+              {!packages.length && <small>暂无已构建的镜像包，可切换到本机文件。</small>}
             </Field>
           ) : (
             <Field label="镜像包" hint="支持由 Docker 导出的单平台 .tar 和 .tar.gz。">
@@ -1159,12 +1193,13 @@ function ImportImageForm({
                 kind="image-archive"
                 value={file}
                 onChange={(value) => {
+                  setSourceChoice('file');
                   setFile(value);
                   clearCheck();
                 }}
                 onError={(error) => setError(message(error))}
               /> : <Button type="button" size="compact" aria-label="选择镜像包" onClick={() => void api.choose('image-archive').then((path) => {
-                if (path) { setFile(path); clearCheck(); }
+                if (path) { setSourceChoice('file'); setFile(path); clearCheck(); }
               }).catch((reason) => setError(message(reason)))}>选择镜像包</Button>}
             </Field>
           )}
@@ -1277,6 +1312,9 @@ function ImportImageForm({
                   {check?.alreadyPresent ? '确认核验' : '确认导入'}
                 </Button>
               )}
+              {error && !working && opened !== 'task' && <Button variant="neutral" onClick={() => void open(opened)}>
+                {opened === 'inspect' ? '重新校验镜像包' : '重新检查服务器'}
+              </Button>}
               {opened === 'task' && task && (
                 <ImageUploadCancel job={task} onCancel={cancelUpload} size="regular" />
               )}

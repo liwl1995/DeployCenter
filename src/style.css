@@ -1149,6 +1149,7 @@ p.code,
   flex-direction: column;
   gap: var(--space-4);
 }
+.image-task-search { width: 190px; max-width: 100%; }
 .image-footer {
   justify-content: flex-end;
 }

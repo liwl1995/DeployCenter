@@ -78,7 +78,9 @@ it('可从镜像包列表取消刚启动的构建，保留取消记录且不发�
     platform: 'linux/amd64',
   }, db.services[0], db);
   expect(() => manager.cancelBuild(randomUUID())).toThrow('镜像构建');
+  const listing = manager.list();
   manager.cancelBuild(first.id);
+  expect((await listing).filter((job) => job.id === first.id)).toHaveLength(1);
   await vi.waitFor(() => expect(manager.busy()).toBe(false));
   expect(changes.some((job) => job.status === 'running' && job.cancelling)).toBe(true);
   expect((await manager.list())[0]).toMatchObject({ status: 'cancelled', message: expect.stringContaining('未生成镜像包') });

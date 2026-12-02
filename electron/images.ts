@@ -212,6 +212,7 @@ export class ImageJobs {
     return plainPath(path.join(this.directory, imageIdSchema.parse(id)));
   }
   async list() {
+    const activeAtStart = this.active;
     const entries = await readdir(plainPath(this.directory)).catch(
       (error: NodeJS.ErrnoException) => {
         if (error.code === 'ENOENT') return [];
@@ -229,7 +230,6 @@ export class ImageJobs {
               await readFile(plainPath(path.join(dir, 'job.json')), 'utf8'),
             );
             if (job.id !== entry || !Array.isArray(job.stages)) return;
-            if (job.id === this.active?.id) return;
             if (job.status === 'running') {
               job.status = 'interrupted';
               job.message =
@@ -251,8 +251,11 @@ export class ImageJobs {
           }
         }),
     );
-    if (this.active) jobs.push(this.active);
-    return jobs.sort((a, b) => b.started - a.started);
+    // 列表读取期间任务可能完成。内存中的任务引用仍保留最新状态，不会漏掉刚结束的记录。
+    const byId = new Map(jobs.map((job) => [job.id, job]));
+    if (activeAtStart) byId.set(activeAtStart.id, activeAtStart);
+    if (this.active) byId.set(this.active.id, this.active);
+    return [...byId.values()].sort((a, b) => b.started - a.started);
   }
 
   async logs(id: string) {
