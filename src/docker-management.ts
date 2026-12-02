@@ -8,6 +8,7 @@ export const dockerTabs = [
 
 export type DockerTab = (typeof dockerTabs)[number]['value'];
 export const imageIdValue = (value: string) => value.replace(/^sha256:/, '');
+export const dockerDefaultPortBinding = '监听地址留空时使用 Docker 默认绑定，通常会将端口开放到服务器的所有网络接口。';
 
 export type DockerRow = {
   id: string;

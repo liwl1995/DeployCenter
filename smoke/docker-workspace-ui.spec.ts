@@ -423,12 +423,43 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
       await form.getByLabel('变量名', { exact: true }).fill('TOKEN');
       await form.getByLabel('变量值', { exact: true }).fill('fixture-only');
       const next = form.getByRole('button', { name: '预览配置' });
+      const envValues = form.getByLabel('变量值', { exact: true });
+      await expect(envValues.first()).toHaveAttribute('type', 'password');
+      await form.getByRole('button', { name: '显示变量值' }).click();
+      await expect(envValues.first()).toHaveAttribute('type', 'text');
+      if (theme === 'dark') {
+        await form.getByRole('button', { name: '添加变量' }).click();
+        await form.getByLabel('变量名', { exact: true }).nth(1).fill('TOKEN');
+        await form.getByRole('button', { name: '显示变量值' }).click();
+        await expect(envValues.first()).toHaveAttribute('type', 'password');
+        await expect(envValues.nth(1)).toHaveAttribute('type', 'text');
+        await form.getByRole('button', { name: '添加端口' }).click();
+        await form.getByLabel('监听地址', { exact: true }).nth(1).clear();
+        const repeatedPort = form.getByLabel('服务器端口', { exact: true }).nth(1);
+        await repeatedPort.fill('8080');
+        await form.getByLabel('容器端口', { exact: true }).nth(1).fill('81');
+        await form.getByRole('button', { name: '添加挂载' }).click();
+        await form.getByLabel('服务器目录', { exact: true }).fill('relative');
+        await form.getByLabel('容器路径', { exact: true }).fill('/data');
+        await next.click();
+        await expect(repeatedPort).toBeFocused();
+        await expect(repeatedPort).toHaveAccessibleDescription('服务器端口映射重复');
+        await expect(form.getByLabel('变量名', { exact: true }).nth(1)).toHaveAccessibleDescription('环境变量名称重复');
+        await expect(form.getByLabel('服务器目录', { exact: true })).toHaveAccessibleDescription('请输入服务器绝对路径');
+        await repeatedPort.fill('8081');
+        await expect(repeatedPort).not.toHaveAttribute('aria-invalid', 'true');
+        await form.getByRole('button', { name: '移除变量 2' }).click();
+        await expect(envValues.first()).toHaveAttribute('type', 'password');
+        await form.getByRole('button', { name: '移除挂载 1' }).click();
+        await expect(form.getByRole('alert')).toHaveCount(0);
+        await form.getByRole('button', { name: '显示变量值' }).click();
+      }
       await expect(next).toBeInViewport({ ratio: 1 });
       await next.click();
       const confirm = page.getByRole('dialog', { name: '确认运行容器' });
       await expect(confirm).not.toContainText('fixture-only');
       if (theme === 'dark') {
-        await expect(confirm.getByText('Docker 默认 · 8080 → 80/tcp', { exact: true })).toBeVisible();
+        await expect(confirm.getByText('Docker 默认 · 8080 → 80/tcp、Docker 默认 · 8081 → 81/tcp', { exact: true })).toBeVisible();
         await expect(confirm.getByText(/通常会将端口开放到服务器的所有网络接口/)).toBeVisible();
       }
       const execute = confirm.getByRole('button', { name: '创建并运行' });

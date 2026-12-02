@@ -6,8 +6,7 @@ import { Button } from './design/ui/button';
 import { PageTabs } from './design/ui/page-tabs';
 import { DockerActionForm, DockerCleanup, DockerComposeEditor, DockerLogWorkspace, DockerReadModal, dockerError, type DockerComposeDraft, type TextField } from './DockerDialogs';
 import { DockerPortSummary, DockerResourceDetails, shortDockerId } from './DockerResourceDetails';
-import { dockerConfirmation, dockerTabs, imageIdValue, type DockerJob, type DockerRead, type DockerRow, type DockerRun, type DockerSnapshot, type DockerTab, type DockerWrite } from './docker-management';
-import { DockerRunForm, dockerDefaultPortBinding } from './DockerRunForm';
+import { dockerConfirmation, dockerDefaultPortBinding, dockerTabs, imageIdValue, type DockerJob, type DockerRead, type DockerRow, type DockerRun, type DockerSnapshot, type DockerTab, type DockerWrite } from './docker-management';
 import { MoreMenu, type MenuAction } from './EntityActions';
 import { VirtualLogs } from './LogViewer';
 import { operationLabels } from './operations';
@@ -31,6 +30,7 @@ type Dialog = EditableDialog
 const icons = { containers: Container, images: Layers, compose: Layers, networks: Network, volumes: DatabaseIcon };
 const DockerIcon = workspaceIcons.images;
 const ImageWorkspace = lazy(() => import('./ImageWorkspace').then(({ ImageWorkspace }) => ({ default: ImageWorkspace })));
+const DockerRunForm = lazy(() => import('./DockerRunForm').then(({ DockerRunForm }) => ({ default: DockerRunForm })));
 const columns: Record<DockerTab, [string, string, string, string]> = {
   containers: ['名称 / 镜像', '状态', '归属', '端口'],
   images: ['镜像', '使用情况', '大小', '镜像 ID'],
@@ -611,9 +611,13 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
         <Field label={server.auth === 'password' ? 'SSH 登录密码' : 'SSH 私钥口令'}><input type="password" autoComplete="off" value={credentials} onChange={(e) => setCredentials(e.target.value)} /></Field>
         <p className="note">{server.credentialMode === 'windows' ? '连接成功后通过 Windows 加密保存。' : '仅在当前容器管理页面使用。'}</p>
       </Modal>}
-      {dialog?.kind === 'run' && snapshot && <DockerRunForm snapshot={snapshot} seed={dialog.seed} onClose={close}
-        onPreview={(config) => confirm('确认运行容器', { kind: 'run', config }, runDetails(config),
-          config.ports.some((row) => !row.address) ? dockerDefaultPortBinding : undefined)} />}
+      {dialog?.kind === 'run' && snapshot && <Suspense fallback={<Modal title="运行容器" wide onClose={close}>
+        <p className="note" role="status">正在加载容器配置…</p>
+      </Modal>}>
+        <DockerRunForm snapshot={snapshot} seed={dialog.seed} onClose={close}
+          onPreview={(config) => confirm('确认运行容器', { kind: 'run', config }, runDetails(config),
+            config.ports.some((row) => !row.address) ? dockerDefaultPortBinding : undefined)} />
+      </Suspense>}
       {dialog?.kind === 'form' && <DockerActionForm title={dialog.title} fields={dialog.fields} note={dialog.note} draft={dialog.draft} onClose={close}
         onSubmit={(values) => {
           const command = dialog.build(values);

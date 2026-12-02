@@ -157,15 +157,21 @@ export function FieldHelp({ label, text }: { label: string; text: string }) {
 export function Field({
   label,
   hint,
+  error,
   children,
   wide,
 }: {
   label: string;
   hint?: string;
+  error?: string;
   children: ReactNode;
   wide?: boolean;
 }) {
   const id = useId();
+  const errorId = id + '-error';
+  const control = isValidElement(children)
+    ? children as ReactElement<{ id?: string; 'aria-invalid'?: boolean; 'aria-describedby'?: string }>
+    : undefined;
   const help = helpFor(label);
   return (
     <div className={'field ' + (wide ? 'wide' : '')}>
@@ -173,10 +179,14 @@ export function Field({
         <label htmlFor={id}>{label}</label>
         {help && <FieldHelp label={label} text={help} />}
       </div>
-      {isValidElement(children)
-        ? cloneElement(children as ReactElement<{ id?: string }>, { id })
+      {control
+        ? cloneElement(control, { id, ...(error ? {
+          'aria-invalid': true,
+          'aria-describedby': [control.props['aria-describedby'], errorId].filter(Boolean).join(' '),
+        } : {}) })
         : children}
       {hint && <small>{hint}</small>}
+      {error && <small id={errorId} className="field-error">{error}</small>}
     </div>
   );
 }

@@ -47,6 +47,7 @@ import { pendingSchedule } from '../src/schedules';
 import { ServiceOperations } from './service-operations';
 import { DockerManagement } from './docker-management';
 import { dockerReadSchema, dockerWriteSchema } from './docker-command';
+import { dockerRunFieldLabel } from '../src/docker-run-validation';
 import { parseApproval } from './validate';
 import { Controller } from './controller';
 import { detectJdks, inspectJar, checkJdk, resolveBuild, serviceInfo } from './files';
@@ -1288,8 +1289,15 @@ async function boot() {
       });
       return { ...result, credentialSaved: true };
     });
-    handle('docker-start', (serverId, supplied, raw, approval) =>
-      dockerManagement.start(storage.database(), getServer(serverId), text(supplied, 8192), dockerWriteSchema.parse(raw), text(approval, 1000)));
+    handle('docker-start', (serverId, supplied, raw, approval) => {
+      const parsed = dockerWriteSchema.safeParse(raw);
+      if (!parsed.success) {
+        const issue = parsed.error.issues[0];
+        const label = issue.path[0] === 'config' ? dockerRunFieldLabel(issue.path.slice(1)) + '：' : '';
+        throw new Error(label + (issue.path[0] === 'config' || issue.code === 'custom' ? issue.message : 'Docker 操作参数无效，请检查输入。'));
+      }
+      return dockerManagement.start(storage.database(), getServer(serverId), text(supplied, 8192), parsed.data, text(approval, 1000));
+    });
     handle('docker-jobs', () => dockerManagement.listJobs());
     handle('docker-cancel', (value) => dockerManagement.cancel(text(value, 100)));
     handle('image-distributions', () => imageDistributions());

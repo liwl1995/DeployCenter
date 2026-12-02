@@ -1551,6 +1551,11 @@ p.code,
   margin-top: var(--space-2);
 }
 .docker-form-row-short { grid-template-columns: repeat(2, minmax(0, 1fr)) auto; }
+.docker-env-value { display: flex; align-items: center; gap: var(--space-1); }
+.docker-env-value input { flex: 1; min-width: 0; }
+.docker-env-value button { flex: none; }
+.docker-run-form .field-error { color: var(--danger-text); }
+.docker-run-form [aria-invalid='true'] { border-color: var(--danger-text); }
 .docker-yaml,
 .docker-command-output { font-family: var(--mono); }
 .docker-command-output {

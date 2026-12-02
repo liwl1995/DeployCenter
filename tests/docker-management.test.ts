@@ -8,6 +8,7 @@ import { DockerManagement } from '../electron/docker-management';
 import type { Transport } from '../electron/ssh';
 import { seed } from '../src/model';
 import type { DockerRun } from '../src/docker-management';
+import { dockerRunFormSchema } from '../src/docker-run-validation';
 
 const config: DockerRun = {
   name: 'preview', image: 'nginx:alpine', network: 'bridge', restart: 'unless-stopped',
@@ -18,6 +19,25 @@ const config: DockerRun = {
 };
 
 describe('容器管理命令', () => {
+  it('运行容器的前端与 IPC 校验都定位到重复项和挂载来源', () => {
+    const invalid = {
+      ...config,
+      ports: [...config.ports, { ...config.ports[0], container: 81 }],
+      env: [...config.env, { key: config.env[0].key, value: 'other' }],
+      mounts: [...config.mounts, { ...config.mounts[0], source: 'relative' }],
+    };
+    const form = dockerRunFormSchema.safeParse(invalid);
+    const ipc = dockerWriteSchema.safeParse({ kind: 'run', config: invalid });
+    const paths = [['env', 1, 'key'], ['mounts', 1, 'target'], ['ports', 1, 'host'], ['mounts', 1, 'source']];
+    expect(form.error?.issues.map((issue) => issue.path)).toEqual(paths);
+    expect(ipc.error?.issues.map((issue) => issue.path)).toEqual(paths.map((entry) => ['config', ...entry]));
+    for (const address of ['', '127.0.0.1', '::ffff:192.0.2.1', 'fe80::1%eth0']) {
+      const valid = { ...config, ports: [{ ...config.ports[0], address }] };
+      expect(dockerRunFormSchema.safeParse(valid).success).toBe(true);
+      expect(dockerWriteSchema.safeParse({ kind: 'run', config: valid }).success).toBe(true);
+    }
+  });
+
   it('转义结构化参数，环境变量值仅通过标准输入传递', () => {
     const args = dockerRunArgs(config, 'sha256:abc');
     expect(args).toContain('[::1]:8080:80/tcp');

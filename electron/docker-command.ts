@@ -2,49 +2,15 @@ import { isIP } from 'node:net';
 import { z } from 'zod';
 import { shellQuote as quote } from '../src/model';
 import type { DockerRun } from '../src/docker-management';
+import { createDockerRunSchema, dockerAbsolutePath as absolute, dockerName as name, dockerReference as reference, dockerResource as resource } from '../src/docker-run-validation';
 import type { Transport } from './ssh';
 import { dockerFailureReason } from './docker-output';
 
-const string = z.string().max(4096).refine((value) => !value.includes('\0'));
-const name = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/, '名称格式不正确');
 const project = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,62}$/, 'Compose 项目名格式不正确');
-const reference = z.string().max(512).regex(/^[a-zA-Z0-9][a-zA-Z0-9/_.:@-]*$/, '镜像引用格式不正确');
-const resource = z.string().min(1).max(4096).refine((value) => !/[\0\r\n]/.test(value));
-const absolute = string.refine((value) => value.startsWith('/') && !/[\r\n]/.test(value), '请输入服务器绝对路径');
 const yaml = z.string().min(1).max(256 * 1024).refine((value) => !value.includes('\0'));
-const port = z.number().int().min(1).max(65535);
 const platform = z.enum(['', 'linux/amd64', 'linux/arm64']);
 const containerId = z.string().regex(/^[a-f0-9]{64}$/, '容器标识无效');
-const run = z.object({
-  name, image: reference, network: resource,
-  restart: z.enum(['no', 'unless-stopped', 'always', 'on-failure']),
-  ports: z.array(z.object({
-    address: z.string().max(50).refine((value) => value === '' || !!isIP(value), '监听地址必须是 IP 地址'),
-    host: port, container: port, protocol: z.enum(['tcp', 'udp']),
-  })).max(40),
-  env: z.array(z.object({
-    key: z.string().regex(/^[a-zA-Z_][a-zA-Z0-9_]{0,127}$/),
-    value: string.refine((value) => !/[\r\n]/.test(value), '环境变量值须为单行'),
-  })).max(100),
-  mounts: z.array(z.object({
-    type: z.enum(['bind', 'volume']), source: resource, target: absolute, readonly: z.boolean(),
-  })).max(40),
-  args: z.array(string).max(40),
-  cpu: z.number().min(0.01).max(1024).optional(),
-  memory: z.number().int().min(16).max(4194304).optional(),
-}).superRefine((value, ctx) => {
-  const unique = (values: string[], message: string) => {
-    if (new Set(values).size !== values.length) ctx.addIssue({ code: 'custom', message });
-  };
-  unique(value.env.map((entry) => entry.key), '环境变量名称重复');
-  unique(value.mounts.map((entry) => entry.target), '容器挂载路径重复');
-  unique(value.ports.map((entry) => [entry.address, entry.host, entry.protocol].join(':')), '服务器端口映射重复');
-  for (const item of value.mounts) {
-    if (item.type === 'bind' ? !absolute.safeParse(item.source).success : !name.safeParse(item.source).success) {
-      ctx.addIssue({ code: 'custom', message: '挂载须指定服务器绝对路径或有效的数据卷名' });
-    }
-  }
-});
+const run = createDockerRunSchema((value) => isIP(value) !== 0);
 
 export const dockerReadSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('list') }),
