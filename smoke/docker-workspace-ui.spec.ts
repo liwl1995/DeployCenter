@@ -1,5 +1,5 @@
 import { test, expect, _electron as electron } from '@playwright/test';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import ssh2 from 'ssh2';
@@ -338,6 +338,18 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
     await range.selectOption('15m');
     await expect(page.getByText('Filtered fixture', { exact: true })).toBeVisible();
     await expect(page.getByText(/An isolated log line/)).toHaveCount(0);
+    const exportFile = path.join(dir, 'docker-export-fixture.log');
+    await app.evaluate(({ dialog }, file) => {
+      dialog.showSaveDialog = async () => ({ canceled: false, filePath: file });
+    }, exportFile);
+    const logLevel = page.getByRole('combobox', { name: '日志级别' });
+    await logLevel.selectOption('error');
+    await expect(page.getByText('Filtered fixture', { exact: true })).toHaveCount(0);
+    await button('导出已加载日志').press('Enter');
+    await expect(page.locator('.toast')).toContainText('已导出容器日志');
+    expect(await readFile(exportFile, 'utf8')).toBe('2026-12-02T01:02:04.000000000Z Filtered fixture');
+    await logLevel.selectOption('all');
+    await button('关闭提示').click();
     await range.selectOption('');
     await expect(page.getByText(/An isolated log line/)).toBeVisible();
     await expect.poll(() => page.locator('.docker-container-logs').evaluate((console) => {
@@ -496,10 +508,15 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
           const actions = header.querySelector('.docker-jobs-button')!.getBoundingClientRect();
           return select.width >= 100 && select.right < actions.left;
         })).toBe(true);
-        await button('展开 ' + containerName + ' 详情').press('Enter');
-        await expect(drawer.locator('.docker-detail-tags li')).toHaveCount(4);
-        await page.keyboard.press('Escape');
       }
+      await button('展开 ' + containerName + ' 详情').press('Enter');
+      if (theme === 'dark') await expect(drawer.locator('.docker-detail-tags li')).toHaveCount(4);
+      await drawer.getByRole('button', { name: '查看日志', exact: true }).press('Enter');
+      await expect(button('导出已加载日志')).toBeEnabled();
+      await expect(button('导出已加载日志')).toBeInViewport({ ratio: 1 });
+      await button('返回列表').press('Enter');
+      await expect(drawer.getByRole('button', { name: '查看日志', exact: true })).toBeFocused();
+      await page.keyboard.press('Escape');
       await expect(button('运行容器')).toBeInViewport({ ratio: 1 });
       await button('运行容器').press('Enter');
       const form = page.getByRole('dialog', { name: '运行容器' });

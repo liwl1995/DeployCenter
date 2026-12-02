@@ -28,6 +28,7 @@ const api: DesktopAPI = {
   cancelImageBuild: (id) => invoke('image-cancel-build', id),
   dockerRead: (server, secret, request) => invoke('docker-read', server, secret, request),
   dockerCloseLog: (viewId) => invoke('docker-close-log', viewId),
+  dockerExportLoadedLogs: (name, content) => invoke('docker-export-loaded-logs', name, content),
   dockerStart: (server, secret, request, approval) => invoke('docker-start', server, secret, request, approval),
   dockerJobs: () => invoke('docker-jobs'),
   dockerCancel: (id) => invoke('docker-cancel', id),

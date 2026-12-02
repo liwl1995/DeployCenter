@@ -1,6 +1,4 @@
 import { randomUUID } from 'node:crypto';
-import { open, rename, rm } from 'node:fs/promises';
-import path from 'node:path';
 import { finished } from 'node:stream/promises';
 import { z } from 'zod';
 import { shellQuote as q, type Database, type Server, type Target } from '../src/model';
@@ -14,6 +12,7 @@ import {
   type OnlineSearchResult,
 } from '../src/online-logs';
 import { MemoryCredentials } from './native-capabilities';
+import { saveLogFile } from './log-export';
 import type { LogSessions } from './observation';
 import type { DesktopEvent } from '../src/platform';
 import type { Transport } from './ssh';
@@ -365,26 +364,6 @@ export class OnlineLogs {
     this.exporting.get(token)?.abort.abort();
   }
 
-  private async save(
-    file: string,
-    write: (output: Awaited<ReturnType<typeof open>>) => Promise<void>,
-    signal?: AbortSignal,
-  ) {
-    const pending = path.join(path.dirname(file), '.yotoo-log-' + randomUUID() + '.part');
-    const output = await open(pending, 'wx');
-    try {
-      try {
-        await write(output);
-      } finally {
-        await output.close();
-      }
-      signal?.throwIfAborted();
-      await rename(pending, file);
-    } finally {
-      await rm(pending, { force: true }).catch(() => {});
-    }
-  }
-
   async saveLoaded(id: string) {
     const text = this.sessions
       .read(id)
@@ -394,7 +373,7 @@ export class OnlineLogs {
     if (Buffer.byteLength(text) > onlineLogLimit) throw new Error('已加载日志超过 2 MB。');
     const file = await this.chooseFile('已加载应用日志.log');
     if (!file) return false;
-    await this.save(file, async (output) => {
+    await saveLogFile(file, async (output) => {
       await output.writeFile(text, 'utf8');
     });
     return true;
@@ -410,7 +389,7 @@ export class OnlineLogs {
     try {
       const file = await this.chooseFile('完整应用日志.log');
       if (!file || abort.signal.aborted) return false;
-      await this.save(
+      await saveLogFile(
         file,
         async (output) => {
           const channel = await conn.transport.channel(plan.command);

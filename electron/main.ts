@@ -23,6 +23,7 @@ import { spawnSync } from 'node:child_process';
 import { z } from 'zod';
 import { LogSessions, observeTask } from './observation';
 import { OnlineLogs, onlineSearchSchema } from './online-logs';
+import { exportDockerLoadedLogs } from './log-export';
 import { Storage } from './storage';
 import { AppUpdater } from './app-updater';
 import { createUpdateFetch } from './update-network';
@@ -295,14 +296,15 @@ const emit = (event: DesktopEvent) => {
     trayPanel?.refresh();
 };
 const sessions = new LogSessions(emit);
-const onlineLogs = new OnlineLogs(sessions, emit, async (name) => {
+const chooseLogExportFile = async (name: string) => {
   if (!win || win.isDestroyed()) throw new Error('请打开主窗口后下载日志。');
   const result = await dialog.showSaveDialog(win, {
     defaultPath: name,
     filters: [{ name: '日志文件', extensions: ['log', 'txt'] }],
   });
   return result.canceled ? undefined : result.filePath;
-});
+};
+const onlineLogs = new OnlineLogs(sessions, emit, chooseLogExportFile);
 const notified = new Set<string>();
 const finishedTask = (task: import('../src/model').Task, credentials: Record<string, string>) => {
   if (
@@ -1290,6 +1292,7 @@ async function boot() {
     win.webContents.on('render-process-gone', () => dockerManagement.closeLogConnection());
     win.once('closed', () => dockerManagement.closeLogConnection());
     handle('docker-close-log', (value) => dockerManagement.closeLogConnection(z.uuid().parse(value)));
+    handle('docker-export-loaded-logs', (name, content) => exportDockerLoadedLogs(name, content, chooseLogExportFile));
     handle('docker-read', async (serverId, supplied, raw) => {
       const server = getServer(serverId);
       const secret = text(supplied, 8192);

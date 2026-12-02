@@ -91,7 +91,7 @@ function runDetails(config: DockerRun): [string, string][] {
   ];
 }
 
-export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir, serverId, onServer, onCredentialSaved, onOpenServers, onCopy }: {
+export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir, serverId, onServer, onCredentialSaved, onOpenServers, onCopy, onNotify }: {
   api: DesktopAPI;
   db: Database;
   serviceId: string;
@@ -103,6 +103,7 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
   onCredentialSaved: (id: string) => void;
   onOpenServers: () => void;
   onCopy: (value: string) => Promise<void>;
+  onNotify: (message: string) => void;
 }) {
   const id = useId();
   const [page, setPage] = useState<Page>('containers');
@@ -437,7 +438,8 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
   }, [activeJobId, dialog?.kind]);
   const proof = dialog?.kind === 'confirm' && server ? dockerConfirmation(dialog.command, server.name, !!isProduction) : '';
   return (<>
-    {activeLogs && server && <DockerLogWorkspace name={activeLogs.name} server={server.name} request={activeLogs.request} read={read} followLogs={followLogs} onBack={backFromLogs} />}
+    {activeLogs && server && <DockerLogWorkspace name={activeLogs.name} server={server.name} request={activeLogs.request}
+      read={read} followLogs={followLogs} onBack={backFromLogs} onExport={api.dockerExportLoadedLogs} onNotify={onNotify} />}
     <section className="docker-workspace" hidden={!!activeLogs} onKeyDown={(event) => {
       if (event.key === 'Escape' && !event.defaultPrevented && selected && !dialog) {
         event.preventDefault();

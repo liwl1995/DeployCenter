@@ -1896,7 +1896,7 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
             <DockerWorkspace api={desktop} db={db} serviceId={serviceId} saved={saved}
               followLogs={desktopPreferences.followLogs} dataDir={boot?.dataDir || ''}
               serverId={dockerServer} onServer={setDockerServer} onCredentialSaved={markCredentialSaved}
-              onOpenServers={() => setPage('servers')} onCopy={copy} />
+              onOpenServers={() => setPage('servers')} onCopy={copy} onNotify={notify} />
           )}
           {page === 'settings' && (
             <SettingsWorkspace

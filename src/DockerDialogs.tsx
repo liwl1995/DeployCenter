@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, FileText, RefreshCw } from 'lucide-react';
+import { ArrowLeft, Download, FileText, RefreshCw } from 'lucide-react';
 import { AppPageHeader } from './design/shell/AppPageHeader';
 import { Button } from './design/ui/button';
 import { Field, Modal } from './ui';
@@ -113,13 +113,26 @@ export function DockerReadModal({ title, request, read, onClose }: {
 
 const dockerLogWindowLabels: Record<DockerLogWindow, string> = { '15m': '最近 15 分钟', '1h': '最近 1 小时', '24h': '最近 24 小时' };
 
-export function DockerLogWorkspace({ name, server, request, read, followLogs, onBack }: {
+export function DockerLogWorkspace({ name, server, request, read, followLogs, onBack, onExport, onNotify }: {
   name: string; server: string; request: DockerLogRead; read: DockerReadFn; followLogs: boolean; onBack: () => void;
+  onExport: (name: string, content: string) => Promise<boolean>;
+  onNotify: (message: string) => void;
 }) {
   const [poll, setPoll] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [since, setSince] = useState<DockerLogWindow | ''>(request.since || '');
   const query = useMemo(() => ({ ...request, since: since || undefined }), [request, since]);
   const { content, error, pending, reload } = useDockerText(query, read, poll);
+  async function exportLoaded() {
+    setExporting(true);
+    try {
+      if (await onExport(name, content)) onNotify('已导出容器日志');
+    } catch (reason) {
+      onNotify(dockerError(reason));
+    } finally {
+      setExporting(false);
+    }
+  }
   const back = useRef<HTMLButtonElement>(null);
   useEffect(() => { back.current?.focus(); }, []);
   const entries = useMemo(() => (content ? content.replace(/\r?\n$/, '').split(/\r?\n/) : []).map((line, index) => {
@@ -143,6 +156,8 @@ export function DockerLogWorkspace({ name, server, request, read, followLogs, on
             </label>
             <label className="check-row"><input type="checkbox" className="ui-checkbox" checked={poll} onChange={(e) => setPoll(e.target.checked)} />自动刷新</label>
             <Button variant="neutral" size="compact" onClick={reload} disabled={pending}><RefreshCw size={15} />刷新</Button>
+            <Button variant="neutral" size="compact" onClick={() => void exportLoaded()} disabled={!content || exporting}
+              title="导出当前时间范围内已读取的日志，包含本机筛选隐藏的行"><Download size={15} />{exporting ? '正在导出…' : '导出已加载日志'}</Button>
           </div>
         </div>
         {error && <p className="online-log-notice warning" role="alert">{error}</p>}
