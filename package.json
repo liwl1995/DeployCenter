@@ -1,11 +1,13 @@
 {
   "name": "deploy-center",
-  "version": "2.5.1",
+  "version": "2.6.0",
   "private": true,
   "type": "module",
   "scripts": {
     "build": "npm run check:style && node scripts/build.mjs",
     "check:style": "node scripts/check-style.mjs",
+    "check:changelog": "node scripts/changelog.mjs --check",
+    "changelog:release": "node scripts/changelog.mjs --release",
     "test": "vitest run",
     "typecheck": "tsc --noEmit && tsc -p electron/tsconfig.json --noEmit",
     "preview": "node scripts/preview.mjs",
@@ -93,7 +95,9 @@
         "filter": [
           "**/*.md",
           "**/*.txt",
-          "screenshots/*.png"
+          "screenshots/*.png",
+          "!CHANGELOG.md",
+          "!release-notes/**"
         ]
       }
     ],

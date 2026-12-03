@@ -1,10 +1,11 @@
 import { defineConfig } from 'vite';
 import path from 'node:path';
 import react from '@vitejs/plugin-react';
+import { changelogPlugin } from './scripts/changelog.mjs';
 export default defineConfig({
   base: './',
   resolve: { alias: [{ find: /^\.\/demo$/, replacement: path.resolve('src/production-data.ts') }] },
-  plugins: [react()],
+  plugins: [react(), changelogPlugin()],
   define: { __PROTOTYPE__: 'false' },
   build: {
     target: 'chrome140', outDir: 'dist',

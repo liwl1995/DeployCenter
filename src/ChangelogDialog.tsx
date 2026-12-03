@@ -1,15 +1,6 @@
 import { Button } from './design/ui/button';
 import { Modal } from './ui';
-import changelog from '../docs/CHANGELOG.md?raw';
-
-// 每版的首段摘要供应用展示，详细记录留在文档中。
-const releases = [...changelog.matchAll(/^## (v\d+\.\d+\.\d+)\b[^\n]*\n([\s\S]*?)(?=^## |(?![\s\S]))/gm)]
-  .map(([, version, body]) => {
-    const summary = body.split(/^### 更新摘要[ \t\r]*$/m)[1]?.trimStart().split(/\r?\n[ \t]*\r?\n/)[0] ?? '';
-    const changes = [...summary.matchAll(/^- \[(新增|修复|优化|调整)\] (.+)$/gm)]
-      .map(([, category, description]) => ({ category, description }));
-    return { version, changes };
-  });
+import releases from './generated/changelog.json';
 
 export function ChangelogDialog({ onClose }: { onClose: () => void }) {
   return (

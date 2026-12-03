@@ -1,6 +1,7 @@
 node_modules/
 dist/
 dist-electron/
+/src/generated/
 release/
 coverage/
 .test-data/
