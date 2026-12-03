@@ -12,5 +12,5 @@
     "esModuleInterop": true,
     "noEmit": true
   },
-  "include": ["src", "tests", "electron/shell.d.ts"]
+  "include": ["src", "tests", "electron/shell.d.ts", "vite.config.ts", "vitest.config.ts"]
 }

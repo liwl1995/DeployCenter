@@ -1506,9 +1506,12 @@ FunctionEnd
     ${If} $DC_WizardProcess == 0
     ${OrIf} $DC_WizardProcess == ""
       MessageBox MB_OK|MB_ICONEXCLAMATION "部分程序文件仍被占用或无法删除。请关闭占用文件的程序，再重新卸载。" /SD IDOK
+    ${Else}
+      ; 从卸载段退出前明确通知 Electron，避免向导停在进度页。
+      Call un.DC_EndElectronUninstallFailure
     ${EndIf}
     SetErrorLevel 1603
-    Abort
+    Quit
   FunctionEnd
 
   Function un.onUninstSuccess
