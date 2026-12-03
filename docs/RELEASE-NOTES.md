@@ -481,7 +481,7 @@
 
 发布日期：2026-11-04
 
-保留原型 v0.3 的交互与回归测试，生产路径改为 Electron 主进程、受控 preload 与 utilityProcess 引擎。真实执行代码位于 `electron/`；React 仍在 `src/`。旧原型说明（包括逐项 v0.3 变更）保留在 `docs/prototype-v03.md`，不把其中的模拟执行说明当作桌面版能力。
+桌面版沿用 v0.3 原型的交互与回归测试。原型使用浏览器模拟执行，桌面版改用 Electron 主进程、受控 preload 和 utilityProcess 执行部署。部署代码位于 `electron/`，React 界面位于 `src/`。
 
 应用和中文安装器统一使用「YOTOO 部署中心」，图标资源在 `assets/`，安装品牌原生控件在 `installer/custom.nsh`。应用 ID 和用户数据目录保留旧标识，确保改名升级能沿用配置。
 
