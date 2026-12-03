@@ -44,6 +44,7 @@ it.skipIf(process.platform !== 'win32' || !distro)(
     const root = '/tmp/' + prefix;
     const source = prefix + '-source', target = prefix + '-target', container = prefix + '-container';
     const project = prefix + '-compose';
+    const composeVolume = project + '_store', restoredVolume = prefix + '-restored';
     const imageRef = prefix + ':import-fixture';
     const volumeHelperTag = prefix + ':busybox-alias';
     const importId = randomUUID();
@@ -53,6 +54,7 @@ it.skipIf(process.platform !== 'win32' || !distro)(
     await mkdir(path.resolve('.test-data'), { recursive: true });
     const local = await mkdtemp(path.resolve('.test-data/docker-ssh-'));
     const archive = path.join(local, 'fixture-volume.tar.gz');
+    let pickedArchive = archive;
     const imageFile = path.join(local, 'fixture-image.tar');
     let imageBytes = 0;
     const clients = new Set<Connection>();
@@ -115,9 +117,9 @@ it.skipIf(process.platform !== 'win32' || !distro)(
       const server = { ...db.servers[0], id: prefix, name: prefix, host: '127.0.0.1', port: (gateway.address() as AddressInfo).port, auth: 'password' as const };
       db.servers = [server];
       db.targets = [];
-      const manager = new DockerManagement(local, async (_server, credential, signal) => ({
-        credential, transport: createTransport(server, { credential, signal, pins: {}, trust: async () => true }),
-      }), async () => archive, () => undefined);
+      const manager = new DockerManagement(local, async (entry, credential, signal) => ({
+        credential, transport: createTransport(entry, { credential, signal, pins: {}, trust: async () => true }),
+      }), async () => pickedArchive, () => undefined);
       const read = async () => {
         stderr = '';
         const result = await manager.read(db, server, 'docker-fixture', { kind: 'list' }).catch((error: Error) => {
@@ -225,7 +227,7 @@ it.skipIf(process.platform !== 'win32' || !distro)(
       expect(await linux('docker run --rm --network none --mount ' + q('type=volume,source=' + target + ',target=/test,readonly') +
         ' busybox:1.37 sha256sum /test/blob', '核对恢复文件哈希')).toBe(originalHash);
 
-      const yaml = 'services:\n  app:\n    image: busybox:1.37\n    network_mode: none\n    command: ["sleep", "60"]\n';
+      const yaml = 'services:\n  app:\n    image: busybox:1.37\n    network_mode: none\n    command: ["sleep", "600"]\n    volumes: ["store:/fixture"]\nvolumes:\n  store: {}\n';
       await operation({ kind: 'compose-register', name: project, directory: root, yaml });
       const registry = path.join(local, 'docker-management', 'compose.json');
       const validRegistry = await readFile(registry + '.backup', 'utf8');
@@ -233,6 +235,13 @@ it.skipIf(process.platform !== 'win32' || !distro)(
       const preservedRegistry = await manager.restoreComposeRegistration();
       expect(await readFile(path.join(path.dirname(registry), preservedRegistry), 'utf8')).toBe('{damaged');
       expect(await readFile(registry, 'utf8')).toBe(validRegistry);
+      server.user += '-rebound';
+      const pending = await read();
+      expect(pending.resources.compose.some((entry) => entry.id === project)).toBe(false);
+      expect(pending.registrationRebind?.projects).toEqual([{ name: project, files: [root + '/compose.yaml'] }]);
+      await operation({ kind: 'compose-rebind', revision: pending.registrationRebind!.revision }, server.name);
+      expect(await readFile(registry, 'utf8')).not.toBe(validRegistry);
+      expect((await read()).registrationRebind).toBeUndefined();
       const configRead = await manager.read(db, server, 'docker-fixture', { kind: 'compose-config', id: project });
       await expect(manager.read(db, server, 'docker-fixture', { kind: 'compose-file', id: project, index: 0, file: root + '/compose.yaml' }))
         .resolves.toEqual({ kind: 'text', text: yaml });
@@ -240,10 +249,27 @@ it.skipIf(process.platform !== 'win32' || !distro)(
         .resolves.toEqual({ kind: 'services', names: ['app'] });
       expect(configRead).toMatchObject({ kind: 'config', yaml });
       if (configRead.kind !== 'config') throw new Error('应返回 Compose 配置');
-      await operation({ kind: 'compose', id: project, action: 'save', yaml: yaml.replace('60', '90'), revision: configRead.revision });
+      await operation({ kind: 'compose', id: project, action: 'save', yaml: yaml.replace('600', '900'), revision: configRead.revision });
       await operation({ kind: 'compose', id: project, action: 'up' });
       expect(manager.listJobs()[0].lines.some((line) => /已创建|已启动|运行中/.test(line))).toBe(true);
-      expect((await read()).resources.compose.find((entry) => entry.id === project)?.state).toBe('运行中');
+      let inventory = await read();
+      expect(inventory.resources.compose.find((entry) => entry.id === project)?.state).toBe('运行中');
+      expect(inventory.resources.volumes.find((entry) => entry.id === composeVolume)?.composeVolume?.backupBlock).toBeTruthy();
+      const blocked = manager.start(db, server, 'docker-fixture', { kind: 'volume', id: composeVolume, action: 'backup-compose' }, composeVolume);
+      await vi.waitFor(() => expect(manager.listJobs().find((job) => job.id === blocked.id)?.status).toBe('failed'), { timeout: 20_000 });
+      const app = q(project + '-app-1');
+      await linux('docker exec ' + app + ' sh -c ' + q('echo compose-marker > /fixture/value'), '写入 Compose 卷测试数据');
+      await operation({ kind: 'compose', id: project, action: 'stop' });
+      inventory = await read();
+      expect(inventory.resources.volumes.find((entry) => entry.id === composeVolume)?.composeVolume).toEqual({ project });
+      pickedArchive = path.join(local, 'compose-volume.tar.gz');
+      const composeBackup = await operation({ kind: 'volume', id: composeVolume, action: 'backup-compose' }, composeVolume);
+      const copy = await operation({ kind: 'volume', id: composeVolume, action: 'restore-copy', name: restoredVolume }, restoredVolume);
+      expect(copy.volumeTransfer?.bytes).toBe(composeBackup.volumeTransfer?.bytes);
+      for (const volume of [composeVolume, restoredVolume]) {
+        expect(await linux('docker run --rm --network none --mount ' + q('type=volume,source=' + volume + ',target=/test,readonly') +
+          ' busybox:1.37 cat /test/value', '核对 Compose 卷备份前后内容')).toBe('compose-marker');
+      }
       await operation({ kind: 'compose', id: project, action: 'rm' }, project);
       expect((await read()).resources.compose.find((entry) => entry.id === project)?.state).toBe('未创建');
 
@@ -254,7 +280,8 @@ it.skipIf(process.platform !== 'win32' || !distro)(
         await linux('docker compose -f ' + q(root + '/compose.yaml') + ' -p ' + q(project) +
           ' down >/dev/null 2>&1 || true; docker image rm ' + q(imageRef) + ' >/dev/null 2>&1 || true; docker image rm ' + q(volumeHelperTag) +
           ' >/dev/null 2>&1 || true; docker rm -f ' + q(container) + ' >/dev/null 2>&1 || true; docker network rm ' + q(prefix) +
-          ' >/dev/null 2>&1 || true; docker volume rm ' + q(source) + ' ' + q(target) + ' >/dev/null 2>&1 || true; rm -rf -- ' + q(root), '清理隔离资源');
+          ' >/dev/null 2>&1 || true; docker volume rm ' + [source, target, composeVolume, restoredVolume].map(q).join(' ') +
+          ' >/dev/null 2>&1 || true; rm -rf -- ' + q(root), '清理隔离资源');
       } finally {
         await rm(local, { recursive: true, force: true });
       }

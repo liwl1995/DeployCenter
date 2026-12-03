@@ -47,11 +47,14 @@ function titleOf(command: DockerWrite) {
   if (command.kind === 'run') return '运行容器 · ' + command.config.name;
   if (command.kind === 'cleanup') return '清理 Docker 资源';
   if (command.kind === 'compose-register') return (command.yaml ? '导入' : '关联') + ' Compose 项目 · ' + command.name;
+  if (command.kind === 'compose-rebind') return '沿用 Compose 登记';
   if (command.kind === 'image-pull') return '拉取镜像 · ' + command.name;
   if (command.kind === 'image' && command.action === 'save') return '导出镜像 · ' + command.id;
   if (command.kind === 'image' && command.action === 'untag') return '移除镜像标签 · ' + command.id;
   if (command.kind === 'network-create') return '创建网络 · ' + command.name;
   if (command.kind === 'volume-create') return '创建数据卷 · ' + command.name;
+  if (command.kind === 'volume' && command.action === 'backup-compose') return '备份 Compose 数据卷';
+  if (command.kind === 'volume' && command.action === 'restore-copy') return '恢复到新数据卷 · ' + command.name;
   return operationNames[command.action] + { container: '容器', image: '镜像', compose: ' Compose 项目', network: '网络', volume: '数据卷' }[command.kind];
 }
 
@@ -285,6 +288,35 @@ export class DockerManagement {
   private key(server: Server) {
     return JSON.stringify([server.id, server.host, server.port, server.user, server.auth, server.alias, server.sshConfigFile]);
   }
+  private rebindPlan(registered: Record<string, ComposeProject[]>, server: Server, discovered: Map<string, ComposeProject>) {
+    const current = this.key(server);
+    const previous = Object.keys(registered).filter((key) => {
+      if (key === current) return false;
+      try {
+        const parts: unknown = JSON.parse(key);
+        return Array.isArray(parts) && parts[0] === server.id;
+      } catch { return false; }
+    }).sort();
+    const projects = new Map<string, ComposeProject>();
+    let conflict = false;
+    for (const key of previous) for (const entry of registered[key]) {
+      const siblings = [projects.get(entry.name), discovered.get(entry.name)];
+      if (siblings.some((existing) => existing?.files.length && (
+        JSON.stringify(existing.files) !== JSON.stringify(entry.files) ||
+        (existing.directory && entry.directory && existing.directory !== entry.directory)
+      ))) conflict = true;
+      projects.set(entry.name, entry);
+    }
+    const revision = createHash('sha256').update(JSON.stringify([current, registered[current] || [],
+      previous.map((key) => [key, registered[key]])])).digest('hex');
+    return { revision, previous, projects: [...projects.values()], conflict };
+  }
+  private async saveRegistrations(entries: Record<string, ComposeProject[]>, verify?: () => Promise<void>) {
+    await mkdir(plainPath(path.dirname(this.file)), { recursive: true });
+    const content = JSON.stringify(entries, null, 2);
+    await this.writeRegistration(this.file, content, verify);
+    await this.writeRegistration(this.registrationBackup, content);
+  }
   private async registrations(): Promise<Record<string, ComposeProject[]>> {
     try {
       return this.parseRegistration(await readFile(plainPath(this.file)));
@@ -347,6 +379,13 @@ export class DockerManagement {
     if (warning) {
       inventory.snapshot.registrationWarning = warning;
       inventory.snapshot.registrationCanRestore = await this.verifiedRegistrationBackup().then(() => true, () => false);
+    }
+    if (registered && mode === 'list') {
+      const plan = this.rebindPlan(registered, server, inventory.projects);
+      if (plan.conflict) inventory.snapshot.registrationRebindWarning = '保留了旧 Compose 登记，但存在同名项目使用不同配置文件。请核对服务器项目路径。';
+      else if (plan.projects.length) inventory.snapshot.registrationRebind = {
+        revision: plan.revision, projects: plan.projects.map(({ name, files }) => ({ name, files })),
+      };
     }
     return inventory;
   }
@@ -441,10 +480,10 @@ export class DockerManagement {
         const tab = { container: 'containers', image: 'images', compose: 'compose', network: 'networks', volume: 'volumes' } as const;
         job.target = inventory.snapshot.resources[tab[command.kind]].find((row) => row.id === command.id)?.name || job.target;
       }
-      const perform = await this.prepare(transport, server, inventory, command, job, secret);
+      const perform = await this.prepare(transport, db, server, inventory, command, job, secret);
       job.abort.signal.throwIfAborted();
       job.canCancel = false;
-      job.lines.push('资源核对通过，正在执行远端操作');
+      job.lines.push(command.kind === 'compose-rebind' ? '配置核对通过，正在更新本机 Compose 登记' : '资源核对通过，正在执行远端操作');
       this.saveJob(job, { supplied, active: secret });
       await perform();
       job.status = 'done';
@@ -508,7 +547,7 @@ export class DockerManagement {
     // 使用用户确认的标签或无标签镜像 ID，禁止强制删除或连带清理父镜像。
     await runWrite(t, ['image', 'rm', '--no-prune', '--', row.id]);
   }
-  private async prepare(t: Transport, server: Server, state: Inventory, command: DockerWrite, job: Job, credential: string): Promise<() => Promise<unknown>> {
+  private async prepare(t: Transport, db: Database, server: Server, state: Inventory, command: DockerWrite, job: Job, credential: string): Promise<() => Promise<unknown>> {
     switch (command.kind) {
       case 'run': {
         const config = command.config;
@@ -575,10 +614,30 @@ export class DockerManagement {
           if (command.yaml !== undefined) await putComposeFile(t, project, command.yaml);
           const key = this.key(server);
           entries[key] = [...(entries[key] || []), project];
-          await mkdir(plainPath(path.dirname(this.file)), { recursive: true });
-          const content = JSON.stringify(entries, null, 2);
-          await this.writeRegistration(this.file, content);
-          await this.writeRegistration(this.registrationBackup, content);
+          await this.saveRegistrations(entries);
+        };
+      }
+      case 'compose-rebind': {
+        const entries = await this.registrations();
+        const original = JSON.stringify(entries);
+        const plan = this.rebindPlan(entries, server, state.projects);
+        if (!plan.projects.length || plan.conflict || plan.revision !== command.revision)
+          throw new DockerExit('Compose 登记或项目路径已变化，请刷新并重新核对。');
+        if (!state.snapshot.compose) throw new DockerExit('服务器未检测到 Docker Compose V2。');
+        for (const project of plan.projects) {
+          try { await validateCompose(t, project, state.targets); }
+          catch { throw new DockerExit('无法校验项目 ' + project.name + '，请核对配置文件路径和内容。'); }
+        }
+        return async () => {
+          const key = this.key(server);
+          const merged = new Map(plan.projects.map((project) => [project.name, project]));
+          for (const project of entries[key] || []) merged.set(project.name, project);
+          entries[key] = [...merged.values()];
+          for (const previous of plan.previous) delete entries[previous];
+          await this.saveRegistrations(entries, async () => {
+            if (JSON.stringify(await this.registrations()) !== original)
+              throw new DockerExit('本机 Compose 登记已变化，请刷新后重试。');
+          });
         };
       }
       case 'compose': {
@@ -612,20 +671,54 @@ export class DockerManagement {
         return () => runWrite(t, ['volume', 'create', '--driver', 'local', '--', command.name]);
       case 'volume': {
         const row = this.row(state, 'volumes', command.id);
-        if (!row.removable) throw new Error('请先解除容器引用，并确认数据卷由 Docker 管理页维护');
+        const composeBackup = command.action === 'backup-compose';
+        const restoreCopy = command.action === 'restore-copy';
+        const project = row.composeVolume?.project;
+        if (composeBackup || restoreCopy) {
+          if (!project) throw new DockerExit('当前卷不属于可识别的 Compose 项目，请刷新列表。');
+          if (composeBackup && row.composeVolume?.backupBlock) throw new DockerExit(row.composeVolume.backupBlock);
+        } else if (!row.removable) throw new Error('请先解除容器引用，并确认数据卷由 Docker 管理页维护');
         if (command.action === 'rm') return () => runWrite(t, this.remove(state, 'volumes', row.id));
         if (row.state !== 'local') throw new Error('仅支持本地驱动数据卷的备份与恢复');
         const helper = state.snapshot.resources.images.find((item) => item.id === 'busybox:1.37');
         if (!helper) throw new Error('请先在镜像页拉取 busybox:1.37');
-        const backup = command.action === 'backup';
+        const backup = command.action === 'backup' || composeBackup;
+        const target = restoreCopy ? command.name : row.id;
+        if (!target || (restoreCopy && target === row.id)) throw new DockerExit('请选择不同于原卷的新数据卷名称。');
+        if (restoreCopy) this.ensureName(state, 'volumes', target);
         const file = await this.pick(backup ? 'backup-volume' : 'restore-volume', row.name);
         if (!file) { job.abort.abort(); throw job.abort.signal.reason; }
-        const mount = 'type=volume,source=' + row.id + ',target=/data,volume-nocopy' + (backup ? ',readonly' : '');
+        const targetLabel = credential ? target.split(credential).join('••••••') : target;
+        const mount = 'type=volume,source=' + target + ',target=/data,volume-nocopy' + (backup ? ',readonly' : '');
         const args = ['run', '--rm', '--pull=never', '--network=none', '--read-only', '--security-opt=no-new-privileges',
           '--mount', mount, ...(backup ? [] : ['--interactive']), '--', helper.facts[0][1]];
         const report = (progress: DockerVolumeTransfer) => { job.volumeTransfer = progress; };
-        return backup ? () => transfer(t, [...args, 'tar', '-C', '/data', '-czf', '-', '.'], { output: file }, report)
-          : () => transfer(t, [...args, 'sh', '-c', 'test -z "$(ls -A /data)" && tar -C /data -xzf -'], { input: file }, report);
+        return async () => {
+          const verifySource = async () => {
+            const refreshed = await this.inventory(t, db, server);
+            const volume = this.row(refreshed, 'volumes', row.id);
+            if (volume.composeVolume?.project !== project) throw new DockerExit('数据卷或所属项目已变化，请刷新后重试。');
+            if (volume.composeVolume?.backupBlock) throw new DockerExit(volume.composeVolume.backupBlock);
+            await verifyLocalVolume(t, row.id, 'com.docker.compose.project', project!);
+          };
+          if (composeBackup) await verifySource();
+          if (restoreCopy) {
+            const refreshed = await this.inventory(t, db, server);
+            this.ensureName(refreshed, 'volumes', target);
+            // Docker 对已有同名卷可能返回成功。用任务标签验证目标由本次创建。
+            const marker = 'com.yotoo.deploy-center.restore';
+            await runWrite(t, ['volume', 'create', '--driver', 'local', '--label', marker + '=' + job.id, '--', target]);
+            await verifyLocalVolume(t, target, marker, job.id);
+            const created = this.row(await this.inventory(t, db, server), 'volumes', target);
+            if (!created.removable) throw new DockerExit('新数据卷已经被引用或已由 Compose 管理，请核实后重试。');
+            job.lines.push('已创建独立卷 ' + targetLabel + '。上传中断时请核实该卷的内容。');
+          }
+          // Docker 挂载时可能自动创建缺失的同名空卷，确认原卷仍在后再发布备份文件。
+          if (backup) await transfer(t, [...args, 'tar', '-C', '/data', '-czf', '-', '.'], { output: file }, report,
+            composeBackup ? verifySource : undefined);
+          else await transfer(t, [...args, 'sh', '-c', 'test -z "$(ls -A /data)" && tar -C /data -xzf -'], { input: file }, report);
+          if (restoreCopy) job.lines.push('新数据卷 ' + targetLabel + ' 已恢复，请核实内容后再切换 Compose 配置。');
+        };
       }
       case 'cleanup': {
         const unique = new Map(command.entries.map((entry) => [entry.tab + ':' + entry.id, entry]));
@@ -677,9 +770,20 @@ export class DockerManagement {
   }
 }
 
+async function verifyLocalVolume(transport: Transport, name: string, label: string, value: string) {
+  const { stdout } = await dockerExec(transport, ['volume', 'inspect', '--format', '{{json .}}', '--', name],
+    { message: '无法复核数据卷属性' });
+  const spec = z.object({ Name: z.string(), Driver: z.string(), Scope: z.string(),
+    Labels: z.record(z.string(), z.string()).nullable(), Options: z.record(z.string(), z.string()).nullable() })
+    .parse(JSON.parse(stdout));
+  if (spec.Name !== name || spec.Driver !== 'local' || spec.Scope !== 'local' || Object.keys(spec.Options || {}).length ||
+      spec.Labels?.[label] !== value) throw new DockerExit('仅支持普通本地数据卷，或数据卷的归属已变化。');
+}
+
 type TransferFile = { input: string } | { output: string };
 
-async function transfer(transport: Transport, args: string[], file: TransferFile, report?: (progress: DockerVolumeTransfer) => void) {
+async function transfer(transport: Transport, args: string[], file: TransferFile, report?: (progress: DockerVolumeTransfer) => void,
+  verify?: () => Promise<void>) {
   const output = 'output' in file ? file.output : undefined;
   const input = 'input' in file ? await open(file.input, 'r').catch(() => { throw new DockerExit('无法打开本机备份文件。'); }) : undefined;
   try {
@@ -729,6 +833,7 @@ async function transfer(transport: Transport, args: string[], file: TransferFile
       })]);
       clearTimeout(timer);
       if (code) throw new Error(input ? '恢复没有完成，请核实数据卷状态。恢复要求目标卷为空。' : '远端导出没有完成。');
+      await verify?.();
       if (temporary) await rename(temporary, output!);
     } catch (reason) {
       if (stalled && report) throw new Error(input

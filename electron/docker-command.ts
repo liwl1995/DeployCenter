@@ -36,6 +36,7 @@ export const dockerWriteSchema = z.discriminatedUnion('kind', [
     name: reference.optional(), imageId: z.string().regex(dockerImageIdPattern).optional() })
     .refine(({ action, imageId }) => (action !== 'rm' && action !== 'untag') || !!imageId, '请刷新镜像列表后重新核对镜像。'),
   z.object({ kind: z.literal('compose-register'), name: project, directory: absolute, yaml: yaml.optional() }),
+  z.object({ kind: z.literal('compose-rebind'), revision: z.string().regex(/^[a-f0-9]{64}$/) }),
   z.object({ kind: z.literal('compose'), id: project, action: z.enum(['save', 'pull', 'up', 'start', 'stop', 'restart', 'rm']),
     yaml: yaml.optional(), revision: z.string().regex(/^[a-f0-9]{64}$/).optional() }),
   z.object({ kind: z.literal('network-create'), name, subnet: z.string().max(64).refine((value) => {
@@ -45,7 +46,8 @@ export const dockerWriteSchema = z.discriminatedUnion('kind', [
   }, '子网须为 CIDR 格式').optional() }),
   z.object({ kind: z.literal('network'), id: resource, action: z.enum(['rm', 'connect', 'disconnect']), container: containerId.optional() }),
   z.object({ kind: z.literal('volume-create'), name }),
-  z.object({ kind: z.literal('volume'), id: name, action: z.enum(['rm', 'backup', 'restore']) }),
+  z.object({ kind: z.literal('volume'), id: name, action: z.enum(['rm', 'backup', 'restore', 'backup-compose', 'restore-copy']),
+    name: name.optional() }).refine(({ action, id, name }) => action !== 'restore-copy' || (!!name && name !== id), '请输入不同于原卷的新数据卷名称。'),
   z.object({ kind: z.literal('cleanup'), entries: z.array(z.object({ tab: z.enum(['containers', 'images', 'networks']), id: resource })).min(1).max(100) }),
 ]);
 

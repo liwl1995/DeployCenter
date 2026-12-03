@@ -420,6 +420,22 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
         command('删除网络', { kind: 'network', action: 'rm', id: row.id }, locked || !row.removable,
           { destructive: true, reason: !row.removable ? '请先断开此网络上的容器。' : undefined })];
     }
+    const composeVolume = row.composeVolume;
+    if (composeVolume) {
+      const transferReason = row.state !== 'local' ? '仅支持本地驱动的数据卷。'
+        : !hasVolumeHelper ? '请先在镜像页拉取 busybox:1.37。' : undefined;
+      const backupReason = composeVolume.backupBlock || transferReason || lockReason;
+      return [
+        label('备份到本机', () => confirm('确认备份 Compose 数据卷', { kind: 'volume', action: 'backup-compose', id: row.id },
+          [['数据卷', row.name], ['Compose 项目', composeVolume.project]],
+          '请确认引用此卷的容器和外部写入方均已停止。备份将以只读方式访问原卷。'), !!backupReason, backupReason),
+        label('恢复到新数据卷', () => form('恢复到新数据卷', [{ name: 'name', label: '新数据卷名称', placeholder: row.name + '-restored' }],
+          (values) => ({ kind: 'volume', id: row.id, action: 'restore-copy', name: values.name.trim() }),
+          '将备份写入新建的独立空卷。核实恢复内容后，再手动切换 Compose 配置。'),
+          locked || !hasVolumeHelper, !hasVolumeHelper ? '请先在镜像页拉取 busybox:1.37。' : lockReason),
+        command('删除数据卷', { kind: 'volume', action: 'rm', id: row.id }, true, { destructive: true }),
+      ];
+    }
     const volumeReference = row.members?.length ? '请先移除引用此卷的容器。' : undefined;
     const canTransferVolume = row.removable && row.state === 'local' && hasVolumeHelper;
     const transferReason = volumeReference || (row.state !== 'local' ? '仅支持本地驱动的数据卷。'
@@ -545,6 +561,16 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
               <span>{snapshot.registrationWarning}{!snapshot.registrationCanRestore && ' 未找到可用备份，请检查数据目录中的原文件。'}</span>
               {snapshot.registrationCanRestore && <Button variant="neutral" size="compact" disabled={working || busy}
                 onClick={() => open({ kind: 'restore-compose' })}>恢复 Compose 登记</Button>}
+            </div>}
+            {snapshot.registrationRebindWarning && <div className="warning" role="alert">{snapshot.registrationRebindWarning}</div>}
+            {snapshot.registrationRebind && <div className="warning row spread wrap">
+              <span>服务器连接信息已变更，原 Compose 登记待确认。</span>
+              <Button variant="neutral" size="compact" disabled={locked} onClick={() => {
+                const rebind = snapshot.registrationRebind!;
+                confirm('沿用 Compose 登记', { kind: 'compose-rebind', revision: rebind.revision },
+                  rebind.projects.map(({ name, files }) => [name, files.join('、')]),
+                  '请确认当前连接对应原项目。校验配置路径通过后，将更新本机登记。');
+              }}>沿用 Compose 登记</Button>
             </div>}
             <div className="row spread wrap docker-toolbar">
               <div className="row wrap">
@@ -723,7 +749,8 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
           const details = dialog.fields.filter((field) => !field.yaml).map((field): [string, string] => [
             field.label, field.options?.find((option) => option.value === values[field.name])?.label || values[field.name],
           ]);
-          confirm('确认' + dialog.title, command, details, dialog.note, command.kind === 'compose-register' ? { ...dialog, draft: values } : undefined);
+          const canReturn = command.kind === 'compose-register' || (command.kind === 'volume' && command.action === 'restore-copy');
+          confirm('确认' + dialog.title, command, details, dialog.note, canReturn ? { ...dialog, draft: values } : undefined);
         }} />}
       {dialog?.kind === 'confirm' && server && <Modal title={dialog.title} wide={dialog.command.kind === 'run' || !!configDiff} onClose={dismissConfirmation} closeDisabled={working} footer={<>
         <Button variant="neutral" onClick={() => dialog.command.kind === 'run' ? startForm(dialog.command.config) : dismissConfirmation()} disabled={working}>

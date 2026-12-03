@@ -409,6 +409,42 @@ describe('容器管理命令', () => {
     },
   );
 
+  it('服务器连接变更时保留 Compose 登记，并拦截与远端同名不同路径的项目', async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'deploy-docker-rebind-'));
+    const db = seed();
+    db.targets = [];
+    const server = db.servers[0];
+    let discovered = '[]';
+    const exec = vi.fn(async (command: string) => ({ code: 0, stderr: '',
+      stdout: command === 'docker compose version --short' ? '2.32.4'
+        : command === 'docker compose ls --all --format json' ? discovered : '',
+    }));
+    const transport = { connect: vi.fn(), exec, close: vi.fn() } as unknown as Transport;
+    const manager = new DockerManagement(dir, async () => ({ transport }), async () => undefined, () => undefined);
+    try {
+      const registrationDir = path.join(dir, 'docker-management');
+      const file = path.join(registrationDir, 'compose.json');
+      const project = { name: 'fixture', files: ['/srv/old/compose.yaml'] };
+      const legacy = JSON.stringify({ [JSON.stringify([server.id, 'old-host', 2222, 'old-user', 'password'])]: [project] });
+      await mkdir(registrationDir);
+      await writeFile(file, legacy);
+      const result = await manager.read(db, server, '', { kind: 'list' });
+      expect(result).toMatchObject({ kind: 'list', snapshot: { registrationRebind: { projects: [project] }, resources: { compose: [] } } });
+      if (result.kind !== 'list' || !result.snapshot.registrationRebind) throw new Error('应发现旧登记');
+      const command = { kind: 'compose-rebind' as const, revision: result.snapshot.registrationRebind.revision };
+      expect(() => manager.start(db, server, '', command, '')).toThrow('确认内容不匹配');
+      discovered = '[{"Name":"fixture","ConfigFiles":"/srv/new/compose.yaml"}]';
+      const job = manager.start(db, server, '', command, server.name);
+      await vi.waitFor(() => expect(manager.listJobs().find((entry) => entry.id === job.id)?.status).toBe('failed'));
+      await expect(manager.read(db, server, '', { kind: 'list' })).resolves.toMatchObject({
+        snapshot: { registrationRebindWarning: expect.stringContaining('不同配置文件') },
+      });
+      expect(await readFile(file, 'utf8')).toBe(legacy);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it('只读预览仅接受重新发现的 Compose 文件及其顺序', async () => {
     const db = seed();
     const exec = vi.fn(async (command: string) => ({

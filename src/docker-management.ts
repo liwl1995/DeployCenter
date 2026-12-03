@@ -28,6 +28,7 @@ export type DockerRow = {
   removable?: boolean;
   imageTagCount?: number;
   members?: string[];
+  composeVolume?: { project: string; backupBlock?: string };
   containerCounts?: { running: number; total: number };
   project?: string;
   service?: string;
@@ -44,6 +45,8 @@ export type DockerSnapshot = {
   production: boolean;
   registrationWarning?: string;
   registrationCanRestore?: boolean;
+  registrationRebind?: { revision: string; projects: { name: string; files: string[] }[] };
+  registrationRebindWarning?: string;
   resources: Record<DockerTab, DockerRow[]>;
 };
 
@@ -66,11 +69,12 @@ export type DockerWrite =
   | { kind: 'image-pull'; name: string; platform: string }
   | { kind: 'image'; id: string; action: 'rm' | 'untag' | 'tag' | 'push' | 'save'; name?: string; imageId?: string }
   | { kind: 'compose-register'; name: string; directory: string; yaml?: string }
+  | { kind: 'compose-rebind'; revision: string }
   | { kind: 'compose'; id: string; action: 'save' | 'pull' | 'up' | 'start' | 'stop' | 'restart' | 'rm'; yaml?: string; revision?: string }
   | { kind: 'network-create'; name: string; subnet?: string }
   | { kind: 'network'; id: string; action: 'rm' | 'connect' | 'disconnect'; container?: string }
   | { kind: 'volume-create'; name: string }
-  | { kind: 'volume'; id: string; action: 'rm' | 'backup' | 'restore' }
+  | { kind: 'volume'; id: string; action: 'rm' | 'backup' | 'restore' | 'backup-compose' | 'restore-copy'; name?: string }
   | { kind: 'cleanup'; entries: { tab: 'containers' | 'images' | 'networks'; id: string }[] };
 
 export const dockerLogWindows = ['15m', '1h', '24h'] as const;
@@ -119,8 +123,10 @@ export const dockerJobLimit = 80;
 
 /** 正式服务器及不可逆操作要求明确核对对象。 */
 export function dockerConfirmation(command: DockerWrite, server: string, production: boolean) {
+  if (command.kind === 'volume' && command.action === 'restore-copy') return command.name || command.id;
+  if (command.kind === 'volume' && command.action === 'backup-compose') return command.id;
   if (command.kind === 'volume' && ['rm', 'restore'].includes(command.action)) return command.id;
   if (command.kind === 'compose' && command.action === 'rm') return command.id;
-  if (production || command.kind === 'cleanup') return server;
+  if (production || command.kind === 'cleanup' || command.kind === 'compose-rebind') return server;
   return '';
 }

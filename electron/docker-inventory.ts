@@ -212,10 +212,17 @@ export async function readDockerSnapshot(transport: Transport, db: Database, ser
     const consumers = containers.filter((item) => item.Mounts?.some((mount) => mount.Type === 'volume' && mount.Name === volume.Name));
     const members = consumers.map((item) => item.Id);
     const names = consumers.map(containerName);
-    const owned = volume.Labels?.includes('com.docker.compose.project=') === true;
+    const project = volume.Labels?.split(',').find((entry) => entry.startsWith('com.docker.compose.project='))?.split('=')[1];
+    const owned = !!project || volume.Labels?.includes('com.docker.compose.project=') === true;
+    const composeVolume = project && isComposeProject(project) ? {
+      project, backupBlock: consumers.some((item) => label(item, 'project') !== project)
+        ? '其他项目或独立容器也在引用此卷。'
+        : consumers.some((item) => !['created', 'exited'].includes(item.State?.Status || ''))
+          ? '请先停止所有引用此卷的 Compose 容器。' : undefined,
+    } : undefined;
     return {
       id: volume.Name, name: volume.Name, createdAt: volumeDates.get(volume.Name), state: volume.Driver, columns: [members.length ? '使用中' : '未使用', volume.Scope || '—'],
-      removable: !owned && !members.length, protected: owned ? '由 Compose 项目管理' : undefined, members,
+      removable: !owned && !members.length, protected: owned ? '由 Compose 项目管理' : undefined, members, composeVolume,
       lists: [{ label: '引用容器', values: names }],
       facts: [['驱动', volume.Driver], ['引用容器', names.join('、') || '—']],
     };

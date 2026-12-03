@@ -209,7 +209,8 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
             members: ['container-1'], facts: [['子网', '192.168.128.0/24']] },
         ],
         volumes: [
-          { id: 'data', name: 'data', state: 'local', columns: ['未使用', 'local'], protected: '由 Compose 项目管理', facts: [] },
+          { id: 'data', name: 'data', state: 'local', columns: ['未使用', 'local'], protected: '由 Compose 项目管理', facts: [],
+            composeVolume: { project: 'fixture-stack', backupBlock: '请先停止所有引用此卷的 Compose 容器。' } },
           { id: 'c'.repeat(64), name: 'c'.repeat(64), state: 'local', columns: ['未使用', 'local'], removable: true, facts: [] },
           { id: 'volume-used', name: 'volume-used', state: 'local', columns: ['使用中', 'local'], members: ['container-1'],
             lists: [{ label: '引用容器', values: ['fixture-container-1'] }], facts: [] },
@@ -609,7 +610,10 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
     await expect(page.getByRole('button', { name: '展开 volume-used 详情' })).toHaveCount(0);
     await expect(page.getByText('Compose 管理', { exact: true })).toBeVisible();
     await button('展开 data 详情').click();
-    await expect(page.getByRole('complementary', { name: 'data' })).toBeVisible();
+    const composeVolumeDrawer = page.getByRole('complementary', { name: 'data' });
+    await expect(composeVolumeDrawer).toBeVisible();
+    await expect(composeVolumeDrawer.getByRole('button', { name: '备份到本机' })).toBeDisabled();
+    await expect(composeVolumeDrawer.getByText('请先停止所有引用此卷的 Compose 容器。')).toBeVisible();
     await button('关闭资源详情').click();
     await button('展开 cccccccccccc… 详情').click();
     const volumeDrawer = page.getByRole('complementary', { name: 'cccccccccccc…' });
@@ -840,6 +844,36 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
         await page.screenshot({ path: info.outputPath('container-task-log.png') });
       }
     }
+    await page.keyboard.press('Escape');
+    await app.evaluate(({ ipcMain }, fixture) => {
+      fixture.registrationRebind = { revision: 'd'.repeat(64), projects: [{ name: 'fixture-stack', files: ['/srv/compose.yaml'] }] };
+      fixture.resources.images.push({ id: 'busybox:1.37', name: 'busybox:1.37', state: '未使用', columns: [],
+        facts: [['镜像 ID', 'sha256:' + 'e'.repeat(64)]] });
+      fixture.resources.volumes[0].composeVolume = { project: 'fixture-stack' };
+      ipcMain.removeHandler('deploy:docker-read');
+      ipcMain.handle('deploy:docker-read', () => ({ kind: 'list', snapshot: fixture }));
+    }, snapshot);
+    await button('刷新').click();
+    await button('沿用 Compose 登记').click();
+    const rebind = page.getByRole('dialog', { name: '沿用 Compose 登记' });
+    await expect(rebind.getByText('/srv/compose.yaml')).toBeVisible();
+    await expect(rebind.getByRole('button', { name: '确认执行' })).toBeDisabled();
+    await rebind.getByLabel('输入 Docker 验收服务器 确认').fill('Docker 验收服务器');
+    await expect(rebind.getByRole('button', { name: '确认执行' })).toBeEnabled();
+    await page.keyboard.press('Escape');
+    await tab('数据卷').click();
+    await button('展开 data 详情').click();
+    await expect(composeVolumeDrawer.getByRole('button', { name: '备份到本机' })).toBeEnabled();
+    await composeVolumeDrawer.getByRole('button', { name: '更多操作' }).click();
+    await page.getByRole('menuitem', { name: '恢复到新数据卷' }).click();
+    const restoreForm = page.getByRole('dialog', { name: '恢复到新数据卷', exact: true });
+    await restoreForm.getByLabel('新数据卷名称').fill('data-restored');
+    await restoreForm.getByRole('button', { name: '下一步' }).click();
+    const restoreReview = page.getByRole('dialog', { name: '确认恢复到新数据卷' });
+    await expect(restoreReview.getByLabel('输入 data-restored 确认')).toBeVisible();
+    await restoreReview.getByRole('button', { name: '返回编辑' }).click();
+    await expect(restoreForm.getByLabel('新数据卷名称')).toHaveValue('data-restored');
+    await page.keyboard.press('Escape');
     await page.keyboard.press('Escape');
     const setRestoreProgress = async (finishedSending: boolean) => app.evaluate(({ BrowserWindow, ipcMain }, sent) => {
       const window = BrowserWindow.getAllWindows()[0];
