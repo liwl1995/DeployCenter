@@ -45,6 +45,7 @@ it.skipIf(process.platform !== 'win32' || !distro)(
     const source = prefix + '-source', target = prefix + '-target', container = prefix + '-container';
     const project = prefix + '-compose';
     const imageRef = prefix + ':import-fixture';
+    const volumeHelperTag = prefix + ':busybox-alias';
     const importId = randomUUID();
     const remoteDirectory = root + '/.deploy-center/image-imports';
     const uploadPath = remoteDirectory + '/' + importId + '/image.tar';
@@ -187,6 +188,12 @@ it.skipIf(process.platform !== 'win32' || !distro)(
       const snapshot = await read();
       const row = snapshot.resources.containers.find((entry) => entry.name === container)!;
       expect(row).toMatchObject({ running: true, protected: undefined, startedAt: expect.any(String), exitCode: 0 });
+      await linux('docker image tag busybox:1.37 ' + q(volumeHelperTag), '为运行中的镜像添加验收标签');
+      const helperId = await linux('docker image inspect --format ' + q('{{.Id}}') + ' busybox:1.37', '读取镜像 ID');
+      await operation({ kind: 'image', action: 'untag', id: volumeHelperTag, imageId: helperId });
+      expect(await linux('docker image inspect --format ' + q('{{.Id}}') + ' busybox:1.37', '验证保留原镜像标签')).toBe(helperId);
+      expect(await linux('docker inspect --format ' + q('{{.State.Running}}') + ' ' + q(container), '验证容器仍在运行')).toBe('true');
+      await linux('! docker image inspect ' + q(volumeHelperTag) + ' >/dev/null 2>&1', '验证仅移除指定标签');
       expect(snapshot.resources.volumes.find((entry) => entry.name === source)).toMatchObject({
         createdAt: expect.any(String), members: [row.id], removable: false, columns: ['使用中', 'local'],
         lists: [{ label: '引用容器', values: [container] }],
@@ -245,7 +252,8 @@ it.skipIf(process.platform !== 'win32' || !distro)(
       gateway.close();
       try {
         await linux('docker compose -f ' + q(root + '/compose.yaml') + ' -p ' + q(project) +
-          ' down >/dev/null 2>&1 || true; docker image rm ' + q(imageRef) + ' >/dev/null 2>&1 || true; docker rm -f ' + q(container) + ' >/dev/null 2>&1 || true; docker network rm ' + q(prefix) +
+          ' down >/dev/null 2>&1 || true; docker image rm ' + q(imageRef) + ' >/dev/null 2>&1 || true; docker image rm ' + q(volumeHelperTag) +
+          ' >/dev/null 2>&1 || true; docker rm -f ' + q(container) + ' >/dev/null 2>&1 || true; docker network rm ' + q(prefix) +
           ' >/dev/null 2>&1 || true; docker volume rm ' + q(source) + ' ' + q(target) + ' >/dev/null 2>&1 || true; rm -rf -- ' + q(root), '清理隔离资源');
       } finally {
         await rm(local, { recursive: true, force: true });

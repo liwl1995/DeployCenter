@@ -188,7 +188,10 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
         }))],
         images: [{
           id: 'nginx:alpine', name: 'nginx:alpine', state: '使用中', columns: ['28 MB', 'sha256:fixture'],
-          facts: [['镜像 ID', imageId]], lists: [{ label: '引用容器', values: [containerName] }],
+          imageTagCount: 2, facts: [['镜像 ID', imageId]], lists: [{ label: '引用容器', values: [containerName] }],
+        }, {
+          id: 'nginx:keep', name: 'nginx:keep', state: '使用中', columns: ['28 MB', 'sha256:fixture'],
+          imageTagCount: 2, facts: [['镜像 ID', imageId]], lists: [{ label: '引用容器', values: [containerName] }],
         }, {
           id: 'fixture-cache:keep', name: 'fixture-cache:keep', state: '未使用', removable: true, columns: ['1 MB', ''], facts: [['镜像 ID', 'sha256:' + 'd'.repeat(64)]],
         }, {
@@ -472,7 +475,7 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
     await tab('容器').press('ArrowRight');
     await expect(tab('镜像')).toBeFocused();
     const imageTable = page.getByRole('table', { name: '镜像列表' });
-    await expect(imageTable.getByText('bbbbbbbbbbbb…', { exact: true })).toBeVisible();
+    await expect(imageTable.getByText('bbbbbbbbbbbb…', { exact: true })).toHaveCount(2);
     await expect(button('运行容器 · nginx:alpine')).toHaveCount(0);
     await button('展开 nginx:alpine 详情').click();
     const detail = page.getByRole('complementary', { name: 'nginx:alpine' });
@@ -485,8 +488,12 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
     await expect(imageRunForm.getByRole('combobox', { name: '镜像' })).toHaveValue('nginx:alpine');
     await imageRunForm.getByRole('button', { name: '取消' }).click();
     await detail.getByRole('button', { name: '更多操作' }).press('Enter');
-    await expect(page.getByRole('menuitem', { name: '删除镜像' })).toHaveAccessibleDescription('镜像仍被容器引用。');
-    await page.keyboard.press('Escape');
+    await page.getByRole('menuitem', { name: '移除标签' }).click();
+    const removeTag = page.getByRole('dialog', { name: '移除标签' });
+    await expect(removeTag.getByText('nginx:alpine', { exact: true })).toBeVisible();
+    await expect(removeTag.getByText(/后续按此标签启动或部署时/)).toBeVisible();
+    await expect(removeTag.getByRole('button', { name: '确认执行' })).toBeDisabled();
+    await removeTag.getByRole('button', { name: '取消', exact: true }).click();
     const idField = detail.locator('.docker-detail-id');
     const idBounds = await idField.boundingBox();
     await button('复制镜像 ID').click();
@@ -619,21 +626,15 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
     const cleanup = page.getByRole('dialog', { name: '存储与清理' });
     const taggedImage = cleanup.getByRole('checkbox', { name: 'fixture-cache:keep', exact: true });
     const untaggedImage = cleanup.getByRole('checkbox', { name: 'e'.repeat(64), exact: true });
-    await expect(taggedImage).not.toBeChecked();
+    await expect(taggedImage).toHaveCount(0);
+    await expect(cleanup.getByText(/批量清理中的镜像仅包括未被容器引用的无标签镜像/)).toBeVisible();
     await untaggedImage.check();
-    await taggedImage.check();
     await cleanup.getByRole('button', { name: '核对所选' }).click();
     const cleanupReview = page.getByRole('dialog', { name: '确认清理资源' });
-    await expect(cleanupReview.getByText('未被容器引用的带标签镜像', { exact: true })).toBeVisible();
     await expect(cleanupReview.getByText('无标签镜像', { exact: true })).toBeVisible();
-    await expect(cleanupReview.getByText(/后续部署或 Compose 启动仍可能用到这些标签/)).toBeVisible();
+    await expect(cleanupReview.getByText('fixture-cache:keep', { exact: true })).toHaveCount(0);
     await cleanupReview.getByRole('button', { name: '返回清理选择' }).press('Enter');
-    await expect(taggedImage).toBeChecked();
     await expect(untaggedImage).toBeChecked();
-    await taggedImage.uncheck();
-    await cleanup.getByRole('button', { name: '核对所选' }).click();
-    await expect(cleanupReview.getByText(/后续部署或 Compose 启动仍可能用到这些标签/)).toHaveCount(0);
-    await page.keyboard.press('Escape');
     await button('查看数据卷').click();
     await expect(button('服务与日志 · all-running')).toHaveCount(0);
     await tab('镜像').click();

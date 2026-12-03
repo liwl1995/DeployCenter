@@ -160,17 +160,24 @@ export async function readDockerSnapshot(transport: Transport, db: Database, ser
         ...(project ? [['Compose 服务', label(item, 'service') || '—'] as [string, string]] : [])],
     };
   });
-  const resourceImages = [...new Map(images.map((item): [string, DockerRow] => {
-    const reference = item.Repository === '<none>' || item.Tag === '<none>' ? item.ID : item.Repository + ':' + item.Tag;
+  const imageRows = new Map(images.map((item) => [
+    item.Repository === '<none>' || item.Tag === '<none>' ? item.ID : item.Repository + ':' + item.Tag, item,
+  ]));
+  const tagCounts = new Map<string, number>();
+  for (const [reference, item] of imageRows) {
+    if (reference !== item.ID) tagCounts.set(item.ID, (tagCounts.get(item.ID) || 0) + 1);
+  }
+  const resourceImages = [...imageRows].map(([reference, item]): DockerRow => {
     const members = containers.filter((container) => container.Image === item.ID).map(containerName);
-    return [reference, {
+    const imageTagCount = tagCounts.get(item.ID) || 0;
+    return {
       id: reference, name: reference === item.ID ? item.ID.slice(0, 19) : reference,
       state: members.length ? '使用中' : '未使用', tone: members.length ? 'good' : undefined,
-      columns: [item.Size, item.ID.slice(0, 19)], removable: !members.length,
+      columns: [item.Size, item.ID.slice(0, 19)], removable: !members.length && (reference !== item.ID || !imageTagCount), imageTagCount,
       lists: [{ label: '引用容器', values: members }],
       facts: [['镜像 ID', item.ID], ['大小', item.Size], ['引用容器', members.join('、') || '—']],
-    }];
-  })).values()];
+    };
+  });
   const resourceProjects = [...projects.values()].map((project): DockerRow => {
     const members = resourceContainers.filter((item) => item.project === project.name);
     const services = new Set(containers.filter((item) => label(item, 'project') === project.name)

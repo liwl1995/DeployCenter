@@ -1,7 +1,7 @@
 import { isIP } from 'node:net';
 import { z } from 'zod';
 import { shellQuote as quote } from '../src/model';
-import { dockerLogWindows, type DockerRun } from '../src/docker-management';
+import { dockerImageIdPattern, dockerLogWindows, type DockerRun } from '../src/docker-management';
 import { createDockerRunSchema, dockerAbsolutePath as absolute, dockerName as name, dockerReference as reference, dockerResource as resource } from '../src/docker-run-validation';
 import type { Transport } from './ssh';
 import { dockerFailureReason } from './docker-output';
@@ -32,7 +32,9 @@ export const dockerWriteSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('container'), id: containerId,
     action: z.enum(['start', 'stop', 'restart', 'pause', 'unpause', 'rm', 'rename']), name: name.optional(), project: project.optional() }),
   z.object({ kind: z.literal('image-pull'), name: reference, platform }),
-  z.object({ kind: z.literal('image'), id: reference, action: z.enum(['rm', 'tag', 'push', 'save']), name: reference.optional() }),
+  z.object({ kind: z.literal('image'), id: reference, action: z.enum(['rm', 'untag', 'tag', 'push', 'save']),
+    name: reference.optional(), imageId: z.string().regex(dockerImageIdPattern).optional() })
+    .refine(({ action, imageId }) => (action !== 'rm' && action !== 'untag') || !!imageId, '请刷新镜像列表后重新核对镜像。'),
   z.object({ kind: z.literal('compose-register'), name: project, directory: absolute, yaml: yaml.optional() }),
   z.object({ kind: z.literal('compose'), id: project, action: z.enum(['save', 'pull', 'up', 'start', 'stop', 'restart', 'rm']),
     yaml: yaml.optional(), revision: z.string().regex(/^[a-f0-9]{64}$/).optional() }),

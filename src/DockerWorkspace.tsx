@@ -367,16 +367,26 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
           { message: '删除容器可写层，保留镜像和数据卷。', destructive: true }),
       ];
     }
-    if (tab === 'images') return [
-      label('运行容器', () => startForm({ image: row.id }), locked, lockReason),
-      label('添加标签', () => form('添加镜像标签', [{ name: 'name', label: '仓库名与新标签', placeholder: 'nginx:review' }],
-        (values) => ({ kind: 'image', id: row.id, action: 'tag', name: values.name.trim() })), locked, lockReason),
-      command('推送至仓库', { kind: 'image', action: 'push', id: row.id }, locked || row.id.startsWith('sha256:'),
-        { message: '使用服务器上已有的仓库凭据推送当前标签。', reason: row.id.startsWith('sha256:') ? '请先添加仓库标签。' : undefined }),
-      command('导出到本机', { kind: 'image', action: 'save', id: row.id }, locked),
-      command('删除镜像', { kind: 'image', action: 'rm', id: row.id }, locked || !row.removable,
-        { message: '删除未引用的镜像标签。', destructive: true, reason: !row.removable ? '镜像仍被容器引用。' : undefined }),
-    ];
+    if (tab === 'images') {
+      const imageId = row.facts.find(([label]) => label === '镜像 ID')?.[1];
+      const untag = row.id !== imageId && (row.imageTagCount || 0) > 1;
+      return [
+        label('运行容器', () => startForm({ image: row.id }), locked, lockReason),
+        label('添加标签', () => form('添加镜像标签', [{ name: 'name', label: '仓库名与新标签', placeholder: 'nginx:review' }],
+          (values) => ({ kind: 'image', id: row.id, action: 'tag', name: values.name.trim() })), locked, lockReason),
+        command('推送至仓库', { kind: 'image', action: 'push', id: row.id }, locked || row.id.startsWith('sha256:'),
+          { message: '使用服务器上已有的仓库凭据推送当前标签。', reason: row.id.startsWith('sha256:') ? '请先添加仓库标签。' : undefined }),
+        command('导出到本机', { kind: 'image', action: 'save', id: row.id }, locked),
+        command(untag ? '移除标签' : '删除镜像', { kind: 'image', action: untag ? 'untag' : 'rm', id: row.id, imageId },
+          locked || !imageId || (!untag && !row.removable), {
+            message: untag
+              ? '移除此标签后，其他标签仍可使用该镜像。后续按此标签启动或部署时，可能需要重新拉取或添加标签。'
+              : row.id === imageId ? '删除未被容器引用的无标签镜像。'
+                : '删除该镜像及其最后一个标签。后续按此标签启动或部署时，可能需要重新拉取或导入。',
+            destructive: true, reason: !untag && !row.removable ? '镜像仍被容器引用，或已带有其他标签。' : undefined,
+          }),
+      ];
+    }
     if (tab === 'compose') {
       const configReason = row.configFiles?.length === 0 ? '请先关联服务器上的 Compose 配置。' : undefined;
       const memberReason = configReason || (!row.members?.length ? '项目尚无容器，请在查看配置中应用配置。' : undefined);
@@ -766,9 +776,8 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
       </Modal>}
       {dialog?.kind === 'cleanup' && snapshot && <DockerCleanup snapshot={snapshot} read={read} selectedKeys={dialog.selectedKeys}
         onClose={close} onVolumes={() => { close(); showPage('volumes'); }}
-        onReview={(entries, details, tagged, selectedKeys) => confirm('确认清理资源', { kind: 'cleanup', entries }, details,
-          tagged ? '已选带标签镜像。即使当前没有容器引用，后续部署或 Compose 启动仍可能用到这些标签，届时可能需要重新拉取或导入。'
-            : '执行前会再次核对状态和引用关系。',
+        onReview={(entries, details, selectedKeys) => confirm('确认清理资源', { kind: 'cleanup', entries }, details,
+          '执行前会再次核对资源状态、引用关系和镜像标签。',
           { kind: 'cleanup', selectedKeys })} />}
       <DockerTaskHistory api={api} open={dialog?.kind === 'jobs'} selectedKey={dialog?.kind === 'jobs' ? dialog.key : undefined}
         dockerJobs={jobs} dockerError={jobError} imageHistory={imageHistory} followLogs={followLogs}

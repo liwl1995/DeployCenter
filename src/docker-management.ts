@@ -10,6 +10,7 @@ export const dockerTabs = [
 
 export type DockerTab = (typeof dockerTabs)[number]['value'];
 export const imageIdValue = (value: string) => value.replace(/^sha256:/, '');
+export const dockerImageIdPattern = /^sha256:[a-f0-9]{64}$/;
 export const dockerDefaultPortBinding = '监听地址留空时使用 Docker 默认绑定，通常会将端口开放到服务器的所有网络接口。';
 
 export type DockerRow = {
@@ -25,6 +26,7 @@ export type DockerRow = {
   columns: [string, string];
   protected?: string;
   removable?: boolean;
+  imageTagCount?: number;
   members?: string[];
   containerCounts?: { running: number; total: number };
   project?: string;
@@ -62,7 +64,7 @@ export type DockerWrite =
   | { kind: 'run'; config: DockerRun }
   | { kind: 'container'; id: string; action: 'start' | 'stop' | 'restart' | 'pause' | 'unpause' | 'rm' | 'rename'; name?: string; project?: string }
   | { kind: 'image-pull'; name: string; platform: string }
-  | { kind: 'image'; id: string; action: 'rm' | 'tag' | 'push' | 'save'; name?: string }
+  | { kind: 'image'; id: string; action: 'rm' | 'untag' | 'tag' | 'push' | 'save'; name?: string; imageId?: string }
   | { kind: 'compose-register'; name: string; directory: string; yaml?: string }
   | { kind: 'compose'; id: string; action: 'save' | 'pull' | 'up' | 'start' | 'stop' | 'restart' | 'rm'; yaml?: string; revision?: string }
   | { kind: 'network-create'; name: string; subnet?: string }

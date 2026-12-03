@@ -5,7 +5,7 @@ import { Button } from './design/ui/button';
 import { Field, Modal } from './ui';
 import { VirtualLogs } from './LogViewer';
 import { composeDiff } from './compose-diff';
-import { dockerLogLineLimit, dockerLogWindows, imageIdValue, type DockerLogRange, type DockerLogRead, type DockerLogWindow, type DockerRead, type DockerReadResult, type DockerSnapshot, type DockerStorageRow, type DockerWrite } from './docker-management';
+import { dockerImageIdPattern, dockerLogLineLimit, dockerLogWindows, imageIdValue, type DockerLogRange, type DockerLogRead, type DockerLogWindow, type DockerRead, type DockerReadResult, type DockerSnapshot, type DockerStorageRow, type DockerWrite } from './docker-management';
 
 export const dockerError = (error: unknown) =>
   (error instanceof Error ? error.message : String(error)).replace(/^Error invoking remote method '[^']+': (?:Error:\s*)?/, '');
@@ -348,19 +348,16 @@ export function DockerCleanup({ snapshot, read, onClose, onReview, onVolumes, se
   onClose: () => void;
   onVolumes: () => void;
   selectedKeys?: string[];
-  onReview: (entries: Extract<DockerWrite, { kind: 'cleanup' }>['entries'], details: [string, string][], tagged: boolean, keys: string[]) => void;
+  onReview: (entries: Extract<DockerWrite, { kind: 'cleanup' }>['entries'], details: [string, string][], keys: string[]) => void;
 }) {
   const [checked, setChecked] = useState(() => new Set(selectedKeys));
   const [storage, setStorage] = useState<string | DockerStorageRow[]>();
   const [error, setError] = useState('');
-  const categories = [
-    ['containers', '已停止的独立容器', () => true],
-    ['images', '无标签镜像', (id: string) => id.startsWith('sha256:')],
-    ['images', '未被容器引用的带标签镜像', (id: string) => !id.startsWith('sha256:')],
-    ['networks', '未使用的自定义网络', () => true],
-  ] as const;
-  const groups = categories.map(([tab, label, accepts]) => ({ label, rows: snapshot.resources[tab].filter((row) => row.removable && accepts(row.id))
-    .map((row) => ({ tab, id: row.id, name: tab === 'images' && row.id.startsWith('sha256:') ? imageIdValue(row.id) : row.name, key: tab + ':' + row.id })) })).filter((group) => group.rows.length);
+  const categories = [['containers', '已停止的独立容器'], ['images', '无标签镜像'], ['networks', '未使用的自定义网络']] as const;
+  const groups = categories.map(([tab, label]) => ({ label, rows: snapshot.resources[tab]
+    .filter((row) => row.removable && (tab !== 'images' || dockerImageIdPattern.test(row.id)))
+    .map((row) => ({ tab, id: row.id, name: tab === 'images' ? imageIdValue(row.id) : row.name, key: tab + ':' + row.id })) }))
+    .filter((group) => group.rows.length);
   const unusedVolumes = snapshot.resources.volumes.filter((row) => !row.members?.length).length;
   const selected = groups.flatMap((group) => group.rows.filter((row) => checked.has(row.key)));
   useEffect(() => {
@@ -378,7 +375,7 @@ export function DockerCleanup({ snapshot, read, onClose, onReview, onVolumes, se
         onClick={() => onReview(selected.map(({ tab, id }) => ({ tab, id })), groups.flatMap(({ label, rows }) => {
           const names = rows.filter((row) => checked.has(row.key)).map((row) => row.name);
           return names.length ? [[label, names.join('、')] as [string, string]] : [];
-        }), selected.some(({ tab, id }) => tab === 'images' && !id.startsWith('sha256:')), selected.map(({ key }) => key))}>核对所选</Button>
+        }), selected.map(({ key }) => key))}>核对所选</Button>
     </>}>
       <div className="docker-modal-stack">
         {Array.isArray(storage) ? <table className="docker-storage-summary">
@@ -388,7 +385,7 @@ export function DockerCleanup({ snapshot, read, onClose, onReview, onVolumes, se
         </table> : storage && <pre className="docker-command-output">{storage}</pre>}
         {error && <p role="alert" className="warning">{error}</p>}
         {!storage && !error && <p className="note" role="status">正在读取 Docker 存储…</p>}
-        <p className="note">可回收量由 Docker 估算。删除容器会丢失可写层中的文件。</p>
+        <p className="note">可回收量由 Docker 估算。批量清理中的镜像仅包括未被容器引用的无标签镜像。删除容器会丢失可写层中的文件。</p>
         {unusedVolumes > 0 && <div className="row spread wrap"><p className="note">有 {unusedVolumes} 个无引用数据卷。此处的批量清理不包含数据卷。</p>
           <Button variant="quiet" size="compact" onClick={onVolumes}>查看数据卷</Button></div>}
         {!groups.length && <p className="note">暂无可清理的容器、镜像或网络。</p>}

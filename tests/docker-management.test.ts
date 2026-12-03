@@ -106,6 +106,51 @@ describe('容器管理命令', () => {
     );
   });
 
+  it.each(['untag', 'last-tag', 'retagged', 'last-unused', 'last-used', 'tagged-cleanup', 'dangling-cleanup', 'candidate-retagged'] as const)(
+    '镜像删除再次核对目标与标签，批量清理保留带标签镜像（%s）', async (scenario) => {
+      const db = seed();
+      db.targets = [];
+      const server = db.servers[0];
+      const id = 'sha256:' + 'a'.repeat(64);
+      const otherId = 'sha256:' + 'b'.repeat(64);
+      const target = 'demo:old';
+      const remaining = 'demo:keep';
+      const containerId = 'c'.repeat(64);
+      const dangling = scenario === 'candidate-retagged' || scenario === 'dangling-cleanup';
+      const oneTag = scenario === 'last-unused' || scenario === 'last-used';
+      const removes = scenario === 'untag' || scenario === 'last-unused' || scenario === 'dangling-cleanup';
+      const exec = vi.fn(async (command: string) => {
+        let stdout = '';
+        if (command.startsWith("docker 'image' 'ls'")) {
+          stdout = (dangling ? ['<none>'] : oneTag ? ['old'] : ['old', 'keep']).map((Tag) =>
+            JSON.stringify({ ID: id, Repository: dangling ? '<none>' : 'demo', Tag, Size: '1 MB' })).join('\n');
+        }
+        if (command.startsWith("docker 'container' 'ls'") && !dangling && scenario !== 'last-unused') stdout = containerId;
+        if (command.startsWith("docker 'container' 'inspect'")) {
+          stdout = JSON.stringify({ Id: containerId, Name: '/fixture', Image: id, State: { Status: 'running' } });
+        }
+        if (command.startsWith("docker 'image' 'inspect'")) stdout = JSON.stringify({
+          id: scenario === 'retagged' ? otherId : id,
+          tags: scenario === 'untag' ? [target, remaining] : scenario === 'dangling-cleanup' ? null : [target],
+        });
+        return { code: 0, stdout, stderr: '' };
+      });
+      const transport = { exec, connect: vi.fn(), close: vi.fn() } as unknown as Transport;
+      const manager = new DockerManagement(tmpdir(), async () => ({ transport }), async () => undefined, () => undefined);
+      const list = await manager.read(db, server, '', { kind: 'list' });
+      if (!dangling && !oneTag) expect(list).toMatchObject({ snapshot: { resources: { images: [
+        { id: target, imageTagCount: 2, removable: false }, { id: remaining, imageTagCount: 2, removable: false },
+      ] } } });
+      if (scenario === 'tagged-cleanup' || dangling) {
+        manager.start(db, server, '', { kind: 'cleanup', entries: [{ tab: 'images', id: dangling ? id : target }] }, server.name);
+      } else manager.start(db, server, '', { kind: 'image', id: target, imageId: id, action: oneTag ? 'rm' : 'untag' }, '');
+      await vi.waitFor(() => expect(manager.listJobs()[0].status).toBe(removes ? 'done' : 'failed'));
+      const writes = exec.mock.calls.filter(([command]) => command.startsWith("docker 'image' 'rm'"));
+      if (removes) expect(writes.map(([command]) => command)).toEqual([dockerCommand(['image', 'rm', '--no-prune', '--', dangling ? id : target])]);
+      else expect(writes).toHaveLength(0);
+    },
+  );
+
   it.each(['complete', 'stream-stall', 'no-confirmation'])('数据卷备份持续传输可超过十分钟（%s）', async (outcome) => {
     const dir = await mkdtemp(path.join(tmpdir(), 'deploy-docker-transfer-'));
     const destination = path.join(dir, 'archive.tar.gz');

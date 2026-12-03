@@ -7,7 +7,7 @@ import { Transform } from 'node:stream';
 import { stripVTControlCharacters } from 'node:util';
 import { z } from 'zod';
 import type { Database, Server } from '../src/model';
-import { dockerConfirmation, dockerJobLimit, dockerLogLineLimit, dockerLogServerKey, type DockerJob, type DockerLogRead, type DockerRead, type DockerReadResult, type DockerRow, type DockerTab, type DockerVolumeTransfer, type DockerWrite } from '../src/docker-management';
+import { dockerConfirmation, dockerImageIdPattern, dockerJobLimit, dockerLogLineLimit, dockerLogServerKey, type DockerJob, type DockerLogRead, type DockerRead, type DockerReadResult, type DockerRow, type DockerTab, type DockerVolumeTransfer, type DockerWrite } from '../src/docker-management';
 import { SshOutputLimitError, type Transport } from './ssh';
 import { DockerConnectionError, dockerCommand, dockerExec, dockerRunArgs } from './docker-command';
 import { dockerTargets, readDockerSnapshot, type ComposeProject } from './docker-inventory';
@@ -49,6 +49,7 @@ function titleOf(command: DockerWrite) {
   if (command.kind === 'compose-register') return (command.yaml ? '导入' : '关联') + ' Compose 项目 · ' + command.name;
   if (command.kind === 'image-pull') return '拉取镜像 · ' + command.name;
   if (command.kind === 'image' && command.action === 'save') return '导出镜像 · ' + command.id;
+  if (command.kind === 'image' && command.action === 'untag') return '移除镜像标签 · ' + command.id;
   if (command.kind === 'network-create') return '创建网络 · ' + command.name;
   if (command.kind === 'volume-create') return '创建数据卷 · ' + command.name;
   return operationNames[command.action] + { container: '容器', image: '镜像', compose: ' Compose 项目', network: '网络', volume: '数据卷' }[command.kind];
@@ -488,11 +489,24 @@ export class DockerManagement {
   private unlocked(row: DockerRow) {
     if (row.protected) throw new Error(row.protected);
   }
-  private remove(inventory: Inventory, tab: DockerTab, id: string) {
+  private remove(inventory: Inventory, tab: Exclude<DockerTab, 'images'>, id: string) {
     const row = this.row(inventory, tab, id);
     this.unlocked(row);
     if (!row.removable) throw new Error(row.name + ' 正在运行或被引用');
-    return [{ containers: 'container', images: 'image', compose: 'compose', networks: 'network', volumes: 'volume' }[tab], 'rm', '--', row.id];
+    return [{ containers: 'container', compose: 'compose', networks: 'network', volumes: 'volume' }[tab], 'rm', '--', row.id];
+  }
+  private async removeImage(t: Transport, row: DockerRow, untag: boolean) {
+    const expectedId = row.facts[0][1];
+    const state = await dockerExec(t, ['image', 'inspect', '--format', '{"id":{{json .Id}},"tags":{{json .RepoTags}}}', '--', row.id])
+      .then(({ stdout }) => z.object({ id: z.string().regex(dockerImageIdPattern), tags: z.array(z.string()).nullable() }).parse(JSON.parse(stdout)))
+      .catch(() => { throw new DockerExit('无法核实当前镜像和标签，请刷新列表后重试。'); });
+    const tags = new Set(state.tags || []);
+    if (state.id !== expectedId) throw new DockerExit('标签所指向的镜像已变化，请刷新后重新确认。');
+    if (untag && tags.size < 2) throw new DockerExit('该镜像只剩一个标签，请刷新后重新确认。');
+    if (!untag && (row.id === expectedId ? tags.size > 0 : tags.size !== 1))
+      throw new DockerExit('镜像的标签已变化，请刷新后重新确认。');
+    // 使用用户确认的标签或无标签镜像 ID，禁止强制删除或连带清理父镜像。
+    await runWrite(t, ['image', 'rm', '--no-prune', '--', row.id]);
   }
   private async prepare(t: Transport, server: Server, state: Inventory, command: DockerWrite, job: Job, credential: string): Promise<() => Promise<unknown>> {
     switch (command.kind) {
@@ -530,7 +544,17 @@ export class DockerManagement {
         return () => runStreamingWrite(t, ['image', 'pull', ...(command.platform ? ['--platform', command.platform] : []), '--', command.name], job, credential);
       case 'image': {
         const row = this.row(state, 'images', command.id);
-        if (command.action === 'rm') return () => runWrite(t, this.remove(state, 'images', row.id));
+        if (command.action === 'rm' || command.action === 'untag') {
+          if (command.imageId !== row.facts[0][1]) throw new DockerExit('镜像已变化，请刷新后重新确认。');
+          if (command.action === 'untag') {
+            if (dockerImageIdPattern.test(row.id) || (row.imageTagCount || 0) < 2)
+              throw new DockerExit('当前没有可保留的其他标签，请刷新后重试。');
+            return () => this.removeImage(t, row, true);
+          }
+          if (!row.removable) throw new DockerExit('镜像仍被引用或已带标签，请刷新后重试。');
+          if ((row.imageTagCount || 0) > 1) throw new DockerExit('该镜像有多个标签，请使用「移除标签」。');
+          return () => this.removeImage(t, row, false);
+        }
         if (command.action === 'tag') {
           if (!command.name || state.snapshot.resources.images.some((item) => item.id === command.name))
             throw new Error('请选择尚未使用的镜像标签');
@@ -608,10 +632,19 @@ export class DockerManagement {
         const redact = (value: string) => credential ? value.split(credential).join('••••••') : value;
         const list = [...unique.values()].map(({ tab, id }) => {
           const name = localNames[tab] + ' · ' + (state.snapshot.resources[tab].find((row) => row.id === id)?.name || id);
-          try { return { name, args: this.remove(state, tab, id) }; }
+          try {
+            if (tab === 'images') {
+              if (!dockerImageIdPattern.test(id)) throw new DockerExit('批量清理只接受未被容器引用的无标签镜像。');
+              const row = this.row(state, tab, id);
+              if (!row.removable) throw new DockerExit('镜像仍被容器引用或已带标签，请刷新后重试。');
+              return { name, perform: () => this.removeImage(t, row, false) };
+            }
+            const args = this.remove(state, tab, id);
+            return { name, perform: () => runWrite(t, args) };
+          }
           catch (reason) { return { name, error: reason instanceof Error ? reason.message : '无法核对资源' }; }
         });
-        const rejected = list.find((item) => !item.args);
+        const rejected = list.find((item) => !item.perform);
         if (rejected) {
           job.cleanupReported = true;
           for (const item of list) job.lines.push(redact(item.error
@@ -622,7 +655,7 @@ export class DockerManagement {
           job.cleanupReported = true;
           for (const [index, item] of list.entries()) {
             try {
-              await runWrite(t, item.args!);
+              await item.perform!();
               job.lines.push(redact('已移除 · ' + item.name));
               this.saveJob(job, { active: credential });
             } catch (reason) {
