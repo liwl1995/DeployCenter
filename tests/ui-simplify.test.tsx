@@ -49,24 +49,38 @@ it('任务页成功结论在摘要中，步骤默认折叠，日志只保留级�
   expect(within(viewer).queryByRole('textbox')).toBeNull();
   expect(within(viewer).queryByRole('button', { name: /复制|导出|上一处|下一处/ })).toBeNull();
   const stages = screen.getByRole('group', { name: '部署阶段' });
-  fireEvent.click(within(stages).getByRole('button', { name: /构建/ }));
-  expect(screen.getByRole('heading', { name: '构建详情' })).toBeTruthy();
-  fireEvent.click(within(stages).getByRole('button', { name: /构建/ }));
-  expect(screen.queryByRole('heading', { name: '构建详情' })).toBeNull();
+  const build = within(stages).getByRole('button', { name: /构建/ });
+  fireEvent.mouseEnter(build);
+  expect(screen.getByRole('tooltip').textContent).toContain('构建详情');
+  fireEvent.mouseLeave(build);
+  expect(screen.queryByRole('tooltip')).toBeNull();
+  fireEvent.focus(build);
+  expect(screen.getByRole('tooltip')).toBeTruthy();
+  fireEvent.keyDown(build, { key: 'Escape' });
+  expect(screen.queryByRole('tooltip')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: '更多任务操作' }));
   expect(screen.getByRole('menuitem', { name: '导出完整日志' })).toBeTruthy();
 });
-it('失败自动展开对应阶段，收起后仍可从失败提示重新定位', () => {
+it('失败时收起阶段详情，定位按钮直接跳到错误日志', () => {
   const task = fixture();
   task.status = 'failed';
   task.buildSteps[1].status = 'failed';
+  task.targets[0].steps.forEach((step) => {
+    step.status = 'pending';
+  });
+  task.buildLogs = ['正在准备构建', '错误：构建命令失败'];
   render(<TaskView {...actions} task={task} />);
-  expect(screen.getByRole('heading', { name: '构建详情' })).toBeTruthy();
+  expect(screen.getByText('构建部署文件失败。')).toBeTruthy();
+  expect(screen.queryByRole('tooltip')).toBeNull();
   const stages = screen.getByRole('group', { name: '部署阶段' });
-  fireEvent.click(within(stages).getByRole('button', { name: /构建/ }));
-  expect(screen.queryByRole('heading', { name: '构建详情' })).toBeNull();
+  expect(within(stages).getByRole('button', { name: '上传与校验 · 未执行' })).toBeTruthy();
+  fireEvent.mouseEnter(within(stages).getByRole('button', { name: '构建 · 失败' }));
+  expect(screen.getByRole('tooltip').textContent).toContain('构建详情');
+  fireEvent.change(screen.getByLabelText('日志级别'), { target: { value: 'error' } });
+  expect(screen.queryByText('正在准备构建')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: '查看失败位置' }));
-  expect(screen.getByRole('heading', { name: '构建详情' })).toBeTruthy();
+  expect(screen.queryByRole('tooltip')).toBeNull();
+  expect((screen.getByLabelText('日志级别') as HTMLSelectElement).value).toBe('all');
 });
 it('删除首页与重复上次部署入口，品牌按钮返回一键部署', () => {
   render(<App />);

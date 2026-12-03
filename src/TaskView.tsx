@@ -1,6 +1,6 @@
 import { Button } from './design/ui/button';
 import { deploymentStage, deploymentStages, stepNames as names } from './step-names';
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { ArrowLeft, Check, Circle, CircleAlert, CircleDot, Clock3, Loader2, Minus, X } from 'lucide-react';
 import { desktop } from './platform';
 import { Badge, Card, Demo, download } from './ui';
@@ -63,16 +63,17 @@ function resultFor(task: Task, run?: RunTarget): { tone: Status; text: string } 
   if (task.dryRun)
     return task.status === 'success'
       ? { tone: 'success', text: '试运行通过。可进入正式部署确认。' }
-      : { tone: 'failed', text: '试运行未通过。请查看失败位置并重新检查。' };
-  if (task.buildSteps.some((step) => step.status === 'failed'))
-    return { tone: 'failed', text: '本机构建或产物准备失败。请查看失败位置。' };
+      : { tone: 'failed', text: '试运行未通过，请重新检查。' };
+  const failedBuild = task.buildSteps.find((step) => step.status === 'failed');
+  if (failedBuild)
+    return { tone: 'failed', text: (names[failedBuild.key] || failedBuild.label) + '失败。' };
   if (run?.status === 'rolledback')
-    return { tone: 'warning', text: '新版本部署失败，已自动恢复旧版本。请查看失败位置。' };
+    return { tone: 'warning', text: '新版本部署失败，已自动恢复旧版本。' };
   if (
     run?.remote?.finalState === 'ROLLBACK_FAILED' ||
     run?.steps.some((s) => s.key === 'rollback' && s.status === 'failed')
   )
-    return { tone: 'failed', text: '回滚失败。当前运行版本待核实，请查看失败位置。' };
+    return { tone: 'failed', text: '回滚失败。当前运行版本待核实。' };
   if (run?.status === 'unverified')
     return { tone: 'warning', text: '已部署，但无法确认应用可用。此目标未执行健康检查。' };
   if (run?.status === 'success')
@@ -86,7 +87,7 @@ function resultFor(task: Task, run?: RunTarget): { tone: Status; text: string } 
     return { tone: 'skipped', text: '此目标已取消。请查看已执行的步骤。' };
   if (run?.status === 'unknown')
     return { tone: 'warning', text: '此目标的结果待核实。请先核实原任务。' };
-  if (!run) return { tone: 'failed', text: '未能准备部署文件，尚未执行任何目标。请查看日志。' };
+  if (!run) return { tone: 'failed', text: '未能准备部署文件，尚未执行任何目标。' };
   const failed = run.steps.find((s) => s.status === 'failed');
   const reason = failed
     ? (names[failed.key] || failed.label) + '失败'
@@ -94,7 +95,7 @@ function resultFor(task: Task, run?: RunTarget): { tone: Status; text: string } 
   const replaced = run.steps.some((step) => step.key === 'replace' && step.status === 'success');
   return {
     tone: 'failed',
-    text: reason + (replaced ? '。部署文件已替换，请核实服务状态。' : '。请查看失败位置。'),
+    text: reason + (replaced ? '。部署文件已替换，请核实服务状态。' : '。'),
   };
 }
 
@@ -155,6 +156,7 @@ export function TaskView({
   const run = task.targets[inspected];
   const active = task.status === 'running' || task.status === 'cancelling';
   const result = resultFor(task, run);
+  const deployment = task.operation === 'deploy' && !task.dryRun && !task.preparation;
   const groups = (task.preparation ? ['产物准备', '只读检查'] : deploymentStages).map((name, index) => ({
     name,
     steps: index === 0 ? task.buildSteps : (run?.steps || []).filter((s) => deploymentStage(s.key) === index),
@@ -166,7 +168,8 @@ export function TaskView({
     if (steps.some((s) => s.status === 'running')) status = 'running';
     else if (steps.some((s) => s.status === 'failed')) status = 'failed';
     else if (index === 4 && run?.status === 'unverified') status = 'warning';
-    else if (skippedBuild || steps.every((s) => s.status === 'skipped')) status = 'skipped';
+    else if (skippedBuild || (steps.length && steps.every((s) => s.status === 'skipped')))
+      status = 'skipped';
     else if (steps.some((s) => s.status === 'success')) status = 'success';
     const summary =
       index === 2 &&
@@ -177,80 +180,52 @@ export function TaskView({
         ? '首次部署，无旧版本'
         : status === 'warning'
           ? '未验证'
-          : status === 'success' || status === 'running'
-            ? statusText[status] + ' · ' + seconds(elapsed)
-            : statusText[status];
+          : statusText[status];
+    const timed = status !== 'pending' && status !== 'skipped' &&
+      steps.some((step) => step.status !== 'pending' && step.status !== 'skipped' &&
+        (step.startedAt !== undefined || step.elapsed !== undefined));
     return {
       name,
       steps: skippedBuild ? steps.filter((s) => s.key !== 'build') : steps,
       status,
       summary,
+      duration: timed ? seconds(elapsed) : '—',
     };
   });
   const failedStage = stages.findIndex((s) => s.status === 'failed');
   const runningStage = active ? stages.findIndex((s) => s.status === 'running') : -1;
-  const [selection, setSelection] = useState<{
+  const unreached = (index: number) =>
+    failedStage >= 0 && index > failedStage &&
+    (stages[index].status === 'pending' || stages[index].status === 'skipped');
+  const [preview, setPreview] = useState<{
     target: number;
-    stage: number | null;
+    index: number;
     active: boolean;
-    failure: number;
+    source: 'pointer' | 'keyboard';
   }>();
-  const [logFocus, setLogFocus] = useState<{ names: string[]; nonce: number }>();
+  const [logFocus, setLogFocus] = useState<{ names: string[]; nonce: number; fallbackToError?: boolean }>();
   const [logError, setLogError] = useState<number>();
   const [retryIssue, setRetryIssue] = useState<{ reason: string; failed: boolean }>();
   const [retrying, setRetrying] = useState(false);
-  const stage =
-    selection?.target === inspected &&
-    selection.active === active &&
-    selection.failure === failedStage
-      ? selection.stage
-      : failedStage >= 0
-        ? failedStage
-        : null;
-  const stagePanel = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    const panel = stagePanel.current;
-    const failure = panel?.querySelector<HTMLElement>('li.task-tone-failed');
-    if (!panel || !failure) return;
-    // 窗口变窄或日志加载后面板可能缩短，仍将失败步骤保留在可视范围内。
-    const locate = () => {
-      panel.scrollTop += failure.getBoundingClientRect().top - panel.getBoundingClientRect().top;
-    };
-    locate();
-    if (typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(locate);
-    observer.observe(panel);
-    return () => observer.disconnect();
-  }, [stage, failedStage]);
+  const stage = preview?.target === inspected && preview.active === active ? preview.index : null;
   const logs = [...task.buildLogs, ...(run?.logs || [])];
   const targetId = run?.target.id || 'none';
-  const choose = (index: number) => {
-    setSelection({
-      target: inspected,
-      stage: stage === index ? null : index,
-      active,
-      failure: failedStage,
-    });
-    setLogFocus(
-      stage === index
-        ? undefined
-        : {
-            names: stages[index].steps.map((step) => step.label),
-            nonce: Date.now(),
-          },
+  const showStage = (index: number, source: 'pointer' | 'keyboard') => {
+    setPreview((previous) =>
+      source === 'keyboard' && previous?.source === 'pointer' &&
+      previous.index === index && previous.target === inspected && previous.active === active
+        ? previous
+        : { target: inspected, index, active, source },
     );
   };
   const locateFailure = () => {
-    if (failedStage >= 0)
-      setSelection({ target: inspected, stage: failedStage, active, failure: failedStage });
-    if (failedStage >= 0 && stages[failedStage].steps.some((step) => step.status === 'failed')) {
-      setLogFocus({
-        names: stages[failedStage].steps
-          .filter((step) => step.status === 'failed')
-          .map((step) => step.label),
-        nonce: Date.now(),
-      });
-    } else setLogError(Date.now());
+    setPreview(undefined);
+    const nonce = Date.now();
+    const names = stages[failedStage]?.steps
+      .filter((step) => step.status === 'failed')
+      .map((step) => step.label);
+    setLogFocus(names?.length ? { names, nonce, fallbackToError: true } : undefined);
+    setLogError(names?.length ? undefined : nonce);
   };
   const retry = async (failed: boolean) => {
     if (retrying) return;
@@ -342,24 +317,28 @@ export function TaskView({
             {task.targets.length > 1
               ? task.targets.length + ' 个环境'
               : run?.target.name || '本机构建'}{' '}
-            · {task.preparation ? '定时发布准备' : operationLabel(task)}
+            {!deployment && ('· ' + (task.preparation ? '定时发布准备' : operationLabel(task)))}
           </h1>
         </div>
-        <Badge kind={active ? '' : result.tone === 'success' ? 'good' : 'warn'}>
-          {task.status === 'cancelling'
-            ? '安全取消中'
-            : task.status === 'success' && result.tone === 'success'
-              ? task.preparation ? '产物准备完成' : task.dryRun
-                ? '试运行通过'
-                : task.operation === 'rollback'
-                  ? '已回滚成功'
-                  : '已部署成功'
-              : taskResult(task)}
-        </Badge>
-        <span className="task-duration">
-          <Clock3 size={14} />
-          {seconds(task.elapsed)}
-        </span>
+        <div className="task-title-meta" data-tone={active ? 'running' : result.tone}>
+          <Badge kind={active ? '' : result.tone === 'success' ? 'good' : 'warn'}>
+            {task.status === 'cancelling'
+              ? '安全取消中'
+              : task.status === 'success' && result.tone === 'success'
+                ? task.preparation ? '产物准备完成' : task.dryRun
+                  ? '试运行通过'
+                  : task.operation === 'rollback'
+                    ? '已回滚成功'
+                    : '已部署成功'
+                : active && deployment
+                  ? '部署中'
+                  : taskResult(task)}
+          </Badge>
+          <span className="task-duration">
+            <Clock3 size={14} />
+            {seconds(task.elapsed)}
+          </span>
+        </div>
         <div className="task-header-actions">
           <Button ref={back} variant="neutral" size="compact" onClick={onBack}>
             <ArrowLeft size={15} />
@@ -374,21 +353,6 @@ export function TaskView({
         </div>
       </header>
       {task.preparation && <p className="note">{result.text}</p>}
-      {!active && result.tone !== 'success' && !task.preparation && (
-        <div className={'task-result-banner task-tone-' + result.tone} role="status">
-          <strong>{result.text}</strong>
-          {!active && result.tone === 'failed' && task.operation === 'deploy' && onRollback && (
-            <Button variant="neutral" size="compact" onClick={onRollback}>
-              回滚到本次部署之前
-            </Button>
-          )}
-          {bannerAction && (
-            <Button variant="link" size="compact" onClick={bannerAction.action}>
-              {bannerAction.label}
-            </Button>
-          )}
-        </div>
-      )}
       {exportError && (
         <p className="warning" role="alert">
           {exportError}
@@ -427,7 +391,7 @@ export function TaskView({
               aria-pressed={inspected === index}
               key={entry.target.id}
               onClick={() => {
-                setSelection(undefined);
+                setPreview(undefined);
                 setLogFocus(undefined);
                 setLogError(undefined);
                 setInspected(index);
@@ -440,83 +404,110 @@ export function TaskView({
           ))}
         </div>
       )}
-      <div className="task-stages" role="group" aria-label="部署阶段">
-        {stages.map((entry, index) => {
-          const spinning = index === runningStage;
-          const Icon = spinning ? Loader2 : icons[entry.status];
-          return (
-            <button
-              className={'task-stage task-tone-' + entry.status}
-              key={entry.name}
-              aria-pressed={stage === index}
-              aria-expanded={stage === index}
-              aria-controls="task-stage-detail"
-              onClick={() => choose(index)}
-            >
-              <Icon
-                size={16}
-                className={spinning ? 'spin' : undefined}
-                aria-hidden="true"
-              />
-              <span>
-                <strong>{entry.name}</strong>
-                <small>{entry.summary}</small>
-              </span>
-            </button>
-          );
-        })}
-      </div>
-      {stage !== null && (
-        <div className="task-stage-panel" ref={stagePanel}>
-          <Card title={stages[stage].name + '详情'}>
-            <div id="task-stage-detail">
-              {stages[stage].steps.length ? (
-                <ul className="task-step-list">
-                  {stages[stage].steps.map((step, index) => {
-                    const status = step.status || 'pending',
-                      Icon = icons[status];
-                    const label =
-                      step.key === 'upload' && task.operation === 'rollback'
-                        ? '准备历史备份'
-                        : names[step.key] || step.label;
-                    return (
-                      <li key={step.key + index} className={'task-tone-' + status}>
-                        <div className="task-step-row">
-                          <Icon
-                            size={15}
-                            aria-label={statusText[status]}
-                          />
-                          <Button
-                            variant="link" size="compact"
-                            title={step.label}
-                            onClick={() => setLogFocus({ names: [step.label], nonce: Date.now() })}
-                          >
-                            {label}
-                          </Button>
-                          {(status === 'running' || status === 'success') && (
-                            <small>{seconds(step.elapsed || 0)}</small>
-                          )}
-                        </div>
-                      </li>
-                    );
-                  })}
-                </ul>
-              ) : (
-                <p className="muted">此阶段没有步骤记录。</p>
-              )}
-              {stage === failedStage && run?.error && (
-                <p className="warning">
-                  {run.error}
-                  {run.recovery && (
-                    <>
-                      <br />
-                      {run.recovery}
-                    </>
-                  )}
-                </p>
-              )}
+      <div className="task-stage-area" role="group" aria-label="部署阶段">
+        <ol className="task-stages task-stage-strip" role="list">
+          {stages.map((entry, index) => {
+            const current = index === runningStage;
+            const Icon = current ? Loader2 : unreached(index) ? Minus : icons[entry.status];
+            const label = entry.name + ' · ' + (unreached(index) ? '未执行' : entry.summary);
+            const next = stages[index + 1];
+            const connector = index + 1 === failedStage ? 'failed'
+              : index + 1 === runningStage ? 'running'
+              : entry.status === 'success' && next?.status === 'success' ? 'success'
+              : 'pending';
+            return (
+              <li className="task-stage-slot" key={entry.name}>
+                <button
+                  type="button"
+                  className={'task-stage task-tone-' + entry.status}
+                  aria-label={label}
+                  aria-describedby={stage === index ? 'task-stage-detail' : 'task-stage-time-' + index}
+                  aria-current={current ? 'step' : undefined}
+                  data-highlighted={(stage ?? runningStage) === index ? '' : undefined}
+                  onMouseEnter={() => showStage(index, 'pointer')}
+                  onMouseLeave={() => setPreview((shown) => shown?.source === 'pointer' ? undefined : shown)}
+                  onFocus={() => showStage(index, 'keyboard')}
+                  onBlur={() => setPreview(undefined)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Escape' && stage === index) {
+                      event.stopPropagation();
+                      setPreview(undefined);
+                    }
+                  }}
+                >
+                  <span className="task-stage-glyph">
+                    <Icon size={16} className={current ? 'spin' : undefined} aria-hidden="true" />
+                  </span>
+                  <span className="task-stage-name">{entry.name}</span>
+                  <span className="task-stage-time" id={'task-stage-time-' + index}>
+                    {entry.duration}
+                  </span>
+                </button>
+                {next && <span className="task-stage-connector" data-tone={connector} aria-hidden="true" />}
+              </li>
+            );
+          })}
+        </ol>
+        {stage !== null && (
+          <div
+            className="task-stage-panel"
+            id="task-stage-detail"
+            role="tooltip"
+            style={{ '--stage-position': ((stage + 0.5) / stages.length) * 100 + '%' } as CSSProperties}
+          >
+            <div className="task-stage-detail-title">
+              <strong>{stages[stage].name}详情</strong>
+              <span className="task-stage-detail-state">{unreached(stage) ? '未执行' : stages[stage].summary}</span>
+              <span className="task-stage-detail-duration">{stages[stage].duration}</span>
             </div>
-          </Card>
+            {stages[stage].steps.length ? (
+              <ul className="task-step-list">
+                {stages[stage].steps.map((step, index) => {
+                  const status = step.status || 'pending';
+                  const Icon = icons[status];
+                  const label =
+                    step.key === 'upload' && task.operation === 'rollback'
+                      ? '准备历史备份'
+                      : names[step.key] || step.label;
+                  return (
+                    <li key={step.key + index} className={'task-step-row task-tone-' + status}>
+                      <Icon size={14} aria-hidden="true" />
+                      <span>{label}</span>
+                      <span className="task-stage-detail-state">{unreached(stage) ? '未执行' : statusText[status]}</span>
+                      <span className="task-stage-detail-duration">
+                        {step.elapsed !== undefined && (status === 'running' || status === 'success')
+                          ? seconds(step.elapsed)
+                          : '—'}
+                      </span>
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : (
+              <p className="muted">此阶段没有步骤记录。</p>
+            )}
+            {stage === failedStage && run?.error && (
+              <div className="task-tone-failed">
+                <p>{run.error}</p>
+                {run.recovery && <p>{run.recovery}</p>}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+      {!active && result.tone !== 'success' && !task.preparation && (
+        <div className={'task-result-banner task-tone-' + result.tone} role="status">
+          <span className="task-result-summary">{result.text}</span>
+          {!active && result.tone === 'failed' && task.operation === 'deploy' && onRollback && (
+            <Button variant="neutral" size="compact" onClick={onRollback}>
+              回滚到本次部署之前
+            </Button>
+          )}
+          {bannerAction && (
+            <Button variant="link" size="compact" onClick={bannerAction.action}>
+              {bannerAction.label}
+            </Button>
+          )}
         </div>
       )}
       <div className="task-process">
@@ -547,6 +538,7 @@ export function TaskView({
                   <UploadProgress upload={run.upload} />
                 ) : undefined
               }
+              focusError={logError ?? (logFocus?.fallbackToError ? logFocus.nonce : undefined)}
               entries={logs.map((text, index) => ({ id: String(index), text }))}
             />
           )}

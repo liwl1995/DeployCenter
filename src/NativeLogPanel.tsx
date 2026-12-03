@@ -28,7 +28,7 @@ export function NativeLogPanel({
   taskId: string;
   targetId: string;
   initial: string[];
-  focusStep?: ({ name: string } | { names: string[] }) & { nonce: number };
+  focusStep?: ({ name: string } | { names: string[] }) & { nonce: number; fallbackToError?: boolean };
   focusError?: number;
   api?: DesktopAPI;
 }) {
@@ -151,7 +151,7 @@ export function NativeLogPanel({
       off();
     };
   }, [api, taskId, targetId]);
-  const readEarlier = async (locate?: { steps?: string[]; error?: boolean }) => {
+  const readEarlier = async (locate?: { steps?: string[]; error?: boolean; fallbackToError?: boolean }) => {
     if (loading.current) {
       setMessage('正在加载较早日志，请等待或取消后重试定位。');
       return;
@@ -178,13 +178,17 @@ export function NativeLogPanel({
         }
       else await loader.current?.();
       if (epoch.current === requestEpoch && !cancelled.current) {
-        const line = locate ? find() : currentLines.current[0];
+        const line = locate
+          ? find() ?? (locate.fallbackToError
+            ? currentLines.current.find((entry) => logLevel(entry.text) === 'error')
+            : undefined)
+          : currentLines.current[0];
         if (line) {
           setFocusLine({ id: line.id, nonce: Date.now() });
           setMessage(compact ? '' : '已定位到已加载的日志。');
         } else
           setMessage(
-            locate?.steps
+            locate?.steps && !locate.fallbackToError
               ? '此步骤没有可定位日志，旧记录可能缺少步骤信息。'
               : '未找到错误行，请检查完整原始日志。',
           );
@@ -203,7 +207,10 @@ export function NativeLogPanel({
   useEffect(() => {
     if (ready && focusStep && lastStep.current !== focusStep.nonce) {
       lastStep.current = focusStep.nonce;
-      void readEarlier({ steps: 'names' in focusStep ? focusStep.names : [focusStep.name] });
+      void readEarlier({
+        steps: 'names' in focusStep ? focusStep.names : [focusStep.name],
+        fallbackToError: focusStep.fallbackToError,
+      });
     }
   }, [focusStep, ready]);
   useEffect(() => {

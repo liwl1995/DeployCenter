@@ -911,7 +911,35 @@ test('日志优先任务页的八种状态与连续输出在三个尺寸下可�
         const upload = taskPage
           .getByRole('group', { name: '部署阶段' })
           .getByRole('button', { name: /上传与校验/ });
-        await upload.click();
+        const logBeforeHover = await taskPage.getByRole('log', { name: '任务日志' }).boundingBox();
+        await upload.hover();
+        const phaseDetails = taskPage.locator('.task-stage-panel');
+        await expect(phaseDetails).toBeVisible();
+        await expect(upload).toHaveAttribute('aria-current', 'step');
+        await expect(upload.locator('.task-stage-time')).toContainText('秒');
+        expect(await taskPage.getByRole('log', { name: '任务日志' }).boundingBox()).toEqual(logBeforeHover);
+        const rowPositions = await phaseDetails.locator('.task-step-row').evaluateAll((rows) =>
+          rows.map((row) => row.getBoundingClientRect().top),
+        );
+        expect(rowPositions.length).toBeGreaterThan(1);
+        expect(rowPositions.every((top, index) => index === 0 || top > rowPositions[index - 1])).toBe(true);
+        const columns = await phaseDetails.evaluate((panel) => ({
+          states: Array.from(panel.querySelectorAll('.task-stage-detail-state'), (cell) =>
+            cell.getBoundingClientRect().left,
+          ),
+          durations: Array.from(panel.querySelectorAll('.task-stage-detail-duration'), (cell) =>
+            cell.getBoundingClientRect().right,
+          ),
+        }));
+        expect(columns.states).toHaveLength(rowPositions.length + 1);
+        expect(new Set(columns.states).size).toBe(1);
+        expect(columns.durations).toHaveLength(rowPositions.length + 1);
+        expect(new Set(columns.durations).size).toBe(1);
+        await expect(phaseDetails).toHaveCSS('animation-duration', '0.15s');
+        await page.emulateMedia({ reducedMotion: 'reduce' });
+        await expect(phaseDetails).toHaveCSS('animation-name', 'none');
+        await expect(taskPage.locator('.task-stage .spin')).toHaveCSS('animation-name', 'none');
+        await page.emulateMedia({ reducedMotion: 'no-preference' });
         const progress = taskPage.getByRole('progressbar', { name: '文件上传进度' });
         await expect(progress).toBeVisible();
         const spacing = await progress.evaluate((bar) => {
@@ -928,7 +956,12 @@ test('日志优先任务页的八种状态与连续输出在三个尺寸下可�
         await expect
           .poll(() => taskPage.locator('.task-stage .spin').evaluate((el) => el.getAnimations()[0]?.playState))
           .toBe('running');
-        await upload.click();
+        await taskPage.getByRole('heading', { level: 1 }).hover();
+        await expect(phaseDetails).toHaveCount(0);
+        await upload.focus();
+        await expect(phaseDetails).toBeVisible();
+        await page.keyboard.press('Escape');
+        await expect(phaseDetails).toHaveCount(0);
         const viewport = taskPage.getByRole('log', { name: '任务日志' });
         const elapsed = await taskPage.locator('.task-duration').textContent();
         await expect.poll(() => taskPage.locator('.task-duration').textContent()).not.toBe(elapsed);
@@ -1011,6 +1044,13 @@ test('日志优先任务页的八种状态与连续输出在三个尺寸下可�
         await expect(taskPage.getByRole('button', { name: '复制完整日志' })).toHaveCount(0);
         expect(logBounds.y + logBounds.height).toBeLessThanOrEqual(mainBounds.y + mainBounds.height + 1);
         await shot(fixture + '-' + width + 'x' + height);
+        if (fixture === 'running' && width === 1000) {
+          await taskPage.getByRole('heading', { level: 1 }).click();
+          await taskPage.getByRole('button', { name: /上传与校验/ }).hover();
+          await expect(taskPage.getByRole('tooltip')).toHaveCSS('opacity', '1');
+          await shot('deployment-stage-hover');
+          await taskPage.getByRole('heading', { level: 1 }).hover();
+        }
         if (fixture === 'success') {
           await page.evaluate(() => {
             document.documentElement.dataset.theme = 'dark';
@@ -1039,6 +1079,39 @@ test('日志优先任务页的八种状态与连续输出在三个尺寸下可�
         });
         expect(await sidebar.boundingBox()).toEqual(footerBefore);
         await expect(taskPage.locator('.task-page-header')).toBeInViewport({ ratio: 1 });
+      }
+      if (fixture === 'rollback-failed' || fixture === 'running') {
+        await app.evaluate(({ BrowserWindow }) => {
+          const win = BrowserWindow.getAllWindows()[0];
+          win.setContentSize(900, 600);
+          win.webContents.setZoomFactor(1.5);
+        });
+        await expectViewport(page, 600, 400);
+        for (const theme of ['light', 'dark']) {
+          await page.evaluate((value) => {
+            document.documentElement.dataset.theme = value;
+            document.documentElement.classList.toggle('dark', value === 'dark');
+          }, theme);
+          const header = taskPage.locator('.task-page-header');
+          await expect(header.getByRole('button', { name: primary, exact: true })).toBeInViewport({ ratio: 1 });
+          await expect(header.getByRole('button', { name: '更多任务操作' })).toBeInViewport({ ratio: 1 });
+          const stages = taskPage.getByRole('group', { name: '部署阶段' });
+          await expect(stages.getByRole('button', { name: /上传与校验/ })).toBeInViewport({ ratio: 1 });
+          await expect(taskPage.locator('.task-stage-panel')).toHaveCount(0);
+          if (fixture === 'rollback-failed') {
+            const level = taskPage.getByLabel('日志级别');
+            await level.selectOption('error');
+            await expect(taskPage.getByText('连接已建立')).toHaveCount(0);
+            const locate = taskPage.getByRole('button', { name: '查看失败位置' });
+            await expect(locate).toBeInViewport({ ratio: 1 });
+            await locate.focus();
+            await page.keyboard.press('Enter');
+            await expect(level).toHaveValue('all');
+            await expect(taskPage.getByText('错误：启动服务未通过')).toBeVisible();
+            await expect(taskPage.locator('.task-stage-panel')).toHaveCount(0);
+          }
+        }
+        await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.setZoomFactor(1));
       }
       db.prepare('DELETE FROM tasks WHERE id = ?').run(task.id);
     }
