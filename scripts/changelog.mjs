@@ -4,6 +4,7 @@ import { pathToFileURL } from 'node:url';
 
 const root = new URL('../', import.meta.url);
 const generated = new URL('src/generated/changelog.json', root);
+const releaseNotesFile = 'docs/RELEASE-NOTES.md';
 const categories = ['新增', '优化', '修复', '调整'];
 const versionPattern = /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 
@@ -44,34 +45,33 @@ function parseSummaries(source) {
   return releases;
 }
 
-async function validateReleaseNote(release, latest) {
-  const file = 'docs/release-notes/' + release.version + '.md';
-  const note = await fs.readFile(new URL(file, root), 'utf8').catch((error) => {
-    if (error.code !== 'ENOENT') throw error;
-    throw new Error(file + ': 缺少对应的工程记录。');
-  });
+function validateReleaseNote(note, release, latest) {
   const [heading] = note.split(/\r?\n/);
-  if (heading !== '# ' + release.version + ' · ' + release.title)
-    throw new Error(file + ': 标题须与用户更新日志中的版本和标题一致。');
+  const location = releaseNotesFile + ' (' + release.version + ')';
+  if (heading !== '## ' + release.version + ' · ' + release.title)
+    throw new Error(location + ': 版本标题须与用户更新日志一致，并按相同顺序排列。');
   const dates = [...note.matchAll(/^发布日期：([^\r\n]+)$/gm)];
   const date = dates.length === 1 ? dates[0][1] : '';
   if ((date === '待发布' && latest) || (date === '未核实' && !latest)) return;
   const parsed = new Date(date + 'T00:00:00Z');
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== date)
-    throw new Error(file + ': 发布日期须为有效的 YYYY-MM-DD。当前未发布版本可填「待发布」，无可靠日期的历史记录可填「未核实」。');
+    throw new Error(location + ': 发布日期须为有效的 YYYY-MM-DD。当前未发布版本可填「待发布」，无可靠日期的历史记录可填「未核实」。');
 }
 
 async function loadChangelog() {
-  const [source, manifest] = await Promise.all([
+  const [source, manifest, engineering] = await Promise.all([
     fs.readFile(new URL('docs/CHANGELOG.md', root), 'utf8'),
     fs.readFile(new URL('package.json', root), 'utf8'),
+    fs.readFile(new URL(releaseNotesFile, root), 'utf8'),
   ]);
   const releases = parseSummaries(source);
   const expected = 'v' + JSON.parse(manifest).version;
   if (releases[0]?.version !== expected) throw new Error('docs/CHANGELOG.md: 最新版本须为 ' + expected + '。');
+  const [, ...notes] = engineering.split(/(?=^##[ \t])/m);
+  if (notes.length !== releases.length) throw new Error(releaseNotesFile + ': 工程记录数量须与用户更新日志一致。');
   for (const [index, release] of releases.entries()) {
     if (!release.changes.length) throw new Error('docs/CHANGELOG.md: ' + release.version + ' 缺少更新摘要。');
-    await validateReleaseNote(release, index === 0);
+    validateReleaseNote(notes[index], release, index === 0);
   }
   return releases;
 }

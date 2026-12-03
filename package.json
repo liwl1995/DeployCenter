@@ -97,7 +97,7 @@
           "**/*.txt",
           "screenshots/*.png",
           "!CHANGELOG.md",
-          "!release-notes/**"
+          "!RELEASE-NOTES.md"
         ]
       }
     ],
