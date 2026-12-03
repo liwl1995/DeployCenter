@@ -65,6 +65,8 @@ npm run build
 npm start
 ```
 
+构建异常或需要从干净状态重建时，可先运行 `npm run clean -- --dry-run` 查看范围，再运行 `npm run clean` 清理构建目录、生成文件和本地打包中间产物。依赖、正式发布附件和程序数据均保留。若还要清理仓库内的隔离测试目录 `.test-data/`，结束测试后运行 `npm run clean -- --test-data`。
+
 正式安装包使用 NSIS 构建。以下命令按当前版本输出安装包和源码包。
 
 ```powershell
