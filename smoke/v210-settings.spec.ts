@@ -27,6 +27,7 @@ for (const scale of [1, 1.25, 1.5]) {
     let app = await start();
     try {
       let page = await app.firstWindow();
+      await page.emulateMedia({ reducedMotion: 'no-preference' });
       await expect.poll(() => page.evaluate(() => window.devicePixelRatio)).toBeCloseTo(scale);
       await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setBounds({
         x: 16, y: 20, width: 900, height: 600,
@@ -45,8 +46,42 @@ for (const scale of [1, 1.25, 1.5]) {
       const option = (label: string, name: string) =>
         page.getByRole('group', { name: label, exact: true }).getByRole('button', { name, exact: true });
       for (const theme of ['light', 'dark']) {
-        await page.getByRole('tab', { name: '通用', exact: true }).click();
-        await option('界面主题', theme === 'light' ? '浅色' : '深色').click();
+        await page.getByRole('tab', { name: '关于', exact: true }).click();
+        const indicatorFrames = await page.getByRole('tab', { name: '通用', exact: true }).evaluate(async (tab) => {
+          const panel = document.getElementById(tab.getAttribute('aria-controls')!)!;
+          (tab as HTMLButtonElement).click();
+          const frames: { aligned: boolean; moving: boolean }[][] = [];
+          // 等待渲染帧，捕捉切页时闪过的起点，不能只测过渡结束后的坐标。
+          for (let frame = 0; frame < 5; frame++) {
+            await new Promise(requestAnimationFrame);
+            frames.push([...panel.querySelectorAll('[role="group"]')].flatMap((control) => {
+              const selected = control.querySelector('[aria-pressed="true"]');
+              const thumb = control.querySelector(':scope > span[aria-hidden="true"]');
+              if (!selected) return [];
+              if (!thumb) return [{ aligned: getComputedStyle(selected).backgroundColor !== 'rgba(0, 0, 0, 0)', moving: false }];
+              const a = selected.getBoundingClientRect();
+              const b = thumb.getBoundingClientRect();
+              return [{
+                aligned: Math.max(Math.abs(a.left - b.left), Math.abs(a.top - b.top),
+                  Math.abs(a.width - b.width), Math.abs(a.height - b.height)) <= 1,
+                moving: thumb.getAnimations().some((animation) => animation.playState === 'running'),
+              }];
+            }));
+          }
+          return frames;
+        });
+        expect(indicatorFrames.at(-1)).toHaveLength(3);
+        expect(indicatorFrames.flat()).not.toContainEqual(expect.objectContaining({ aligned: false }));
+        expect(indicatorFrames.flat()).not.toContainEqual(expect.objectContaining({ moving: true }));
+        const themeOption = option('界面主题', theme === 'light' ? '浅色' : '深色');
+        const slides = await themeOption.evaluate(async (button) => {
+          (button as HTMLButtonElement).click();
+          await new Promise(requestAnimationFrame);
+          await new Promise(requestAnimationFrame);
+          const thumb = button.parentElement?.querySelector(':scope > span[aria-hidden="true"]');
+          return thumb?.getAnimations().some((motion) => motion.playState === 'running');
+        });
+        expect(slides).toBe(true);
         await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
         const labelStyles = await page.evaluate(() => {
           const labels = document.querySelectorAll('.appearance-preferences .field-label, .switch-row strong');

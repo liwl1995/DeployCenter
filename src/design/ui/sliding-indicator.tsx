@@ -11,53 +11,42 @@ interface IndicatorRect {
 /**
  * 分段控件 / 页签的滑块：量出选中项（selector 命中的子元素）相对容器的位置，
  * 让一块绝对定位的指示条从上一项滑过去。容器要 position: relative。
- * 第一次量完之前不加过渡，免得打开页面时从左上角飞进来；窗口、文字变化时用 ResizeObserver 重量。
+ * 只有从一个有效选中项切换到另一个时才播放过渡，显示隐藏面板和布局变化直接定位。
  */
 export function useSlidingIndicator<T extends HTMLElement>(selector: string, value: unknown) {
   const ref = React.useRef<T>(null);
-  const [rect, setRect] = React.useState<IndicatorRect | null>(null);
-  const [animate, setAnimate] = React.useState(false);
+  const previousValue = React.useRef(value);
+  const [indicator, setIndicator] = React.useState<{ rect: IndicatorRect | null; animate: boolean }>({ rect: null, animate: false });
 
   React.useLayoutEffect(() => {
     const container = ref.current;
     if (!container) return;
-    const measure = () => {
+    const measure = (selectionChanged: boolean) => {
       const target = container.querySelector<HTMLElement>(selector);
-      const next = target
-        ? {
-            x: target.offsetLeft,
-            y: target.offsetTop,
-            width: target.offsetWidth,
-            height: target.offsetHeight,
-          }
+      const width = target?.offsetWidth ?? 0;
+      const height = target?.offsetHeight ?? 0;
+      // 隐藏面板会量到零尺寸，不能把它当成过渡的起点。
+      const next = target && width > 0 && height > 0
+        ? { x: target.offsetLeft, y: target.offsetTop, width, height }
         : null;
-      // 侧栏开合时容器每帧都在变宽，选中项位置多半没动：没变就不触发重渲染
-      setRect((prev) =>
-        prev &&
-        next &&
-        prev.x === next.x &&
-        prev.y === next.y &&
-        prev.width === next.width &&
-        prev.height === next.height
-          ? prev
-          : next,
-      );
+      setIndicator((current) => {
+        const previous = current.rect;
+        if (previous === next || (previous && next &&
+          previous.x === next.x && previous.y === next.y &&
+          previous.width === next.width && previous.height === next.height)) return current;
+        return { rect: next, animate: selectionChanged && previous !== null && next !== null };
+      });
     };
-    measure();
+    measure(!Object.is(previousValue.current, value));
+    previousValue.current = value;
     if (typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(measure);
+    const observer = new ResizeObserver(() => measure(false));
     observer.observe(container);
-    for (const child of Array.from(container.children)) observer.observe(child);
+    for (const button of container.querySelectorAll(':scope > button')) observer.observe(button);
     return () => observer.disconnect();
   }, [selector, value]);
 
-  React.useEffect(() => {
-    if (!rect || animate) return;
-    const frame = requestAnimationFrame(() => setAnimate(true));
-    return () => cancelAnimationFrame(frame);
-  }, [rect, animate]);
-
-  return { ref, rect, animate };
+  return { ref, ...indicator };
 }
 
 const MOTION =

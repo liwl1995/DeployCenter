@@ -41,6 +41,7 @@ export function SegmentedControl<T extends string | number>({
   ...rest
 }: SegmentedControlProps<T>) {
   const indicator = useSlidingIndicator<HTMLDivElement>('[aria-pressed="true"]', value);
+  const thumbRadius = size === 'md' ? 'rounded-[7px]' : 'rounded-[5px]';
   return (
     <div
       ref={indicator.ref}
@@ -56,7 +57,7 @@ export function SegmentedControl<T extends string | number>({
       <SegmentThumb
         rect={indicator.rect}
         animate={indicator.animate}
-        className={size === 'md' ? 'rounded-[7px]' : 'rounded-[5px]'}
+        className={thumbRadius}
       />
       {items.map((item) => {
         const pressed = item.value === value;
@@ -75,6 +76,7 @@ export function SegmentedControl<T extends string | number>({
                 : 'rounded-[5px] px-2.5 text-caption',
               item.className,
               pressed && 'text-fg-1',
+              pressed && !indicator.rect && ['bg-surface shadow-v7-sm', thumbRadius],
             )}
           >
             {Icon ? (
