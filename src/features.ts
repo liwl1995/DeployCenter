@@ -35,7 +35,11 @@ export type DirectoryCheck = {
 export type LogContext = {
   time?: number;
   step?: string;
+  stepKey?: string;
   command?: string;
+  source?: 'local' | 'remote' | 'container';
+  kind?: 'step' | 'command' | 'output' | 'upload';
+  level?: 'info' | 'warning' | 'error';
   offset?: number;
   end?: number;
 };

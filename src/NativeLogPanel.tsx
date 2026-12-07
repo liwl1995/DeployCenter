@@ -4,7 +4,8 @@ import type { ReactNode } from 'react';
 import { useEffect, useRef, useState } from 'react';
 import type { DesktopAPI, DesktopEvent } from './platform';
 import { desktop } from './platform';
-import { LogAccumulator, logLevel, type LogLine } from './log-model';
+import { LogAccumulator, type LogLine } from './log-model';
+import { entryLevel, type DeploymentLog } from './deployment-log';
 import { VirtualLogs } from './LogViewer';
 /** 原始日志按范围分批读取，实时追加与较早页面分开，避免重复或覆盖用户正在复制的行。 */
 export function NativeLogPanel({
@@ -18,6 +19,7 @@ export function NativeLogPanel({
   initial,
   focusStep,
   focusError,
+  deployment,
   api = desktop!,
 }: {
   active?: boolean;
@@ -30,6 +32,7 @@ export function NativeLogPanel({
   initial: string[];
   focusStep?: ({ name: string } | { names: string[] }) & { nonce: number; fallbackToError?: boolean };
   focusError?: number;
+  deployment?: DeploymentLog;
   api?: DesktopAPI;
 }) {
   const [lines, setLines] = useState<LogLine[]>([]),
@@ -163,10 +166,13 @@ export function NativeLogPanel({
     setError('');
     setMessage(locate ? '正在分批查找较早日志，可取消。' : '正在加载较早日志…');
     try {
-      const find = () =>
-        currentLines.current.find((l) =>
-          locate?.steps ? locate.steps.includes(l.step || '') : logLevel(l.text) === 'error',
-        );
+      const find = () => {
+        const lines = currentLines.current;
+        const steps = locate?.steps;
+        if (!steps) return lines.find((line) => entryLevel(line) === 'error');
+        const matches = (line: LogLine) => steps.includes(line.step || '');
+        return lines.find((line) => matches(line) && entryLevel(line) === 'error') || lines.find(matches);
+      };
       if (locate)
         while (
           epoch.current === requestEpoch &&
@@ -180,7 +186,7 @@ export function NativeLogPanel({
       if (epoch.current === requestEpoch && !cancelled.current) {
         const line = locate
           ? find() ?? (locate.fallbackToError
-            ? currentLines.current.find((entry) => logLevel(entry.text) === 'error')
+            ? currentLines.current.find((entry) => entryLevel(entry) === 'error')
             : undefined)
           : currentLines.current[0];
         if (line) {
@@ -262,6 +268,7 @@ export function NativeLogPanel({
         initialFollow={initialFollow}
         active={active}
         compact={compact}
+        deployment={deployment}
         trailing={trailing}
         entries={lines}
         focusLine={focusLine}

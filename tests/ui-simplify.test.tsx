@@ -74,6 +74,11 @@ it('失败时收起阶段详情，定位按钮直接跳到错误日志', () => {
   expect(screen.queryByRole('tooltip')).toBeNull();
   const stages = screen.getByRole('group', { name: '部署阶段' });
   expect(within(stages).getByRole('button', { name: '上传与校验 · 未执行' })).toBeTruthy();
+  const stageHeaders = screen.getByRole('log').querySelectorAll('.deploy-log-phase[data-log-row] button');
+  expect(stageHeaders[0].textContent).toContain('构建');
+  expect(stageHeaders[1].textContent).toContain('上传与校验 · 未执行');
+  expect(stageHeaders[1].querySelector('.deploy-log-duration')?.textContent).toBe('—');
+  expect((stageHeaders[1] as HTMLButtonElement).disabled).toBe(true);
   fireEvent.mouseEnter(within(stages).getByRole('button', { name: '构建 · 失败' }));
   expect(screen.getByRole('tooltip').textContent).toContain('构建详情');
   fireEvent.change(screen.getByLabelText('日志级别'), { target: { value: 'error' } });

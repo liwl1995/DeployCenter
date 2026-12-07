@@ -1,12 +1,62 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { LogAccumulator, logLevel, type LogLine } from '../src/log-model';
 import { VirtualLogs } from '../src/LogViewer';
+import type { DeploymentLog } from '../src/deployment-log';
 import { LogWrapContext } from '../src/log-wrap';
 afterEach(() => {
   cleanup();
   window.getSelection()?.removeAllRanges();
+});
+it('部署日志可展开原始输出、复制命令，并保留已完成的上传条', () => {
+  const onCopy = vi.fn();
+  const deployment: DeploymentLog = {
+    running: false,
+    onCopy,
+    stages: [
+      {
+        name: '构建', status: 'success', duration: '2.0 秒', summary: '已完成', unreached: false,
+        steps: [{ key: 'build', label: '构建部署文件', status: 'success', elapsed: 2 }],
+      },
+      {
+        name: '上传与校验', status: 'success', duration: '1.0 秒', summary: '已完成', unreached: false,
+        steps: [{ key: 'upload', label: '上传文件', status: 'success', elapsed: 1 }],
+      },
+      {
+        name: '检查', status: 'success', duration: '1.0 秒', summary: '已完成', unreached: false,
+        steps: [{ key: 'health', label: '健康检查', status: 'success', elapsed: 1 }],
+      },
+    ],
+  };
+  render(<VirtualLogs compact deployment={deployment} entries={[
+    { id: 'build:0', text: '执行命令（本机）：mvnw.cmd package', stepKey: 'build', source: 'local', kind: 'command', time: 1000 },
+    { id: 'build:40', text: '[INFO] BUILD SUCCESS', stepKey: 'build', kind: 'output', time: 1500 },
+    { id: 'target:0', text: '上传完成 · 100% · 1.0 / 1.0 MB', stepKey: 'upload', kind: 'upload' },
+    { id: 'target:40', text: '执行命令（远端）：sha256sum -- upload.jar', stepKey: 'upload', source: 'remote', kind: 'command', time: 2000 },
+    { id: 'target:90', text: 'HTTP GET 返回 200（仅 2xx 通过）', stepKey: 'health', time: 2500 },
+    { id: 'target:130', text: '本机健康检查第 1 次：通过', stepKey: 'health', time: 2600 },
+    { id: 'target:170', text: '目标结果：健康检查通过。', stepKey: 'health', time: 2700 },
+  ]} />);
+  expect(screen.queryByText('[INFO] BUILD SUCCESS')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: /命令输出.*1 行/ }));
+  const mavenOutput = screen.getByText('[INFO] BUILD SUCCESS').closest('.deploy-log-row')!;
+  expect(mavenOutput.hasAttribute('data-maven-output')).toBe(true);
+  expect(mavenOutput.querySelector('time')).toBeNull();
+  const maven = screen.getByText('mvnw.cmd package');
+  expect(maven.closest('.deploy-log-row')?.querySelector('time')).toBeNull();
+  const remote = screen.getByText('sha256sum -- upload.jar');
+  expect(remote.closest('.deploy-log-row')?.querySelector('time')).toBeTruthy();
+  expect(remote.parentElement?.querySelector('span')?.textContent).toBe('远端 · bash');
+  fireEvent.click(maven.parentElement!.querySelector('button')!);
+  expect(onCopy).toHaveBeenCalledWith('mvnw.cmd package');
+  expect(screen.getByRole('progressbar', { name: '最终文件上传进度' }).getAttribute('value')).toBe('100');
+  for (const text of ['本机健康检查第 1 次：通过', '目标结果：健康检查通过。']) {
+    const row = screen.getByText(text).closest('.deploy-log-row') as HTMLElement;
+    expect(within(row).getByRole('img', { name: '已完成' })).toBeTruthy();
+  }
+  const response = screen.getByText('HTTP GET 返回 200（仅 2xx 通过）').closest('.deploy-log-row') as HTMLElement;
+  expect(within(response).queryByRole('img', { name: '已完成' })).toBeNull();
 });
 it('分片和重叠实时数据只合并一次，中文字节偏移与旧行引用保持稳定', () => {
   const c = new LogAccumulator();

@@ -5,8 +5,11 @@ import { fmtTime } from './model';
 import { logLevel, type LogLine } from './log-model';
 import { copyText } from './clipboard';
 import { LogWrapContext } from './log-wrap';
+import { deploymentLogRows, entryLevel, type DeploymentLog, type DeploymentLogRow } from './deployment-log';
+import { DeploymentLogRowView } from './DeploymentLogRow';
 const height = 28;
 type Row = { id: string; kind: 'group' | 'command' | 'line'; step: string; line: LogLine };
+type DisplayRow = Row | { id: string; kind: 'deployment'; row: DeploymentLogRow };
 function rowAt(offsets: number[] | undefined, position: number) {
   if (!offsets) return Math.floor(position / height);
   let low = 0;
@@ -35,6 +38,7 @@ export function VirtualLogs({
   focusError,
   focusLine,
   onExport,
+  deployment,
 }: {
   entries: LogLine[];
   active?: boolean;
@@ -51,6 +55,7 @@ export function VirtualLogs({
   focusStep?: { name: string; nonce: number };
   focusError?: number;
   onExport?: () => void;
+  deployment?: DeploymentLog;
 }) {
   const root = useRef<HTMLDivElement>(null),
     viewport = useRef<HTMLDivElement>(null),
@@ -58,6 +63,9 @@ export function VirtualLogs({
     batch = useRef<HTMLDivElement>(null),
     frozen = useRef(entries);
   const wrap = useContext(LogWrapContext);
+  const dynamicHeight = wrap || !!deployment;
+  const openLiveOutput = useRef(!!deployment?.running);
+  const latestEntry = useRef<string>(undefined);
   const [measured, setMeasured] = useState({ width: 0, heights: new Map<string, number>() });
   const focusedError = useRef<number>(undefined);
   const automaticTop = useRef<number | undefined>(undefined);
@@ -71,10 +79,22 @@ export function VirtualLogs({
     [hit, setHit] = useState(-1);
   const [located, setLocated] = useState<string>(),
     [collapsed, setCollapsed] = useState(new Set<string>()),
+    [outputs, setOutputs] = useState(new Map<string, boolean>()),
+    [unread, setUnread] = useState(0),
     [jump, setJump] = useState<string>(),
     [message, setMessage] = useState('');
   const visibleEntries = selected ? frozen.current : entries;
   if (!selected) frozen.current = entries;
+  useEffect(() => {
+    if (!deployment) return;
+    const previous = latestEntry.current;
+    latestEntry.current = entries.at(-1)?.id;
+    if (follow) setUnread(0);
+    else if (previous && previous !== latestEntry.current) {
+      const index = entries.findIndex((entry) => entry.id === previous);
+      if (index >= 0) setUnread((count) => count + entries.length - index - 1);
+    }
+  }, [entries, follow, !!deployment]);
   useEffect(() => {
     const change = () => {
       const selection = window.getSelection();
@@ -92,7 +112,7 @@ export function VirtualLogs({
       visibleEntries.filter(
         (line) =>
           level === 'all' ||
-          (level === 'error' ? logLevel(line.text) === 'error' : logLevel(line.text) !== 'info'),
+          (level === 'error' ? entryLevel(line) === 'error' : entryLevel(line) !== 'info'),
       ),
     [visibleEntries, level],
   );
@@ -105,7 +125,11 @@ export function VirtualLogs({
         : [],
     [filtered, query],
   );
-  const rows = useMemo(() => {
+  const rows = useMemo<DisplayRow[]>(() => {
+    if (deployment) return deploymentLogRows(
+      deployment, visibleEntries, filtered, collapsed, outputs, openLiveOutput.current,
+      level !== 'all', !!trailing, located,
+    ).map((row) => ({ id: row.id, kind: 'deployment', row }));
     const result: Row[] = [];
     if (!grouped) return filtered.map((line) => ({ id: line.id, kind: 'line' as const, line, step: '' }));
     let previous = '',
@@ -125,25 +149,27 @@ export function VirtualLogs({
       result.push({ id: line.id, kind: 'line', step, line });
     }
     return result;
-  }, [filtered, collapsed, grouped]);
+  }, [filtered, collapsed, grouped, deployment, visibleEntries, outputs, level, !!trailing, located]);
   const offsets = useMemo(() => {
-    if (!wrap) return undefined;
+    if (!dynamicHeight) return undefined;
     // 只测量已进入虚拟窗口的行，其他行以单行高度估算。
     const result = [0];
     for (const row of rows)
       result.push(result[result.length - 1] + (measured.heights.get(row.id) ?? height));
     return result;
-  }, [rows, wrap, measured]);
+  }, [rows, dynamicHeight, measured]);
   const rowOffset = (index: number) => offsets?.[index] ?? index * height;
   const jumpTo = (line: LogLine) => {
     setLocated(line.id);
     setFollow(false);
-    setCollapsed((old) => {
+    if (deployment) setCollapsed(new Set());
+    else setCollapsed((old) => {
       const next = new Set(old);
       next.delete(line.step || '未记录步骤');
       return next;
     });
-    setJump(line.id);
+    setJump(line.kind === 'step' && line.stepKey && /^(?:开始|完成)：/.test(line.text)
+      ? 'step:' + line.stepKey : line.id);
   };
   useEffect(() => {
     if (focusLine) {
@@ -177,7 +203,7 @@ export function VirtualLogs({
   }, [focusStep]);
   useEffect(() => {
     if (!focusError || focusedError.current === focusError) return;
-    const line = entries.find((x) => logLevel(x.text) === 'error');
+    const line = entries.find((x) => entryLevel(x) === 'error');
     if (line) {
       focusedError.current = focusError;
       setLevel('all');
@@ -202,7 +228,7 @@ export function VirtualLogs({
     if (jump) {
       const index = rows.findIndex((r) => r.id === jump);
       if (index >= 0) {
-        scrollTo(Math.min(rowOffset(index), end()));
+        scrollTo(Math.min(Math.max(0, rowOffset(index) - (deployment ? height : 0)), end()));
         setJump(undefined);
       }
     } else if (follow || latest !== lastJump.current) {
@@ -248,7 +274,7 @@ export function VirtualLogs({
   useLayoutEffect(() => {
     const el = viewport.current;
     const visible = batch.current;
-    if (!wrap || !active || selected || !el || !visible) return;
+    if (!dynamicHeight || !active || selected || !el || !visible) return;
     const measure = () => {
       const width = el.clientWidth;
       if (!width) return;
@@ -271,9 +297,25 @@ export function VirtualLogs({
     observer.observe(el);
     observer.observe(visible);
     return () => observer.disconnect();
-  }, [wrap, active, selected, rows, start, end]);
+  }, [dynamicHeight, wrap, active, selected, rows, start, end]);
+  const togglePhase = (id: string) => setCollapsed((old) => {
+    const next = new Set(old);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    return next;
+  });
+  let sticky: DeploymentLogRow | undefined;
+  if (deployment && top > 0) {
+    for (let index = Math.min(rowAt(offsets, top), rows.length - 1); index >= 0; index--) {
+      const item = rows[index];
+      if (item.kind === 'deployment' && item.row.kind === 'phase') {
+        if (top > rowOffset(index) + 1) sticky = item.row;
+        break;
+      }
+    }
+  }
   return (
-    <div className="log-viewer" ref={root}>
+    <div className={'log-viewer' + (deployment ? ' deploy-execution-log' : '')} ref={root}>
       {showToolbar && (compact ? (
         <div className="log-toolbar log-toolbar-compact">
           <h2 className="log-heading">执行日志</h2>
@@ -375,6 +417,7 @@ export function VirtualLogs({
         data-wrap={wrap}
         aria-label={label}
         role="log"
+        aria-relevant={deployment ? 'additions' : undefined}
         ref={viewport}
         onScroll={(e) => {
           if (!active) return;
@@ -389,11 +432,24 @@ export function VirtualLogs({
           }
         }}
       >
+        {sticky && deployment && <div className="deploy-log-sticky">
+          <DeploymentLogRowView row={sticky} collapsed={collapsed.has(sticky.id)}
+            toggle={togglePhase} onCopy={deployment.onCopy} running={deployment.running} sticky />
+        </div>}
         <div ref={content} className="log-content">
           <div style={{ height: rowOffset(rows.length), position: 'relative', minWidth: '100%' }}>
             <div ref={batch} style={{ position: 'absolute', top: rowOffset(start), minWidth: '100%', width: wrap ? '100%' : undefined }}>
               {rows.slice(start, end).map((row) =>
-                row.kind === 'group' ? (
+                row.kind === 'deployment' && deployment ? (
+                  <DeploymentLogRowView key={row.id} row={row.row} collapsed={collapsed.has(row.id)}
+                    onCopy={deployment.onCopy} trailing={trailing} located={located}
+                    running={deployment.running} covered={sticky?.id === row.id}
+                    toggle={row.row.kind === 'output' ? (id) => {
+                      const isOpen = row.row.kind === 'output' && row.row.open;
+                      setLocated(undefined);
+                      setOutputs((old) => new Map(old).set(id, !isOpen));
+                    } : togglePhase} />
+                ) : row.kind === 'deployment' ? null : row.kind === 'group' ? (
                   <div key={row.id} className="log-group" data-log-row={row.id}>
                     <button
                       aria-expanded={!collapsed.has(row.step)}
@@ -438,9 +494,19 @@ export function VirtualLogs({
               )}
             </div>
           </div>
-          {trailing}
+          {!deployment && trailing}
         </div>
       </div>
+      {deployment && !follow && unread > 0 && (
+        <Button className="deploy-log-unread" size="compact" onClick={() => {
+          setLevel('all');
+          setCollapsed(new Set());
+          setJump(undefined);
+          setFollow(true);
+        }}>
+          {unread} 条新日志 ↓
+        </Button>
+      )}
     </div>
   );
 }

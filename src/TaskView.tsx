@@ -7,6 +7,7 @@ import { Badge, Card, Demo, download } from './ui';
 import { MoreMenu, type MenuAction } from './EntityActions';
 import { useTaskClock } from './task-clock';
 import { UploadProgress } from './UploadProgress';
+import type { DeploymentLog } from './deployment-log';
 import { NativeLogPanel } from './NativeLogPanel';
 import { VirtualLogs } from './LogViewer';
 import { diagnostics } from './validation';
@@ -210,6 +211,17 @@ export function TaskView({
   const stage = preview?.target === inspected && preview.active === active ? preview.index : null;
   const logs = [...task.buildLogs, ...(run?.logs || [])];
   const targetId = run?.target.id || 'none';
+  const logLayout: DeploymentLog | undefined = deployment ? {
+    running: active,
+    upload: run?.upload,
+    onCopy,
+    stages: stages.map((entry, index) => ({
+      ...entry,
+      steps: groups[index].steps,
+      unreached: unreached(index) || (!active && (task.status === 'cancelled' || run?.status === 'skipped') &&
+        groups[index].steps.every((step) => step.status === 'pending' || step.status === 'skipped')),
+    })),
+  } : undefined;
   const showStage = (index: number, source: 'pointer' | 'keyboard') => {
     setPreview((previous) =>
       source === 'keyboard' && previous?.source === 'pointer' &&
@@ -514,13 +526,14 @@ export function TaskView({
         <Card className="task-log-card">
           {desktop ? (
             <NativeLogPanel
-              key={targetId}
+              key={task.id + ':' + targetId}
               initialFollow={initialFollow}
               taskId={task.id}
               targetId={targetId}
               initial={logs}
               compact
               running={active}
+              deployment={logLayout}
               trailing={
                 run?.steps.find((s) => s.key === 'upload')?.status === 'running' && run.upload ? (
                   <UploadProgress upload={run.upload} />
@@ -531,7 +544,9 @@ export function TaskView({
             />
           ) : (
             <VirtualLogs
+              key={task.id + ':' + targetId}
               compact
+              deployment={logLayout}
               initialFollow={initialFollow}
               trailing={
                 run?.steps.find((s) => s.key === 'upload')?.status === 'running' && run.upload ? (

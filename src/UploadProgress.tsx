@@ -2,7 +2,6 @@ import type { RunTarget } from './model';
 /** 上传状态原位更新，不作为新日志行落盘，避免进度刷屏或掩盖关键事件。 */
 export function UploadProgress({ upload }: { upload: NonNullable<RunTarget['upload']> }) {
   const percent = Math.min(100, Math.max(0, upload.percent));
-  const done = Math.round(percent / 5);
   return (
     <div
       className="terminal-upload"
@@ -12,10 +11,8 @@ export function UploadProgress({ upload }: { upload: NonNullable<RunTarget['uplo
       aria-valuemin={0}
       aria-valuemax={100}
     >
-      <span>
-        上传 [{'='.repeat(done)}
-        {'-'.repeat(20 - done)}]
-      </span>
+      <span>上传</span>
+      <progress aria-hidden="true" value={percent} max={100} />
       <b>{percent}%</b>
       <span>
         {(upload.bytes / 1048576).toFixed(1)} / {(upload.total / 1048576).toFixed(1)} MB

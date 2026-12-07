@@ -834,7 +834,7 @@ test('日志优先任务页的八种状态与连续输出在三个尺寸下可�
         config.services[0],
         config.targets.slice(0, multi ? 3 : 1),
         {},
-        'existing',
+        fixture === 'success' ? 'rebuild' : 'existing',
       );
       task.status =
         status === 'running' || status === 'cancelled'
@@ -850,7 +850,7 @@ test('日志优先任务页的八种状态与连续输出在三个尺寸下可�
       task.artifact.sha256 = 'b'.repeat(64);
       task.deployedCommit = 'a'.repeat(40);
       task.buildSteps.forEach((step) => {
-        step.status = step.key === 'build' ? 'skipped' : 'success';
+        step.status = step.key === 'build' && fixture !== 'success' ? 'skipped' : 'success';
       });
       task.targets.forEach((target, index) => {
         target.status = index === 1 ? 'success' : index === 2 ? 'skipped' : status;
@@ -865,6 +865,9 @@ test('日志优先任务页的八种状态与连续输出在三个尺寸下可�
         if (status === 'running') target.upload = { bytes: 20, total: 100, speed: 2, percent: 20 };
         if (fixture === 'rollback-failed')
           target.steps.push({ key: 'rollback', label: '恢复旧版本', status: 'failed' });
+        if (fixture === 'rollback-failed')
+          target.steps.filter((step) => ['health', 'containerHash', 'stability'].includes(step.key))
+            .forEach((step) => { step.status = 'skipped'; });
         if (status === 'rolledback')
           target.steps.push({ key: 'rollback', label: '恢复旧版本', status: 'success' });
       });
@@ -878,6 +881,22 @@ test('日志优先任务页的八种状态与连续输出在三个尺寸下可�
         path.join(dir, 'logs', task.id, 'build.log'),
         '已准备现有 JAR\n文件校验通过\n',
       );
+      if (fixture === 'success') {
+        const buildFile = path.join(dir, 'logs', task.id, 'build.log');
+        const entries = [
+          { kind: 'command', text: '执行命令（本机）：mvnw.cmd clean package\n' },
+          { kind: 'output', text: '[INFO] Scanning for projects...\n[INFO] BUILD SUCCESS\n' },
+        ];
+        let offset = 0;
+        const contexts = entries.map(({ kind, text }) => {
+          const start = offset;
+          offset += Buffer.byteLength(text);
+          return JSON.stringify({ kind, offset: start, end: offset, time: task.startedAt,
+            stepKey: 'build', source: 'local' });
+        });
+        await fs.writeFile(buildFile, entries.map(({ text }) => text).join(''));
+        await fs.writeFile(buildFile + '.context.jsonl', contexts.join('\n') + '\n');
+      }
       await fs.writeFile(
         path.join(dir, 'logs', task.id, task.targets[0].target.id + '.log'),
         '连接已建立\n' +
@@ -885,6 +904,30 @@ test('日志优先任务页的八种状态与连续输出在三个尺寸下可�
             ? '错误：启动服务未通过\n'
             : '远程执行日志\n'),
       );
+      if (fixture === 'success' || fixture === 'rollback-failed') {
+        const source = task.targets[0];
+        const logFile = path.join(dir, 'logs', task.id, source.target.id + '.log');
+        const records = [
+          { text: '连接已建立\n', stepKey: 'connect' },
+          { text: '上传完成 · 100% · 105.1 / 105.1 MB · 平均 6.4 MB/s\n', stepKey: 'upload', kind: 'upload' },
+          { text: '执行命令（远端）：docker start crm\n', source: 'remote', stepKey: 'start', kind: 'command' },
+          ...(fixture === 'rollback-failed'
+            ? [{ text: '错误：启动服务未通过\nBind for 0.0.0.0:8848 failed\n', stepKey: 'start', kind: 'output', source: 'remote' }]
+            : [
+                { text: '本机健康检查第 1 次：通过\n', stepKey: 'health', source: 'local' },
+                { text: '目标结果：健康检查通过。\n', stepKey: 'health' },
+              ]),
+        ];
+        let offset = 0;
+        const contexts = records.map(({ text, ...context }) => {
+          const start = offset;
+          offset += Buffer.byteLength(text);
+          return JSON.stringify({ ...context, step: source.steps.find((step) => step.key === context.stepKey)?.label,
+            time: task.startedAt, offset: start, end: offset });
+        });
+        await fs.writeFile(logFile, records.map((record) => record.text).join(''));
+        await fs.writeFile(logFile + '.context.jsonl', contexts.join('\n') + '\n');
+      }
       await page.reload();
       if (fixture === 'running') await page.getByRole('button', { name: '当前任务', exact: true }).click();
       else {
@@ -901,12 +944,82 @@ test('日志优先任务页的八种状态与连续输出在三个尺寸下可�
       await expect(taskPage.getByRole('group', { name: '选择任务目标' })).toHaveCount(
         multi ? 1 : 0,
       );
+      if (fixture === 'rollback-failed') {
+        await taskPage.getByRole('heading', { level: 1 }).hover();
+        const log = taskPage.getByRole('log');
+        const headers = log.locator('.deploy-log-phase');
+        const skipped = headers.getByRole('button', { name: /检查.*未执行/ });
+        await expect(skipped).toBeVisible();
+        await expect(skipped).toBeDisabled();
+        await expect(skipped.locator('.deploy-log-duration')).toHaveText('—');
+        const executed = headers.getByRole('button', { name: /失败.*切换/ });
+        const styles = await log.evaluate((el) => {
+          const buttons = Array.from(el.querySelectorAll<HTMLButtonElement>('.deploy-log-phase button'));
+          const find = (name: string) => buttons.find((button) => button.textContent?.startsWith(name))!;
+          return ['切换', '检查'].map((name) => {
+            const style = getComputedStyle(find(name));
+            return [style.gridTemplateColumns, style.minHeight, style.backgroundColor];
+          });
+        });
+        expect(styles[1]).toEqual(styles[0]);
+        await executed.focus();
+        await page.keyboard.press('Enter');
+        await expect(executed).toHaveAttribute('aria-expanded', 'false');
+        await page.keyboard.press('Enter');
+        await expect(executed).toHaveAttribute('aria-expanded', 'true');
+      }
+      if (fixture === 'success') {
+        const log = taskPage.getByRole('log');
+        await expect(log.getByRole('progressbar', { name: '最终文件上传进度' })).toHaveAttribute('value', '100');
+        await expect(log.getByText('docker start crm', { exact: true })).toBeVisible();
+        await expect(log.locator('.deploy-log-command span').filter({ hasText: '远端 · bash' })).toHaveCount(1);
+        const leftEdges = await log.evaluate((el) => {
+          const start = el.querySelector('[data-log-row="step:start"] > strong')!;
+          const command = el.querySelector('.deploy-log-command')!;
+          const upload = el.querySelector('.deploy-log-transfer')!;
+          return [start, command, upload].map((node) => node.getBoundingClientRect().left);
+        });
+        expect(new Set(leftEdges).size).toBe(1);
+        const passed = log.locator('[data-log-line]').filter({ hasText: '目标结果：健康检查通过。' });
+        await expect(passed.getByRole('img', { name: '已完成' })).toBeVisible();
+        await taskPage.getByLabel('跟随最新').uncheck();
+        await log.evaluate((el) => { el.scrollTop = 0; });
+        await log.getByRole('button', { name: '命令输出 · 2 行' }).click();
+        await expect(log.locator('[data-maven-output] time')).toHaveCount(0);
+        await expect(log.locator('[data-maven-output]')).toHaveCount(2);
+        const hierarchy = await log.evaluate((el) => {
+          const stage = el.querySelector('[data-log-row="phase:0"] strong')!;
+          const step = el.querySelector('[data-log-row="step:build"] strong')!;
+          const command = el.querySelector('[data-log-row="build:0"] .deploy-log-command')!;
+          const output = el.querySelector('[data-maven-output] .log-text')!;
+          const content = document.createRange();
+          content.selectNodeContents(output);
+          return [stage, step, command, content].map((node) => node.getBoundingClientRect().left);
+        });
+        expect(hierarchy[0]).toBeLessThan(hierarchy[1]);
+        expect(hierarchy[1]).toBe(hierarchy[2]);
+        expect(hierarchy[2]).toBeLessThan(hierarchy[3]);
+      }
       if (multi)
         await expect(
           taskPage.getByRole('group', { name: '选择任务目标' }).getByRole('button'),
         ).toHaveCount(3);
       if (fixture === 'running') {
         await page.emulateMedia({ reducedMotion: 'no-preference' });
+        const log = taskPage.getByRole('log');
+        const step = log.locator('[data-log-row="step:upload"]');
+        const phase = log.locator('[data-log-row="phase:1"]');
+        const follow = taskPage.getByLabel('跟随最新');
+        await follow.uncheck();
+        await expect(phase.locator('.deploy-log-icon')).toHaveCount(0);
+        const spinner = step.locator('.deploy-log-icon .spin');
+        await expect.poll(() => spinner.evaluate((el) => el.getAnimations()[0]?.playState)).toBe('running');
+        for (const row of [phase, step]) {
+          const duration = row.locator('.deploy-log-duration');
+          const before = await duration.textContent();
+          await expect.poll(() => duration.textContent()).not.toBe(before);
+        }
+        await follow.check();
         await expect(taskPage.locator('.task-stage-panel')).toHaveCount(0);
         const upload = taskPage
           .getByRole('group', { name: '部署阶段' })
@@ -939,6 +1052,7 @@ test('日志优先任务页的八种状态与连续输出在三个尺寸下可�
         await page.emulateMedia({ reducedMotion: 'reduce' });
         await expect(phaseDetails).toHaveCSS('animation-name', 'none');
         await expect(taskPage.locator('.task-stage .spin')).toHaveCSS('animation-name', 'none');
+        await expect(step.locator('.deploy-log-icon .spin')).toHaveCSS('animation-name', 'none');
         await page.emulateMedia({ reducedMotion: 'no-preference' });
         const progress = taskPage.getByRole('progressbar', { name: '文件上传进度' });
         await expect(progress).toBeVisible();
@@ -994,6 +1108,16 @@ test('日志优先任务页的八种状态与连续输出在三个尺寸下可�
             return last.top >= box.top && last.bottom <= box.top + el.clientHeight;
           })).toBe(true);
         }
+        await viewport.evaluate((el) => { el.scrollTop -= 200; });
+        await expect(taskPage.getByLabel('跟随最新')).not.toBeChecked();
+        await app.evaluate(({ BrowserWindow }, { taskId, targetId }) => {
+          BrowserWindow.getAllWindows()[0].webContents.send('deploy:event', {
+            kind: 'log', taskId, targetId, text: '暂停跟随后到达的日志\n',
+          });
+        }, { taskId: task.id, targetId: task.targets[0].target.id });
+        await taskPage.getByRole('button', { name: '1 条新日志 ↓' }).click();
+        await expect(taskPage.getByLabel('跟随最新')).toBeChecked();
+        await expect(viewport.getByText('暂停跟随后到达的日志')).toBeInViewport();
       }
       if (fixture === 'unverified') {
         await taskPage.getByRole('button', { name: '去配置健康检查' }).click();

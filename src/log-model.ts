@@ -1,5 +1,8 @@
 import type { LogContext } from './features';
-export type LogLine = { id: string; text: string; time?: number; step?: string; command?: string };
+export type LogLine = Pick<LogContext, 'time' | 'step' | 'stepKey' | 'command' | 'source' | 'kind' | 'level'> & {
+  id: string;
+  text: string;
+};
 export type LogLevel = 'error' | 'warning' | 'info';
 export const logLevel = (text: string): LogLevel =>
   /\[ERROR\]|错误|执行失败|构建失败|检查失败|ERROR\b/i.test(text)
@@ -46,7 +49,11 @@ export class LogAccumulator {
           text: value,
           time: context.time,
           step: context.step,
+          stepKey: context.stepKey,
           command: context.command,
+          source: context.source,
+          kind: context.kind,
+          level: context.level,
         });
       }
       if (complete) state.partial = undefined;

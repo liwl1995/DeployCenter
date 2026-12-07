@@ -113,10 +113,58 @@ describe('真实引擎的假能力测试（不访问文件、进程或网络）'
     await engine.run();
     expect(fake.builds).toBe(1);
     expect(fake.uploads).toHaveLength(3);
+    const completion = events.filter((event) => event.kind === 'log' && event.context?.kind === 'upload');
+    expect(completion).toHaveLength(3);
+    expect(new Set(completion.map((event) => event.kind === 'log' && event.targetId)).size).toBe(3);
+    expect(engine.task.targets.every((target) => target.logs.some((line) => line.startsWith('上传完成 · 100%')))).toBe(true);
     expect(engine.task.targets.every((r) => r.status === 'unverified')).toBe(true);
     expect(JSON.stringify(events)).not.toContain('password-not-for-storage');
     expect(engine.task.elapsed).toBeGreaterThan(0);
     expect(fake.deps.credentials.get('s72')).toBeUndefined();
+  });
+  it('同一批远端输出按字节位置归属步骤，安全命令进入原始日志', async () => {
+    const value = input();
+    const fake = fakeCapabilities(value);
+    const remote = fake.deps.remote;
+    const verifyOutput = '文件校验输出：中文\n';
+    const combined = Buffer.from(verifyOutput + '错误：新容器启动失败\n');
+    const journal = Buffer.from([
+      '1000\tSTEP\tverify\tSTART\t0',
+      '1001\tCOMMAND\tverify\tremote\tsha256sum -- upload.jar',
+      '1002\tSTEP\tverify\tOK',
+      '1003\tSTEP\tstart\tSTART\t' + Buffer.byteLength(verifyOutput),
+      '1004\tSTEP\tstart\tFAIL\t1',
+      '',
+    ].join('\n'));
+    fake.deps.remote = (...args) => {
+      const session = remote(...args);
+      const read = session.read;
+      session.read = async (file, offset, max = 262144) => {
+        const bytes = file.endsWith('/output.log') ? combined : file.endsWith('/journal') ? journal : undefined;
+        return bytes ? bytes.subarray(offset, offset + max) : read(file, offset, max);
+      };
+      const exec = session.exec;
+      session.exec = async (command, options) => {
+        const result = await exec(command, options);
+        if (command.includes('/state')) result.stdout = 'FAILED';
+        if (options?.input?.includes('printf "%s\\t%s\\t%s\\n" "$name"')) {
+          result.stdout = result.stdout.replace(/^journal\t\d+/m, 'journal\t' + journal.length)
+            .replace(/^output\.log\t\d+/m, 'output.log\t' + combined.length);
+        }
+        return result;
+      };
+      return session;
+    };
+    const events: WorkerMessage[] = [];
+    const engine = new Deployment(value, (event) => events.push(event), async () => false, fake.deps, async () => {});
+    await engine.run();
+    const logs = events.filter((event) => event.kind === 'log');
+    expect(logs.find((log) => log.context?.kind === 'command' && log.text.includes('sha256sum')))
+      .toMatchObject({ text: '执行命令（远端）：sha256sum -- upload.jar\n', context: { stepKey: 'verify' } });
+    expect(logs.find((log) => log.text.includes('文件校验输出'))?.context)
+      .toMatchObject({ stepKey: 'verify', kind: 'output' });
+    expect(logs.find((log) => log.text.includes('新容器启动失败'))?.context)
+      .toMatchObject({ stepKey: 'start', kind: 'output' });
   });
   it.each(['stop', 'continue'] as const)('失败策略 %s 作用于后续目标', async (policy) => {
     const value = input(2);

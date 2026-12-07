@@ -14,7 +14,11 @@ export class LogBatcher {
       last.taskId === message.taskId &&
       last.targetId === message.targetId &&
       last.context?.step === message.context?.step &&
-      last.context?.command === message.context?.command
+      last.context?.stepKey === message.context?.stepKey &&
+      last.context?.command === message.context?.command &&
+      last.context?.source === message.context?.source &&
+      last.context?.kind === message.context?.kind &&
+      last.context?.level === message.context?.level
     )
       last.text += message.text;
     else this.pending.push({ ...message });

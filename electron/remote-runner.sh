@@ -20,13 +20,41 @@ source "$JOB/preflight"
 critical=0; restart_baseline="$INITIAL_RESTARTS"; current=verify
 now_ms() { local value; value="$(date +%s%3N 2>/dev/null || true)"; if [[ "$value" =~ ^[0-9]{13}$ ]]; then printf '%s' "$value"; else printf '%s000' "$(date +%s)"; fi; }
 event() { printf '%s\t%s\t%s\t%s\n' "$(now_ms)" "$1" "$2" "$3" >> "$JOB/journal"; }
+# 只追踪由应用生成的参数，自定义脚本和探测地址只记录用途。
+command_event() {
+  local source="$1" rendered
+  shift
+  printf -v rendered '%q ' "$@"
+  printf '%s\tCOMMAND\t%s\t%s\t%s\n' "$(now_ms)" "$current" "$source" "${rendered% }" >> "$JOB/journal" || :
+}
+notice() { printf '%s\tDETAIL\t%s\t%s\n' "$(now_ms)" "$current" "$1" >> "$JOB/journal" || :; }
+begin_step() {
+  local offset
+  offset="$(stat -c%s -- "$JOB/output.log" 2>/dev/null)" || offset=''
+  printf '%s\tSTEP\t%s\tSTART\t%s\n' "$(now_ms)" "$current" "$offset" >> "$JOB/journal"
+}
 state() { (set -C; printf '%s' "$1" > "$JOB/state.next") && mv -f -- "$JOB/state.next" "$JOB/state"; }
 finish() { (set -C; printf '%s' "$1" > "$JOB/state.next"); }
 hash_file() { case "$algorithm" in sha256sum) sha256sum -- "$1" | awk '{print $1}';; shasum) shasum -a 256 -- "$1" | awk '{print $1}';; openssl) openssl dgst -sha256 "$1" | awk '{print $NF}';; none) printf '';; esac; }
 hash_stream() { case "$algorithm" in sha256sum) sha256sum | awk '{print $1}';; shasum) shasum -a 256 | awk '{print $1}';; openssl) openssl dgst -sha256 | awk '{print $NF}';; *) return 1;; esac; }
-verify_file() { [ "$(stat -c%s -- "$1")" = "$2" ] || return 1; if [ "$algorithm" != none ]; then [ "$(hash_file "$1")" = "$3" ] || return 1; fi; }
+verify_file() {
+  command_event remote stat -c%s -- "$1"
+  [ "$(stat -c%s -- "$1")" = "$2" ] || { printf '校验失败：文件大小与记录不一致\n' >&2; return 1; }
+  if [ "$algorithm" != none ]; then
+    case "$algorithm" in
+      sha256sum) command_event remote sha256sum -- "$1" ;;
+      shasum) command_event remote shasum -a 256 -- "$1" ;;
+      openssl) command_event remote openssl dgst -sha256 "$1" ;;
+    esac
+    [ "$(hash_file "$1")" = "$3" ] || { printf '校验失败：SHA-256 与记录不一致\n' >&2; return 1; }
+  fi
+}
+verify_upload() {
+  verify_file "$STAGE" "$NEW_SIZE" "$NEW_HASH" || return 1
+  if [ "$algorithm" = none ]; then notice '已确认仅按文件大小校验'; else notice '远端文件大小与 SHA-256 均一致'; fi
+}
 check_cancel() { if [ "$critical" = 0 ] && [ -f "$JOB/cancel" ]; then event STATE task CANCELLED; finish CANCELLED; exit 0; fi; }
-step() { check_cancel; current="$1"; shift; event STEP "$current" START; "$@"; event STEP "$current" OK; }
+step() { check_cancel; current="$1"; shift; begin_step; "$@"; event STEP "$current" OK; }
 skip() { check_cancel; current="$1"; event STEP "$current" SKIP; }
 run_custom() { timeout "$COMMAND_TIMEOUT" bash -c "$1"; }
 verify_schedule_baseline() {
@@ -38,9 +66,25 @@ verify_schedule_baseline() {
 }
 stop_service() {
   verify_schedule_baseline
-  if [ "$MODE" = docker ]; then timeout "$COMMAND_TIMEOUT" docker stop --time 30 "$CONTAINER"; elif [ "$old_exists" = 1 ] && [ -n "$STOP_CMD" ]; then if run_custom "$STOP_CMD"; then :; elif [ "$STOP_WARNING" = 1 ]; then printf '停止命令非零，按配置记录警告并继续\n'; else return 1; fi; fi; }
-start_service() { if [ "$MODE" = docker ]; then timeout "$COMMAND_TIMEOUT" docker start "$CONTAINER"; restart_baseline="$(timeout "$COMMAND_TIMEOUT" docker inspect -f '{{.RestartCount}}' "$CONTAINER")"; else run_custom "${RESTART_CMD:-$START_CMD}"; fi; }
-container_hash() { local expected="$1" actual; actual="$(timeout "$COMMAND_TIMEOUT" docker exec "$CONTAINER" sh -c 'command -v sha256sum >/dev/null || { printf "容器内缺少 sha256sum，不能完成最终校验\n" >&2; exit 1; }; sha256sum -- "$1"' _ "$CONTAINER_JAR" | awk '{print $1}')" || return 1; [ "$actual" = "$expected" ] || { printf '容器内 JAR 哈希不一致：expected=%s actual=%s\n' "$expected" "$actual" >&2; return 1; }; }
+  if [ "$MODE" = docker ]; then
+    command_event remote timeout "$COMMAND_TIMEOUT" docker stop --time 30 "$CONTAINER"
+    timeout "$COMMAND_TIMEOUT" docker stop --time 30 "$CONTAINER"
+  elif [ "$old_exists" = 1 ] && [ -n "$STOP_CMD" ]; then
+    notice '执行目标配置的停止命令'
+    if run_custom "$STOP_CMD"; then :; elif [ "$STOP_WARNING" = 1 ]; then printf '停止命令非零，按配置记录警告并继续\n'; else return 1; fi
+  fi
+}
+start_service() {
+  if [ "$MODE" = docker ]; then
+    command_event remote timeout "$COMMAND_TIMEOUT" docker start "$CONTAINER"
+    timeout "$COMMAND_TIMEOUT" docker start "$CONTAINER"
+    restart_baseline="$(timeout "$COMMAND_TIMEOUT" docker inspect -f '{{.RestartCount}}' "$CONTAINER")"
+  else
+    notice '执行目标配置的启动或重启命令'
+    run_custom "${RESTART_CMD:-$START_CMD}"
+  fi
+}
+container_hash() { local expected="$1" actual; command_event container sha256sum -- "$CONTAINER_JAR"; actual="$(timeout "$COMMAND_TIMEOUT" docker exec "$CONTAINER" sh -c 'command -v sha256sum >/dev/null || { printf "容器内缺少 sha256sum，不能完成最终校验\n" >&2; exit 1; }; sha256sum -- "$1"' _ "$CONTAINER_JAR" | awk '{print $1}')" || return 1; [ "$actual" = "$expected" ] || { printf '容器内 JAR 哈希不一致：expected=%s actual=%s\n' "$expected" "$actual" >&2; return 1; }; }
 stability() {
   local start stamp running restarts health; start="$(date +%s)"
   while :; do
@@ -66,6 +110,7 @@ container_ready() {
 health_check() {
   local attempt=0 code remaining limit deadline
   if [ "$HEALTH_DELAY" -gt 0 ]; then printf '启动等待 %s 秒后开始健康检查\n' "$HEALTH_DELAY"; sleep "$HEALTH_DELAY"; fi
+  printf '开始应用健康探测\n'
   deadline=$(( $(date +%s) + HEALTH_WINDOW ))
   if [ "$HEALTH_LOCATION" = local ] && { [ "$HEALTH_TYPE" = http ] || [ "$HEALTH_TYPE" = tcp ]; }; then
     rm -f -- "$JOB/local-health"; state AWAITING_LOCAL
@@ -84,9 +129,13 @@ health_check() {
     [ "$remaining" -gt 0 ] || break
     [ "$remaining" -ge "$limit" ] || limit="$remaining"
     if [ "$HEALTH_TYPE" = http ]; then
+      if [ "$attempt" = 1 ]; then printf '执行 HTTP GET 探测\n'; fi
       if code="$(curl --request GET --silent --show-error --max-time "$limit" -o /dev/null -w '%{http_code}' "$HEALTH_VALUE")"; then
         printf 'HTTP GET 返回 %s（仅 2xx 通过）\n' "$code"
-        if [[ "$code" =~ ^2[0-9][0-9]$ ]] && container_ready; then return 0; fi
+        if [[ "$code" =~ ^2[0-9][0-9]$ ]] && container_ready; then
+          printf '第 %s 次探测 · HTTP GET %s · 通过\n' "$attempt" "$code"
+          return 0
+        fi
       fi
     elif [ "$HEALTH_TYPE" = tcp ]; then
       if timeout "$limit" bash -c 'exec 3<>"/dev/tcp/$1/$2"' _ "$TCP_HOST" "$TCP_PORT" && container_ready; then return 0; fi
@@ -103,13 +152,15 @@ health_check() {
 }
 backup_old() {
   [ ! -e "$BACKUP" ] && [ ! -L "$BACKUP" ] || return 1
+  command_event remote cp -p -- "$JAR" "$BACKUP"
   cp -p -- "$JAR" "$BACKUP" || return 1
   verify_file "$BACKUP" "$old_size" "$old_hash" || return 1
   event BACKUP "$old_size" "${old_hash:-none}"
 }
 failure() {
   local code="$1"; trap - ERR; set +e
-  event STEP "$current" FAIL; printf '步骤 %s 执行失败（退出码 %s）\n' "$current" "$code" >&2
+  printf '%s\tSTEP\t%s\tFAIL\t%s\n' "$(now_ms)" "$current" "$code" >> "$JOB/journal"
+  printf '步骤 %s 执行失败（退出码 %s）\n' "$current" "$code" >&2
   printf '未自动回滚。请核实运行状态；如需恢复备份，请在部署中心确认回滚。\n'
   if [ "$MODE" = docker ]; then printf '\n=== 失败时容器最近 200 行 ===\n'; timeout "$COMMAND_TIMEOUT" docker logs --tail 200 "$CONTAINER" 2>&1 || true; fi
   finish FAILED
@@ -124,7 +175,7 @@ if [ "$MODE" = docker ]; then [ "$(timeout "$COMMAND_TIMEOUT" docker inspect -f 
 dc_dir "$JOB"
 [ "$(stat -c%d -- "$DIR")" = "$(stat -c%d -- "$JOB")" ]
 dc_file "$STAGE"
-step verify verify_file "$STAGE" "$NEW_SIZE" "$NEW_HASH"
+step verify verify_upload
 if [ "$old_exists" = 1 ]; then verify_file "$JAR" "$old_size" "$old_hash"; else [ ! -e "$JAR" ]; fi
 if [ "$BACKUP_ENABLED" = 1 ] && [ "$old_exists" = 1 ]; then step backup backup_old; else skip backup; fi
 # 元数据在停服前设置，权限错误不能把线上服务提前停掉。
@@ -139,8 +190,9 @@ step permissions prepare_metadata
 verify_schedule_baseline
 check_cancel; critical=1
 if [ "$MODE" = jar ] && [ "$old_exists" = 0 ]; then skip stop; else step stop stop_service; fi
-current=replace; event STEP replace START; mv -f -- "$STAGE" "$JAR"; event STEP replace OK
-if [ "$MODE" = jar ] && [ "$CHMOD_EXECUTABLE" = 1 ]; then step chmod chmod +x "$JAR"; fi
+current=replace; begin_step; command_event remote mv -f -- "$STAGE" "$JAR"; mv -f -- "$STAGE" "$JAR"; event STEP replace OK
+enable_executable() { command_event remote chmod +x "$JAR"; chmod +x "$JAR"; }
+if [ "$MODE" = jar ] && [ "$CHMOD_EXECUTABLE" = 1 ]; then step chmod enable_executable; fi
 step start start_service
 if [ "$MODE" = docker ]; then step containerHash container_hash "$NEW_HASH"; step stability stability; fi
 if [ "$HEALTH_TYPE" = none ]; then skip health; finish UNVERIFIED; else step health health_check; finish SUCCESS; fi

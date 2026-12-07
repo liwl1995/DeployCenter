@@ -4,6 +4,7 @@ import { LogBatcher } from './log-batcher';
 import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { shellQuote as q, seconds, type RunTarget, type Step, type Task } from '../src/model';
+import type { LogContext } from '../src/features';
 import { acceptBuild } from '../src/validation';
 import { jarPath } from './files';
 import { nativeCapabilities } from './native-capabilities';
@@ -45,6 +46,7 @@ export class Deployment {
   private controller = new AbortController();
   private transport?: Transport;
   private pendingLogs = new Map<string, string>();
+  private outputBoundaries: { offset: number; step: Step }[] = [];
   private lastSnapshot = 0;
   private logBatch = new LogBatcher((message) => this.send(message));
   constructor(
@@ -60,7 +62,7 @@ export class Deployment {
   private redact(text: string) {
     return this.deps.credentials.redact(text);
   }
-  private log(text: string, r?: RunTarget, flush = false, contextStep?: Step) {
+  private log(text: string, r?: RunTarget, flush = false, contextStep?: Step, context: LogContext = {}) {
     if (this.task.scheduleId && text.includes('SCHEDULE_CHANGED:')) this.task.scheduleCheck = 'changed';
     const id = r?.target.id || 'build';
     const pending = (this.pendingLogs.get(id) || '') + text;
@@ -71,18 +73,12 @@ export class Deployment {
     }
     const safe = this.redact(pending.slice(0, cut));
     this.pendingLogs.set(id, pending.slice(cut));
-    const step =
-      contextStep ||
+    const step = contextStep ||
+      (context.source === 'remote' && context.kind === 'output' ? undefined :
       (r ? r.steps : this.task.buildSteps).find((s) => s.status === 'running') ||
-      (r ? r.steps[r.phase] : this.task.buildSteps[this.task.buildPhase]);
-    const command =
-      r?.remote && ['running', 'launching'].includes(r.remote.phase)
-        ? 'bash ' + q(r.remote.jobDir + '/runner.sh')
-        : r?.steps[r.phase]?.key === 'mount'
-          ? 'docker inspect -- ' + q(r.target.container)
-          : !r && this.task.buildPhase === 1 && this.task.build === 'rebuild'
-            ? this.task.buildContext.command
-            : undefined;
+      (r ? r.steps[r.phase] : this.task.buildSteps[this.task.buildPhase]));
+    if (!safe) return;
+    const label = context.step ?? step?.label;
     this.logBatch.append({
       kind: 'log',
       taskId: this.task.id,
@@ -90,13 +86,18 @@ export class Deployment {
       text: safe,
       context: {
         time: this.deps.clock.now(),
-        step: step ? this.redact(step.label) : undefined,
-        command: command ? this.redact(command) : undefined,
+        ...context,
+        step: label ? this.redact(label) : undefined,
+        stepKey: context.stepKey ?? step?.key,
       },
     });
     const list = r ? r.logs : this.task.buildLogs;
     list.push(...safe.replace(/\r/g, '').split('\n').filter(Boolean));
     if (list.length > 1500) list.splice(0, list.length - 1500);
+  }
+  private logCommand(command: string, source: NonNullable<LogContext['source']>, r?: RunTarget, step?: Step) {
+    this.log('执行命令（' + { local: '本机', remote: '远端', container: '容器内' }[source] + '）：' +
+      command + '\n', r, false, step, { source, kind: 'command' });
   }
   private emit(force = false) {
     const now = this.deps.clock.now();
@@ -123,6 +124,9 @@ export class Deployment {
     this.log(
       '开始：' + step.label + '。\n',
       this.task.targets.find((r) => r.steps.includes(step)),
+      false,
+      step,
+      { kind: 'step' },
     );
     this.emit(true);
   }
@@ -137,6 +141,9 @@ export class Deployment {
         seconds(step.elapsed) +
         '。\n',
       this.task.targets.find((r) => r.steps.includes(step)),
+      false,
+      step,
+      { kind: 'step', level: status === 'failed' ? 'error' : 'info' },
     );
     this.emit(true);
   }
@@ -498,16 +505,21 @@ export class Deployment {
     else if (resolved) {
       const started = this.deps.clock.now();
       this.log('构建工作目录：' + resolved.cwd + '\n使用 JDK：' + resolved.jdkPath + '\n');
+      const safeArgs = resolved.args.map((arg) =>
+        /^(?:clean|compile|test|package|verify|install|--batch-mode|--quiet|-B|-q|-DskipTests(?:=true|=false)?|-Dmaven\.test\.skip=(?:true|false))$/.test(arg)
+          ? arg : '[参数已隐藏]',
+      );
+      this.logCommand([resolved.tool, ...safeArgs].join(' '), 'local');
       const result = await resolved.run({
         signal: this.controller.signal,
         timeout: (t.service.buildTimeout || 1800) * 1000,
         encoding: t.service.logEncoding || 'auto',
         onData: (text) => {
-          this.log(text);
+          this.log(text, undefined, false, t.buildSteps[1], { source: 'local', kind: 'output' });
           this.emit();
         },
       });
-      this.log('', undefined, true);
+      this.log('', undefined, true, t.buildSteps[1], { source: 'local', kind: 'output' });
       artifactPath = jarPath(t.service);
       const output = await this.deps.files.stat(artifactPath);
       if (
@@ -600,6 +612,7 @@ export class Deployment {
     }
   }
   private async deployTarget(r: RunTarget) {
+    this.outputBoundaries = [];
     r.startedAt = this.deps.clock.now();
     r.status = 'running';
     this.transport = this.makeTransport(r);
@@ -619,6 +632,7 @@ export class Deployment {
       }
       if (r.target.mode === 'docker')
         await this.phase(r, 'mount', async () => {
+          this.logCommand('docker inspect -- ' + q(r.target.container), 'remote', r);
           docker = await inspectDocker(this.transport!, r);
           r.target.mount = docker.mount;
           this.log(
@@ -710,6 +724,17 @@ export class Deployment {
             },
             this.controller.signal,
           );
+          const total = this.task.artifact.size;
+          const elapsed = (this.deps.clock.now() - started) / 1000;
+          const size = (total / 1048576).toFixed(1);
+          const speed = elapsed > 0 ? total / elapsed : 0;
+          r.upload = { bytes: total, total, speed, percent: 100 };
+          this.log(
+            '上传完成 · 100% · ' + size + ' / ' + size + ' MB' +
+              (speed > 0 ? ' · 平均 ' + (speed / 1048576).toFixed(1) + ' MB/s' : '') +
+              ' · 耗时 ' + seconds(elapsed) + '\n',
+            r, false, undefined, { kind: 'upload' },
+          );
         }
       });
       if (this.cancelled) throw new Error('操作已取消');
@@ -726,7 +751,16 @@ export class Deployment {
       await this.monitor(r);
     } catch (e) {
       const message = this.redact(errorText(e));
-      this.log(message + '\n', r, true);
+      const upload = r.steps.find((step) => step.key === 'upload');
+      if (upload && (upload.status === 'failed' || upload.status === 'skipped') && r.upload.bytes > 0) {
+        this.log(
+          '上传' + (this.cancelled ? '已取消' : '失败') + ' · 最后记录 ' + r.upload.percent + '% · ' +
+            (r.upload.bytes / 1048576).toFixed(1) + ' / ' + (r.upload.total / 1048576).toFixed(1) + ' MB\n',
+          r, false, upload, { kind: 'upload', level: this.cancelled ? 'warning' : 'error' },
+        );
+      }
+      this.log(message + '\n', r, true, upload?.status === 'failed' ? upload : undefined,
+        { level: this.cancelled ? 'warning' : 'error' });
       r.error = message;
       if (r.remote && ['running', 'launching'].includes(r.remote.phase)) {
         r.status = 'unknown';
@@ -761,9 +795,15 @@ export class Deployment {
   private journal(r: RunTarget, text: string) {
     for (const line of text.split('\n').filter(Boolean)) {
       applyRemoteJournal(r, line + '\n');
-      const [, kind, key, status] = line.split('\t');
+      const [, kind, key, status, detail] = line.split('\t');
+      const step = r.steps.find((s) => s.key === key);
+      if (kind === 'COMMAND' && step && detail && (status === 'remote' || status === 'container'))
+        this.logCommand(detail, status, r, step);
+      if (kind === 'DETAIL' && step && status)
+        this.log(status + '\n', r, false, step);
       if (kind === 'STEP') {
-        const step = r.steps.find((s) => s.key === key);
+        if (step && status === 'START' && detail && /^\d+$/.test(detail) && Number.isSafeInteger(Number(detail)))
+          this.outputBoundaries.push({ offset: Number(detail), step });
         const label = stepNames[key] || step?.label || key;
         const result =
           status === 'START'
@@ -773,20 +813,41 @@ export class Deployment {
               : status === 'SKIP'
                 ? '已跳过'
                 : '失败';
+        const reason = status === 'FAIL' && detail && /^\d+$/.test(detail) ? ' · 退出码 ' + detail
+          : status === 'SKIP' && key === 'backup' ? (r.target.hasOldJar ? ' · 未启用备份' : ' · 没有旧版本')
+          : '';
         this.log(
           result +
             '：' +
             label +
-            (status !== 'START' ? ' · 耗时 ' + seconds(step?.elapsed || 0) : '') +
+            reason + (status === 'OK' || status === 'FAIL' ? ' · 耗时 ' + seconds(step?.elapsed || 0) : '') +
             '。\n',
           r,
           false,
           step,
+          { kind: 'step', stepKey: key, step: step?.label ?? label,
+            level: status === 'FAIL' ? 'error' : 'info' },
         );
       }
       if (kind === 'BACKUP')
         this.log('旧版本备份已保存：' + r.backupPath + '，共 ' + r.backupSize + ' 字节。\n', r);
     }
+  }
+  private remoteOutput(r: RunTarget, data: Buffer, offset: number, decoder: StringDecoder, flush = false) {
+    // 按执行时写入的字节位置分配日志，远端一轮轮询可能同时带回多个步骤。
+    const end = offset + data.length;
+    let start = offset;
+    let step = this.outputBoundaries.filter((boundary) => boundary.offset <= start).at(-1)?.step;
+    for (const boundary of this.outputBoundaries) {
+      if (boundary.offset <= offset) continue;
+      if (boundary.offset >= end) break;
+      this.log(decoder.write(data.subarray(start - offset, boundary.offset - offset)), r, false, step,
+        { source: 'remote', kind: 'output' });
+      start = boundary.offset;
+      step = boundary.step;
+    }
+    const text = decoder.write(data.subarray(start - offset));
+    this.log(text + (flush ? decoder.end() : ''), r, flush, step, { source: 'remote', kind: 'output' });
   }
   private async readRemote(
     r: RunTarget,
@@ -811,12 +872,12 @@ export class Deployment {
       if (!end) {
         if (data.length >= 262144) {
           this.log('警告：远端单行输出过长，日志按块保留。\n', r);
-          this.log(data.toString('utf8'), r, true);
+          this.remoteOutput(r, data, remote.logOffset, new StringDecoder('utf8'), true);
           remote.logOffset += data.length;
         }
         break;
       }
-      this.log(data.subarray(0, end).toString('utf8'), r, final);
+      this.remoteOutput(r, data.subarray(0, end), remote.logOffset, new StringDecoder('utf8'), final);
       remote.logOffset += end;
       if (packet?.output || data.length < 262144) break;
     }
@@ -836,6 +897,8 @@ export class Deployment {
       `目标结果：${this.task.dryRun && r.status === 'success' ? '检查通过' : targetLabels[r.status]}。\n`,
       r,
       true,
+      r.steps.find((step) => step.status === 'failed') || r.steps.at(-1),
+      { level: r.status === 'failed' ? 'error' : r.status === 'unverified' ? 'warning' : 'info' },
     );
   }
   private async finishPrepared(r: RunTarget, state: 'CANCELLED' | 'FAILED') {
@@ -882,7 +945,8 @@ export class Deployment {
           }
           if (journalTail.length > 65536) throw new Error('远端步骤日志格式异常');
         } else if (file === 'output.log') {
-          this.log(logDecoder.write(chunk.subarray(Math.max(0, job.logOffset - offset))), r);
+          const start = Math.max(0, job.logOffset - offset);
+          this.remoteOutput(r, chunk.subarray(start), offset + start, logDecoder);
         }
       },
     );
@@ -891,7 +955,9 @@ export class Deployment {
     const logSize = receipt.files.find((file) => file.file === 'output.log')!.size;
     if (job.journalOffset > journalSize || job.logOffset > logSize)
       throw new Error('远端日志在确认前缩短，已保留现场');
-    this.log(logDecoder.end(), r, true);
+    this.log(logDecoder.end(), r, true,
+      this.outputBoundaries.filter((boundary) => boundary.offset < logSize).at(-1)?.step,
+      { source: 'remote', kind: 'output' });
     this.applyFinalState(r, state);
     r.endedAt = this.deps.clock.now();
     r.elapsed = (r.endedAt - (r.startedAt || r.endedAt)) / 1000;
@@ -951,7 +1017,7 @@ export class Deployment {
           { ...r.target.health, startDelay: 0 },
           this.deps.clock,
           this.controller.signal,
-          (text) => this.log(text, r),
+          (text) => this.log(text, r, false, r.steps.find((step) => step.key === 'health'), { source: 'local' }),
         );
         if (versioned) await this.writeControl(r, 'local-health', passed ? 'PASS' : 'FAIL');
         else

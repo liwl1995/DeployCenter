@@ -800,8 +800,15 @@ export class Storage {
                     ? context.time
                     : undefined,
                 step: typeof context.step === 'string' ? context.step.slice(0, 500) : undefined,
+                stepKey: typeof context.stepKey === 'string' ? context.stepKey.slice(0, 80) : undefined,
                 command:
                   typeof context.command === 'string' ? context.command.slice(0, 5000) : undefined,
+                source: context.source === 'local' || context.source === 'remote' || context.source === 'container'
+                  ? context.source : undefined,
+                kind: context.kind === 'step' || context.kind === 'command' || context.kind === 'output' || context.kind === 'upload'
+                  ? context.kind : undefined,
+                level: context.level === 'info' || context.level === 'warning' || context.level === 'error'
+                  ? context.level : undefined,
               });
           } catch {
             /* 最早一条可能被截断，保留其他完整定位信息。 */

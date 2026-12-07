@@ -27,7 +27,11 @@ it('日志原文保持字节不变，接收时间和步骤独立保存；旧日�
   store.appendLog('DC-context', b, undefined, {
     time: 2000,
     step: '构建',
+    stepKey: 'build',
     command: 'mvn clean package',
+    source: 'local',
+    kind: 'output',
+    level: 'error',
   });
   store.appendLog('DC-context', '旧日志\n', 'target');
   expect(await fs.readFile(store.logPath('DC-context'), 'utf8')).toBe(a + b);
@@ -39,6 +43,10 @@ it('日志原文保持字节不变，接收时间和步骤独立保存；旧日�
     end: Buffer.byteLength(a + b),
     time: 2000,
     step: '构建',
+    stepKey: 'build',
+    source: 'local',
+    kind: 'output',
+    level: 'error',
   });
   await fs.appendFile(
     store.logPath('DC-context') + '.context.jsonl',
