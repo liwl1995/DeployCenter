@@ -1861,13 +1861,42 @@ p.code,
   margin-bottom: 7px;
 }
 
-.modal-content:has(> .tutorial-pages) {
+.modal:has(> .modal-content > .tutorial-body) {
+  height: 464px;
+}
+.modal-content:has(> .tutorial-body) {
+  flex: 1;
+}
+.modal-content:has(> .tutorial-body[data-section="basics"]) {
   scrollbar-width: none;
+}
+.tutorial-body {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-2);
+}
+.tutorial-toolbar,
+.tutorial-feature-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.tutorial-toolbar {
+  width: 100%;
+  justify-content: space-between;
+}
+.tutorial-toolbar > p {
+  margin: 0;
+}
+.tutorial-feature-actions {
+  justify-content: flex-end;
 }
 .tutorial-pages {
   display: grid;
+  width: 100%;
 }
-/* 五步叠放在同一个网格内，由内容最高的一步决定弹窗高度。 */
+/* 同组内容叠放，切换步骤或主题时保持滚动区的内容高度。 */
 .tutorial-lesson {
   grid-area: 1 / 1;
   display: grid;
@@ -1881,14 +1910,11 @@ p.code,
 .tutorial-lesson h3, .tutorial-lesson p, .tutorial-lesson ol {
   margin: 0;
 }
-.tutorial-lesson h3 {
-  margin-top: var(--space-1);
-}
 .tutorial-image {
   display: block;
   width: 100%;
   height: auto;
-  max-height: min(26vh, 174px);
+  max-height: min(26vh, 166px);
   object-fit: contain;
   background: var(--bg-subtle);
   border-radius: var(--radius-panel);
@@ -1912,17 +1938,15 @@ p.code,
   justify-content: space-between;
 }
 @media (max-height: 430px) {
-  .modal-content:has(> .tutorial-pages) {
+  .modal-content:has(> .tutorial-body) {
     padding-bottom: var(--space-2);
   }
+  .tutorial-body,
   .tutorial-lesson {
     gap: var(--space-2);
   }
-  .tutorial-lesson h3 {
-    margin-top: 0;
-  }
   .tutorial-image {
-    max-height: 19vh;
+    max-height: 17vh;
   }
 }
 @keyframes dialog-in {

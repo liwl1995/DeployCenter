@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { Storage } from '../electron/storage';
 import { emptyDatabase, newService } from '../src/defaults';
+import { expectViewport } from './window-size';
 
 test.skip(process.platform !== 'win32', '在 Windows Electron 中验收教学向导');
 
@@ -136,6 +137,103 @@ test('已有服务时同版本覆盖也自动弹一次，普通重开不弹', as
     page = await app.firstWindow();
     await expect(page.getByRole('tab', { name: '部署目标' })).toBeVisible();
     await expect(guide()).toHaveCount(0);
+  } finally {
+    await app.close();
+    if (path.dirname(data) === scratch) await fs.rm(data, { recursive: true, force: true });
+  }
+});
+
+test('功能指南可按主题阅读并跳转，隐藏菜单通过通用设置开启', async ({}, info) => {
+  await fs.mkdir(scratch, { recursive: true });
+  const data = await fs.mkdtemp(path.join(scratch, 'tutorial-features-'));
+  const app = await launch(data);
+  try {
+    const page = await app.firstWindow();
+    const guide = page.getByRole('dialog', { name: '教学向导' });
+    const open = async () => {
+      await page.getByRole('button', { name: '设置', exact: true }).click();
+      await page.getByRole('tab', { name: '关于与帮助' }).click();
+      await page.getByRole('button', { name: /教学向导/ }).click();
+    };
+    const categories = guide.getByRole('group', { name: '教程分类' });
+    const topics = guide.getByRole('group', { name: '功能主题' });
+    const basicGuide = categories.getByRole('button', { name: '基础部署' });
+    const featureGuide = categories.getByRole('button', { name: '功能指南' });
+    const readLayout = () => guide.evaluate((element) => {
+      const dialog = element.getBoundingClientRect();
+      const footer = element.querySelector(':scope > footer')!.getBoundingClientRect();
+      return { top: dialog.top, height: dialog.height, footerTop: footer.top, footerHeight: footer.height };
+    });
+    await open();
+    await guide.getByRole('button', { name: '下一步' }).click();
+
+    for (const [width, height, theme, zoom] of [[1000, 650, 'dark', 1], [900, 600, 'dark', 1.25], [900, 600, 'light', 1.5]] as const) {
+      await basicGuide.click();
+      await app.evaluate(({ BrowserWindow, nativeTheme }, { width, height, theme, zoom }) => {
+        const win = BrowserWindow.getAllWindows()[0];
+        win.setSize(width, height);
+        win.webContents.setZoomFactor(zoom);
+        nativeTheme.themeSource = theme;
+      }, { width, height, theme, zoom });
+      await expectViewport(page, width / zoom, height / zoom);
+      if (theme === 'dark') await expect(page.locator('html')).toHaveClass(/dark/);
+      else await expect(page.locator('html')).not.toHaveClass(/dark/);
+      const basicLayout = await readLayout();
+      await featureGuide.press('Enter');
+      await expect(featureGuide).toHaveAttribute('aria-pressed', 'true');
+      await expect.poll(readLayout).toEqual(basicLayout);
+      for (const title of ['发布计划', '发布清单', '容器管理', '自定义图标']) {
+        const entry = topics.getByRole('button', { name: title, exact: true });
+        await entry.press('Space');
+        await expect(entry).toBeFocused();
+        await expect(entry).toHaveAttribute('aria-pressed', 'true');
+        await expect(guide.getByRole('heading', { name: title, exact: true })).toBeVisible();
+        await expect.poll(() => guide.getByRole('img', { name: /发布选项|发布清单|容器列表|图标弹窗/ })
+          .evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
+        await expect(guide.getByRole('button', { name: '关闭', exact: true })).toBeInViewport();
+        expect(await guide.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
+        expect(await readLayout()).toEqual(basicLayout);
+        if (title === '容器管理') {
+          await expect(guide.getByRole('listitem')).toHaveCount(3);
+          await expect(page.locator('.overlay').last()).toHaveCSS('opacity', '1');
+          const image = await app.evaluate(async ({ BrowserWindow }) =>
+            (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString('base64'));
+          await fs.writeFile(info.outputPath(`tutorial-features-${theme}-${zoom}.png`), Buffer.from(image, 'base64'));
+        }
+      }
+      await basicGuide.click();
+      await expect.poll(readLayout).toEqual(basicLayout);
+    }
+
+    await expect(guide.getByRole('heading', { name: '添加服务器', exact: true })).toBeVisible();
+    await featureGuide.click();
+    await expect(guide.getByRole('heading', { name: '自定义图标', exact: true })).toBeVisible();
+    await topics.getByRole('button', { name: '发布清单' }).click();
+    await guide.getByRole('button', { name: '去发布清单' }).click();
+    await expect(guide).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: '发布清单', exact: true })).toBeVisible();
+
+    await page.getByRole('button', { name: '设置', exact: true }).click();
+    await page.getByRole('tab', { name: '通用', exact: true }).click();
+    const containerSwitch = page.getByRole('switch', { name: '容器管理' });
+    await containerSwitch.click();
+    await expect(containerSwitch).not.toBeChecked();
+    await open();
+    await featureGuide.click();
+    await topics.getByRole('button', { name: '容器管理' }).click();
+    await expect(guide.getByText('此菜单已隐藏，可在「通用 → 侧栏」开启。')).toBeVisible();
+    await expect(guide.getByRole('button', { name: '去容器管理' })).toHaveCount(0);
+    await guide.getByRole('button', { name: '去通用设置' }).click();
+    await expect(guide).toHaveCount(0);
+    await expect(containerSwitch).not.toBeChecked();
+    await containerSwitch.click();
+    await expect(containerSwitch).toBeChecked();
+    await open();
+    await featureGuide.click();
+    await topics.getByRole('button', { name: '容器管理' }).click();
+    await guide.getByRole('button', { name: '去容器管理' }).click();
+    await expect(guide).toHaveCount(0);
+    await expect(page.getByRole('combobox', { name: '选择服务器' })).toHaveValue('');
   } finally {
     await app.close();
     if (path.dirname(data) === scratch) await fs.rm(data, { recursive: true, force: true });

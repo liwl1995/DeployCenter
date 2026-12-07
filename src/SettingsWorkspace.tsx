@@ -409,7 +409,7 @@ export function SettingsWorkspace({
                   <span className="help-resource-icon"><GraduationCap size={18} /></span>
                   <span className="help-resource-copy">
                     <strong>教学向导</strong>
-                    <span>用五步完成配置和第一次部署</span>
+                    <span>五步完成第一次部署，按需查看其他功能</span>
                   </span>
                   <ChevronRight size={16} aria-hidden="true" />
                 </button>

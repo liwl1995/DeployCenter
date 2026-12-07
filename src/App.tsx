@@ -183,6 +183,12 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
   }, []);
   const [settingsSection, setSettingsSection] = useState<SettingsSection>('general');
   const [desktopPreferences, setDesktopPreferences] = useState(boot?.preferences ?? desktopPreferenceDefaults);
+  const isWorkspacePageVisible = (id: WorkspacePage) => {
+    if (id === 'schedules') return !!desktop && desktopPreferences.showReleaseSchedules;
+    if (id === 'release-manifest') return !!desktop && desktopPreferences.showReleaseManifest;
+    if (id === 'images') return !!desktop && desktopPreferences.showImageTools;
+    return true;
+  };
   const [tutorialInstallId, setTutorialInstallId] = useState(boot?.tutorialInstallId);
   const [tutorialOpen, setTutorialOpen] = useState(!!boot?.tutorialInstallId);
   const acknowledgedTutorial = useRef<string | undefined>(undefined);
@@ -1387,12 +1393,7 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
           }} aria-label="当前任务">
           <CurrentTaskIcon size={16} aria-hidden="true" /><span>当前任务</span><small>{taskProgress(currentTask)}%</small>
         </button>}
-        global={globalPages.filter((id) => {
-          if (id === 'schedules') return desktop && desktopPreferences.showReleaseSchedules;
-          if (id === 'release-manifest') return desktop && desktopPreferences.showReleaseManifest;
-          if (id === 'images') return desktop && desktopPreferences.showImageTools;
-          return true;
-        }).map((id) => {
+        global={globalPages.filter(isWorkspacePageVisible).map((id) => {
           const name = workspacePages.find((entry) => entry.page === id)?.name;
           const Icon = workspaceIcons[id];
           return (
@@ -2408,9 +2409,11 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
         </Modal>
       )}
       {tutorialOpen && (
-        <TutorialGuide onClose={() => setTutorialOpen(false)} onNavigate={(destination) => {
+        <TutorialGuide onClose={() => setTutorialOpen(false)} isPageVisible={isWorkspacePageVisible} onNavigate={(destination) => {
           setTutorialOpen(false);
           if (destination === 'deploy') setServiceTab('deploy');
+          if (destination === 'images') setDockerServer('');
+          if (destination === 'settings') setSettingsSection('general');
           setPage(destination);
         }} />
       )}
