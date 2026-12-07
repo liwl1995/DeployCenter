@@ -3736,21 +3736,44 @@ th {
   font-size: var(--fs-badge);
   line-height: var(--lh-badge);
 }
-.update-notes {
-  max-height: 230px;
-  overflow: auto;
+.update-download {
+  display: grid;
+  gap: var(--space-1);
+  margin-top: var(--space-2);
+  color: var(--text-2);
+  font-size: var(--fs-caption);
+  font-variant-numeric: tabular-nums;
+}
+.update-progress {
+  height: 8px;
+  border-radius: var(--radius-pill);
+  overflow: hidden;
   background: var(--bg-subtle);
-  padding: var(--space-2) var(--space-3);
-  border-radius: var(--radius-control);
 }
-.update-notes :is(ul, ol) {
-  list-style: revert;
-  padding-left: 21px;
+.update-progress-fill {
+  position: relative;
+  display: block;
+  height: 100%;
+  border-radius: var(--radius-pill);
+  overflow: hidden;
+  background: var(--action-bg);
 }
-.update-notes > * + * {
-  margin-top: 5px;
+@media (prefers-reduced-motion: no-preference) {
+  .update-progress-fill {
+    transition: width 110ms linear;
+  }
+  .update-progress[data-downloading='true'] > .update-progress-fill::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(90deg, transparent, #fff6, transparent) center / 64px 100% no-repeat;
+    animation: update-progress-shine 1.7s linear infinite;
+  }
 }
-.update-download progress,
+@keyframes update-progress-shine {
+  from { transform: translateX(calc(-50% - 32px)); }
+  to { transform: translateX(calc(50% + 32px)); }
+}
 .migration-progress progress {
   width: 100%;
   height: 9px;

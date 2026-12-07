@@ -2,7 +2,6 @@ import { Button } from './design/ui/button';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { Download, RefreshCw, Loader2, CheckCircle2 } from 'lucide-react';
 import { SettingsGroup } from './SettingsGroup';
-import { UpdateNotes } from './UpdateNotes';
 import type { DesktopAPI } from './platform';
 import type { AppUpdate } from './app-update';
 
@@ -62,6 +61,8 @@ export function AppUpdateSettings({
   }, []);
   const working = ['checking', 'downloading', 'verifying', 'installing'].includes(state.stage);
   const downloading = state.stage === 'downloading';
+  const totalBytes = state.release?.size ?? 0;
+  const progress = totalBytes > 0 ? Math.min(100, Math.max(0, (state.received / totalBytes) * 100)) : 0;
   const hasUpdate = state.release && !['current', 'idle', 'checking'].includes(state.stage);
   const label = {
     idle: '可检查已发布的正式版本。',
@@ -139,35 +140,23 @@ export function AppUpdateSettings({
           </p>
         )}
         {state.release && hasUpdate && (
-          <div className="update-release">
-            <div className="row wrap">
-              <strong>新版本 v{state.release.version}</strong>
-              <span className="muted">
-                {state.release.publishedAt
-                  ? new Date(state.release.publishedAt).toLocaleDateString('zh-CN')
-                  : ''}{' '}
-                · {size(state.release.size)}
-              </span>
-            </div>
-            <details>
-              <summary>查看更新说明</summary>
-              <UpdateNotes notes={state.release.notes} />
-            </details>
+          <div className="update-release row wrap">
+            <strong>新版本 v{state.release.version}</strong>
+            <span className="muted">
+              {state.release.publishedAt && `${new Date(state.release.publishedAt).toLocaleDateString('zh-CN')} · `}
+              {size(state.release.size)}
+            </span>
           </div>
         )}
         {(downloading || state.stage === 'verifying') && (
           <div className="update-download">
-            <progress
-              aria-label="安装包下载进度"
-              max={state.release?.size || 1}
-              value={state.received}
-            />
+            <div className="update-progress" data-downloading={downloading} role="progressbar"
+              aria-label="安装包下载进度" aria-valuenow={progress}>
+              <span className="update-progress-fill" aria-hidden="true" style={{ width: `${progress}%` }} />
+            </div>
             <span>
-              {size(state.received)} / {size(state.release?.size || 0)} ·{' '}
-              {state.release
-                ? Math.min(100, (state.received / state.release.size) * 100).toFixed(0)
-                : 0}
-              %{downloading ? ' · ' + size(state.speed) + '/秒' : ' · 校验中'}
+              {size(state.received)} / {size(totalBytes)} · {progress.toFixed(0)}%
+              {downloading ? ' · ' + size(state.speed) + '/秒' : ' · 校验中'}
             </span>
           </div>
         )}

@@ -1,6 +1,6 @@
 {
   "name": "deploy-center",
-  "version": "2.6.1",
+  "version": "2.6.2",
   "private": true,
   "type": "module",
   "scripts": {
@@ -27,8 +27,6 @@
     "lucide-react": "^0.468.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "react-markdown": "^10.1.0",
-    "remark-gfm": "^4.0.1",
     "ssh2": "^1.17.0",
     "tailwind-merge": "^3.7.0",
     "zod": "^4.1.0"

@@ -1284,6 +1284,7 @@ test('关于页隐藏仓库入口并拒绝外链，可离线查看各版本更�
   const source = await fs.readFile('docs/CHANGELOG.md', 'utf8');
   const versions = [...source.matchAll(/^## (v\d+\.\d+\.\d+)\b/gm)].map((match) => match[1]);
   const categories = [...source.matchAll(/^- \[(新增|修复|优化|调整)\] /gm)].map((match) => match[1]);
+  await expect(page.locator('.update-app-version')).toHaveText('版本 ' + versions[0]);
   const modal = page.getByRole('dialog', { name: '更新日志' });
   for (const [dark, zoom] of [[false, 1], [true, 1.5]] as const) {
     await size(900, 600);
@@ -1315,6 +1316,7 @@ test('更新设置三种窗口下无溢出，按需下载、取消和校验，�
   const digest = createHash('sha256').update(installer).digest('hex');
   const name = 'YOTOO-DeployCenter-99.0.0-Windows-x64-Setup.exe';
   let badRedirect = true;
+  let holdDownload = true;
   const requests: string[] = [];
   const server = createServer((request, response) => {
     requests.push(request.url || '');
@@ -1359,7 +1361,8 @@ test('更新设置三种窗口下无溢出，按需下载、取消和校验，�
         () => response.write(installer.subarray(64 * 1024, 128 * 1024)),
         800,
       );
-      const timer = setTimeout(() => response.end(installer.subarray(128 * 1024)), 2000);
+      // 首次下载留在部分进度，等界面检查和取消操作完成后再走完整下载。
+      const timer = holdDownload ? undefined : setTimeout(() => response.end(installer.subarray(128 * 1024)), 2000);
       response.on('close', () => {
         clearTimeout(first);
         clearTimeout(middle);
@@ -1420,47 +1423,60 @@ test('更新设置三种窗口下无溢出，按需下载、取消和校验，�
       );
       await shot(`更新设置-${width}x${height}`);
     }
-    await page.getByText('查看更新说明', { exact: true }).click();
-    await expect(
-      page.locator('.update-notes').getByRole('heading', { name: '本次修复' }),
-    ).toBeVisible();
-    await expect(page.locator('.update-notes script')).toHaveCount(0);
-    for (const theme of ['light', 'dark']) {
-      await page.evaluate((theme) => {
-        document.documentElement.dataset.theme = theme;
-      document.documentElement.classList.toggle('dark', theme === 'dark');
-      }, theme);
-      for (const [width, height] of sizes) {
-        await app.evaluate(
-          ({ BrowserWindow }, bounds) =>
-            BrowserWindow.getAllWindows()[0].setContentSize(bounds.width, bounds.height),
-          { width, height },
-        );
-        await boundaries();
-        await shot(`Markdown更新说明-${theme}-${width}x${height}`);
-      }
-    }
+    await expect(page.getByText('查看更新说明', { exact: true })).toHaveCount(0);
+    await expect(page.getByText('测试更新说明')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: '更新日志', exact: true })).toBeVisible();
+    await size(900, 600);
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.setZoomFactor(1.25));
+    await expectViewport(page, 720, 480);
     await page.getByRole('button', { name: '下载更新', exact: true }).click();
     await expect(page.getByRole('alert')).toContainText('不受信任');
     expect(requests).not.toContain('/installer');
     badRedirect = false;
     await page.getByRole('button', { name: '重新下载', exact: true }).click();
-    await expect(page.getByRole('progressbar', { name: '安装包下载进度' })).toBeVisible();
-    await expect
-      .poll(async () =>
-        Number(
-          await page.getByRole('progressbar', { name: '安装包下载进度' }).getAttribute('value'),
-        ),
-      )
-      .toBeGreaterThan(0);
-    expect(
-      Number(await page.getByRole('progressbar', { name: '安装包下载进度' }).getAttribute('value')),
-    ).toBeLessThan(installer.length);
+    const progress = page.getByRole('progressbar', { name: '安装包下载进度' });
+    await expect(progress).toBeVisible();
+    await expect.poll(async () => Number(await progress.getAttribute('aria-valuenow'))).toBeGreaterThan(0);
+    expect(Number(await progress.getAttribute('aria-valuenow'))).toBeLessThan(100);
+    const fill = progress.locator('.update-progress-fill');
+    const readProgress = () => progress.evaluate((track) => {
+      const fill = track.querySelector('.update-progress-fill')!;
+      const trackSize = track.getBoundingClientRect();
+      const fillSize = fill.getBoundingClientRect();
+      const styles = getComputedStyle(fill);
+      return {
+        height: trackSize.height,
+        singleFill: track.childElementCount === 1 && fillSize.width > 0 && fillSize.width < trackSize.width,
+        rounded: Number.parseFloat(styles.borderTopLeftRadius) >= trackSize.height / 2,
+        color: styles.backgroundColor,
+        clipping: styles.overflow,
+        shine: getComputedStyle(fill, '::after').animationName,
+      };
+    });
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    for (const [theme, color] of [['light', 'rgb(249, 115, 22)'], ['dark', 'rgb(234, 88, 12)']]) {
+      await page.evaluate((theme) => {
+        document.documentElement.dataset.theme = theme;
+        document.documentElement.classList.toggle('dark', theme === 'dark');
+      }, theme);
+      await expect.poll(readProgress).toEqual({
+        height: 8, singleFill: true, rounded: true, color, clipping: 'hidden', shine: 'update-progress-shine',
+      });
+      await boundaries();
+      const capture = await app.evaluate(async ({ BrowserWindow }) =>
+        (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString('base64'));
+      await fs.writeFile(path.join(captures, `更新下载-${theme}.png`), Buffer.from(capture, 'base64'));
+    }
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await expect.poll(async () => (await readProgress()).shine).toBe('none');
+    expect(await fill.evaluate((element) => Number.parseFloat(getComputedStyle(element).transitionDuration)))
+      .toBeLessThanOrEqual(0.001);
     await expect(
       page.evaluate((path) => window.deployCenter!.migrateDirectory(path), dir + '-不能迁移'),
     ).rejects.toThrow('正在检查或下载更新');
-    await page.getByRole('button', { name: '取消下载', exact: true }).click();
+    await page.getByRole('button', { name: '取消下载', exact: true }).press('Enter');
     await expect(page.getByText('下载已取消或连接超时，可以重新下载。')).toBeVisible();
+    holdDownload = false;
     await page.getByRole('button', { name: '下载更新', exact: true }).click();
     await expect(page.getByRole('button', { name: '更新并重启', exact: true })).toBeEnabled();
     await boundaries();

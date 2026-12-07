@@ -47,7 +47,7 @@ function client(stage: AppUpdate['stage'] = 'idle') {
     state,
   };
 }
-it('手动检查，下载和安装独立，订阅进度并安全显示更新说明', async () => {
+it('手动检查，下载和安装独立，订阅下载进度并支持取消', async () => {
   const f = client();
   render(<AppUpdateSettings api={f.api} version="1.5.2" active={false} />);
   await waitFor(() => expect(f.mocks.updateState).toHaveBeenCalled());
@@ -73,7 +73,10 @@ it('手动检查，下载和安装独立，订阅进度并安全显示更新说�
       release: { version: '1.5.3', notes: '', publishedAt: '', size: 100 },
     }),
   );
-  expect(screen.getByRole('progressbar').getAttribute('value')).toBe('50');
+  const progress = screen.getByRole('progressbar', { name: '安装包下载进度' });
+  expect(progress.getAttribute('aria-valuenow')).toBe('50');
+  expect(progress.getAttribute('data-downloading')).toBe('true');
+  expect(progress.querySelector<HTMLElement>('.update-progress-fill')?.style.width).toBe('50%');
   fireEvent.click(screen.getByRole('button', { name: '取消下载' }));
   await waitFor(() => expect(f.mocks.cancelUpdate).toHaveBeenCalled());
 });
@@ -114,23 +117,26 @@ it('移除页面快捷键和说明，Ctrl Enter 不再提交；Esc 和 Tab 仍�
   expect(close).toHaveBeenCalledOnce();
 });
 
-it('Markdown 更新说明渲染标题、列表、代码和表格，所有链接显示为文字', async () => {
+it('新版信息显示版本号和安装包大小，远端更新说明不进入界面', async () => {
   const f = client('ready');
   f.state.release!.notes =
-    '# 版本优化\n\n## 修复项目\n\n- **缓存恢复** 与 `setup.exe`\n\n> 保留原数据\n\n| 项目 | 状态 |\n| --- | --- |\n| 缓存 | 完成 |\n\n[版本页面](https://github.com/liwl1995/DeployCenter/releases)\n\n[恶意](javascript:alert(1)) [其他站点](https://example.com)\n\n![远端图片](https://example.com/track.png)\n\n<script>window.bad=1</script><iframe src="https://example.com"></iframe>';
+    '# 版本优化\n\n- 缓存恢复\n\n[版本页面](https://example.com/release)';
   render(<AppUpdateSettings api={f.api} version="1.5.6" active={false} />);
-  await waitFor(() => expect(screen.getByRole('heading', { name: '版本优化' })).toBeTruthy());
-  expect(screen.getByRole('heading', { name: '修复项目' })).toBeTruthy();
-  expect(document.querySelector('.update-notes strong')?.textContent).toBe('缓存恢复');
-  expect(document.querySelector('.update-notes code')?.textContent).toBe('setup.exe');
-  expect(screen.getByRole('table')).toBeTruthy();
-  expect(
-    document.querySelector('.update-notes script,.update-notes iframe,.update-notes img'),
-  ).toBeNull();
-  expect(screen.queryByRole('link', { name: '恶意' })).toBeNull();
-  expect(screen.queryByRole('link', { name: '其他站点' })).toBeNull();
-  expect(screen.getByText('版本页面')).toBeTruthy();
+  await waitFor(() => expect(screen.getByText('新版本 v1.5.3')).toBeTruthy());
+  expect(screen.getByText('0.0 MB')).toBeTruthy();
+  expect(screen.queryByText('查看更新说明')).toBeNull();
+  expect(screen.queryByText(/版本优化|缓存恢复|版本页面/)).toBeNull();
   expect(screen.queryByRole('link')).toBeNull();
+});
+it('校验阶段显示填满的进度并收起下载流光', async () => {
+  const f = client('verifying');
+  f.state.release = { version: '1.5.3', notes: '', publishedAt: '', size: 100 };
+  f.state.received = 100;
+  render(<AppUpdateSettings api={f.api} version="1.5.2" active={false} />);
+  const progress = await screen.findByRole('progressbar', { name: '安装包下载进度' });
+  expect(progress.getAttribute('aria-valuenow')).toBe('100');
+  expect(progress.getAttribute('data-downloading')).toBe('false');
+  expect(screen.getByText(/100% · 校验中/)).toBeTruthy();
 });
 it('缓存位置单独展示，旧版缓存先检查再复用，错误移除 IPC 包装并使用失败提示', async () => {
   const f = client('idle');
