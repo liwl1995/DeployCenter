@@ -18,7 +18,7 @@ export const desktopPreferenceDefaults: DesktopPreferences = {
   zoom: 100,
   rememberWindow: true,
   followLogs: true,
-  wrapLogs: false,
+  wrapLogs: true,
   launchAtLogin: false,
   closeToTray: false,
   sortSidebarByDeployment: false,

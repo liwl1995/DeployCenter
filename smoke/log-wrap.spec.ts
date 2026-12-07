@@ -70,12 +70,16 @@ test('日志按全局设置随窗口折行，列表更多操作在最后', async
     let logs = await history();
     const line = () => logs.getByText(longLine, { exact: true });
     await expect(line()).toBeVisible();
-    await expect(logs).toHaveAttribute('data-wrap', 'false');
-    await expect.poll(() => logs.evaluate((log) => log.scrollWidth - log.clientWidth)).toBeGreaterThan(0);
+    await expect(logs).toHaveAttribute('data-wrap', 'true');
 
     await open('设置');
-    await page.getByRole('switch', { name: '日志自动折行' }).click();
-    await expect(page.getByRole('switch', { name: '日志自动折行' })).toBeChecked();
+    const wrapSwitch = page.getByRole('switch', { name: '日志自动折行' });
+    await expect(wrapSwitch).toBeChecked();
+    // 验证开关能关闭并重新开启，恢复折行以继续后续验收
+    await wrapSwitch.click();
+    await expect(wrapSwitch).not.toBeChecked();
+    await wrapSwitch.click();
+    await expect(wrapSwitch).toBeChecked();
     await open('返回应用');
     logs = await history();
     await expect(logs).toHaveAttribute('data-wrap', 'true');

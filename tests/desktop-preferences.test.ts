@@ -11,6 +11,10 @@ vi.mock('electron', () => ({ BrowserWindow: {}, ipcMain: {}, screen: {}, Tray: {
 
 afterEach(() => vi.useRealTimers());
 
+it('日志自动折行默认开启', () => {
+  expect(desktopPreferenceDefaults.wrapLogs).toBe(true);
+});
+
 it('本机偏好按数据目录保存，关闭记忆后不再恢复旧窗口', () => {
   const base = path.resolve('.test-data');
   mkdirSync(base, { recursive: true });
