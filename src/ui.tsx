@@ -196,6 +196,7 @@ export function Switch({
   label,
   labelAction,
   description,
+  help,
   disabled,
   controlRef,
 }: {
@@ -204,15 +205,17 @@ export function Switch({
   label: string;
   labelAction?: ReactNode;
   description?: string;
+  help?: string;
   disabled?: boolean;
   controlRef?: Ref<HTMLInputElement>;
 }) {
   return (
     <div className="switch-row">
       <span>
-        {labelAction ? (
+        {labelAction || help ? (
           <span className="switch-row-label">
             <strong>{label}</strong>
+            {help && <FieldHelp label={label} text={help} />}
             {labelAction}
           </span>
         ) : <strong>{label}</strong>}

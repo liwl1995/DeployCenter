@@ -6,7 +6,6 @@ export type DesktopPreferences = {
   wrapLogs: boolean;
   launchAtLogin: boolean;
   closeToTray: boolean;
-  checkUpdatesOnStartup: boolean;
   tutorialInstallId?: string;
   sortSidebarByDeployment: boolean;
   sidebarServiceOrder: string[];
@@ -22,7 +21,6 @@ export const desktopPreferenceDefaults: DesktopPreferences = {
   wrapLogs: false,
   launchAtLogin: false,
   closeToTray: false,
-  checkUpdatesOnStartup: true,
   sortSidebarByDeployment: false,
   sidebarServiceOrder: [],
   showReleaseSchedules: true,

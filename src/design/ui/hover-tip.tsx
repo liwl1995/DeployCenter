@@ -5,6 +5,8 @@ import { isKeyboardModality } from '../lib/inputModality';
 export interface HoverTipProps {
   /** 提示内容：说这个按钮做什么，一句短话。为空时原样渲染子元素。 */
   content?: React.ReactNode;
+  /** 动态关闭提示时保留触发按钮，避免状态更新打断焦点。 */
+  enabled?: boolean;
   /** 一个可聚焦的元素（按钮）；需要能接收 ref。 */
   children: React.ReactElement;
   side?: 'top' | 'bottom' | 'left' | 'right';
@@ -33,18 +35,28 @@ function keepClosedUnlessKeyboard(event: React.FocusEvent) {
  */
 export function HoverTip({
   content,
+  enabled,
   children,
   side = 'bottom',
   align = 'center',
   disableHoverableContent,
   contentClassName,
 }: HoverTipProps) {
+  const [open, setOpen] = React.useState(false);
+  React.useEffect(() => {
+    if (enabled === false) setOpen(false);
+  }, [enabled]);
+
   if (content === undefined || content === null || content === '') {
     return children;
   }
+  const visibility = enabled === undefined ? {} : {
+    open: enabled && open,
+    onOpenChange: (nextOpen: boolean) => setOpen(enabled && nextOpen),
+  };
   return (
     <TooltipProvider delayDuration={0} skipDelayDuration={0}>
-      <Tooltip disableHoverableContent={disableHoverableContent}>
+      <Tooltip {...visibility} disableHoverableContent={disableHoverableContent}>
         <TooltipTrigger asChild onFocus={keepClosedUnlessKeyboard}>
           {children}
         </TooltipTrigger>

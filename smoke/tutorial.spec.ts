@@ -81,8 +81,8 @@ test('安装后自动显示等高五步教学，支持完成、重新打开和�
     await guide.getByRole('button', { name: '完成' }).click();
     await expect(guide).toHaveCount(0);
     await page.getByRole('button', { name: '设置', exact: true }).click();
-    await page.getByRole('tab', { name: '关于与帮助' }).click();
-    const open = page.getByRole('button', { name: /教学向导/ });
+    await page.getByRole('tab', { name: '关于', exact: true }).click();
+    const open = page.getByRole('button', { name: '教学向导', exact: true });
     await open.click();
     await expect(guide.getByRole('heading', { name: '配置构建环境' })).toBeVisible();
     await app.evaluate(({ nativeTheme }) => { nativeTheme.themeSource = 'light'; });
@@ -152,8 +152,8 @@ test('功能指南可按主题阅读并跳转，隐藏菜单通过通用设置�
     const guide = page.getByRole('dialog', { name: '教学向导' });
     const open = async () => {
       await page.getByRole('button', { name: '设置', exact: true }).click();
-      await page.getByRole('tab', { name: '关于与帮助' }).click();
-      await page.getByRole('button', { name: /教学向导/ }).click();
+      await page.getByRole('tab', { name: '关于', exact: true }).click();
+      await page.getByRole('button', { name: '教学向导', exact: true }).click();
     };
     const categories = guide.getByRole('group', { name: '教程分类' });
     const topics = guide.getByRole('group', { name: '功能主题' });

@@ -2,7 +2,8 @@ import { Button } from './design/ui/button';
 import { useEffect, useRef, useState } from 'react';
 import type { DesktopAPI } from './platform';
 import type { DirectoryCheck, DirectoryInfo, MigrationProgress } from './features';
-import { Card, Field, Modal } from './ui';
+import { Field, Modal } from './ui';
+import { SettingsGroup } from './SettingsGroup';
 import { storageSize } from './DataSettings';
 import { migrationPercent, migrationDestinationPreview, migrationPhase } from './migration-view';
 
@@ -157,8 +158,9 @@ export function DirectorySettings({
   const finished = progress && ['failed', 'cancelled'].includes(progress.state);
   return (
     <>
-      <Card
+      <SettingsGroup
         title="数据位置"
+        panelClassName="settings-panel-content"
         action={
           <Button
             variant="neutral" size="compact"
@@ -236,7 +238,7 @@ export function DirectorySettings({
             {error}
           </p>
         )}
-      </Card>
+      </SettingsGroup>
       {wizard && (
         <Modal
           title="更换数据目录"

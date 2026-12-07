@@ -1,7 +1,7 @@
 import { Button } from './design/ui/button';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { Download, RefreshCw, Loader2, CheckCircle2 } from 'lucide-react';
-import { Card } from './ui';
+import { SettingsGroup } from './SettingsGroup';
 import { UpdateNotes } from './UpdateNotes';
 import type { DesktopAPI } from './platform';
 import type { AppUpdate } from './app-update';
@@ -11,10 +11,12 @@ export function AppUpdateSettings({
   api,
   version,
   active,
+  actions,
 }: {
   api?: DesktopAPI;
   version: string;
   active: boolean;
+  actions?: ReactNode;
 }) {
   const [state, setState] = useState<AppUpdate>({
     currentVersion: version,
@@ -74,13 +76,14 @@ export function AppUpdateSettings({
     error: '检查或下载未完成，可以重试。',
   }[state.stage];
   return (
-    <Card className="app-update-settings">
+    <SettingsGroup title="版本与安装" panelClassName="settings-panel-content app-update-settings">
         <div className="update-heading">
-          <div>
-            <h2>版本与安装</h2>
-            <p>
-              YOTOO 部署中心 <strong>v{state.currentVersion}</strong>
-            </p>
+          <div className="update-app-identity">
+            <span className="sidebar-brand-mark update-app-mark" aria-hidden="true" />
+            <div>
+              <strong>YOTOO 部署中心</strong>
+              <p className="muted update-app-version">版本 v{state.currentVersion}</p>
+            </div>
           </div>
           <div className="row wrap">
             {state.stage === 'ready' ? (
@@ -192,6 +195,7 @@ export function AppUpdateSettings({
           <p className="note">当前任务尚未结束，可以检查和下载更新；任务结束后才能安装。</p>
         )}
         {!api && <p className="note">请在 Windows 安装版中检查和安装更新。</p>}
-    </Card>
+        {actions && <div className="row wrap about-actions">{actions}</div>}
+    </SettingsGroup>
   );
 }

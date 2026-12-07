@@ -328,7 +328,7 @@ test('1.2.1 分类层级、详情工作区和提示横幅在实际桌面中可�
           : (name === '设置' || name === '服务管理' ? page : nav).getByRole('button', { name, exact: true })
         ).click();
         if (name === '设置') {
-          for (const tab of ['通用', '部署与构建', '数据与备份', '软件更新', '关于与帮助']) {
+          for (const tab of ['通用', '部署与构建', '数据与备份', '关于']) {
             await page.getByRole('tab', { name: tab, exact: true }).click();
             await expect(page.getByRole('tabpanel')).toBeVisible();
             const overflow = await page.locator('main').evaluate((main) =>

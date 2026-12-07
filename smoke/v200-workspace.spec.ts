@@ -343,8 +343,8 @@ test('服务工作台在桌面窗口中可切换目标、打开任务和设置',
     ).toBeLessThan(0.001);
     await window.mouse.move(300, 150);
     await window.getByRole('button', { name: '设置', exact: true }).click();
-    await window.getByRole('tab', { name: '软件更新' }).click();
-    await expect(window.getByRole('heading', { name: '软件更新' })).toBeVisible();
+    await window.getByRole('tab', { name: '关于', exact: true }).click();
+    await expect(window.getByRole('heading', { name: '关于', exact: true })).toBeVisible();
     await app.evaluate(({ BrowserWindow }) => {
       BrowserWindow.getAllWindows()[0].webContents.send('deploy:event', {
         kind: 'update',
@@ -359,7 +359,7 @@ test('服务工作台在桌面窗口中可切换目标、打开任务和设置',
     ]);
     expect(updateIcon!.x + updateIcon!.width).toBeLessThan(updateText!.x);
     expect(Math.abs(updateIcon!.y - updateText!.y)).toBeLessThanOrEqual(4);
-    await window.screenshot({ path: path.join(captures, '软件更新.png') });
+    await window.screenshot({ path: path.join(captures, '关于.png') });
     await window.getByRole('tab', { name: '通用' }).click();
     await window.getByRole('group', { name: '界面主题' }).getByRole('button', { name: '浅色' }).click();
     await expect(window.locator('html')).toHaveAttribute('data-theme', 'light');

@@ -90,6 +90,7 @@ test('启动骨架、工作台首帧与原生主题一致，更新提醒同步�
       await expect(page.locator('html')).toHaveAttribute('data-first-workspace-color', color);
     }
     const settings = page.getByRole('button', { name: '设置', exact: true });
+    const sidebar = page.locator('.service-sidebar');
     await expect(settings.locator('.update-notification-dot')).toHaveCount(0);
     const emit = (available: boolean) => app.evaluate(({ BrowserWindow }, available) => {
       BrowserWindow.getAllWindows()[0].webContents.send('deploy:event', {
@@ -103,20 +104,47 @@ test('启动骨架、工作台首帧与原生主题一致，更新提醒同步�
         },
       });
     }, available);
+    const footerLayout = () => sidebar.locator('.sidebar-bottom').evaluate((footer) =>
+      [...footer.querySelectorAll('button, button svg, button > span:not(.sidebar-settings-icon)')].map((element) => {
+        const { x, y, width, height } = element.getBoundingClientRect();
+        return { x, y, width, height };
+      }));
+    for (const collapsed of ['false', 'true']) {
+      if (await sidebar.getAttribute('data-collapsed') !== collapsed) {
+        await sidebar.locator('.sidebar-brand button').click();
+      }
+      await expect(sidebar).toHaveAttribute('data-collapsed', collapsed);
+      // 切换侧栏后等遮罩退场，再测悬停和按钮坐标。
+      await sidebar.evaluate(async (element) => {
+        await Promise.allSettled(element.nextElementSibling?.getAnimations().map((animation) => animation.finished) ?? []);
+      });
+      const before = await footerLayout();
+      await settings.hover();
+      await expect(settings).toHaveAttribute('data-state', 'closed');
+      await expect(page.getByRole('tooltip')).toHaveCount(0);
+      await settings.focus();
+      await emit(true);
+      await expect(settings.locator('.update-notification-dot')).toBeVisible();
+      await expect(settings).toBeFocused();
+      expect(await footerLayout()).toEqual(before);
+      await page.locator('main').hover();
+      await settings.hover();
+      await expect(page.getByRole('tooltip')).toHaveText('设置 · YOTOO 部署中心有新版本');
+      await emit(false);
+      await expect(settings.locator('.update-notification-dot')).toHaveCount(0);
+      await expect(page.getByRole('tooltip')).toHaveCount(0);
+      await expect(settings).toBeFocused();
+      expect(await footerLayout()).toEqual(before);
+    }
     await emit(true);
     await expect(settings.locator('.update-notification-dot')).toBeVisible();
     await settings.press('Enter');
-    const update = page.getByRole('tab', { name: '软件更新', exact: true });
-    await expect(update.locator('.update-notification-dot')).toBeVisible();
-    await update.press('Enter');
-    const startupCheck = page.getByRole('switch', { name: '启动时检查更新' });
-    await expect(startupCheck).toBeChecked();
-    await page.getByText('启动时检查更新', { exact: true }).click();
-    await expect(startupCheck).toBeChecked();
-    await startupCheck.press('Space');
-    await expect(startupCheck).not.toBeChecked();
+    const about = page.getByRole('tab', { name: '关于', exact: true });
+    await expect(about.locator('.update-notification-dot')).toBeVisible();
+    await about.press('Enter');
+    await expect(page.getByRole('switch', { name: '启动时检查更新' })).toHaveCount(0);
     await emit(false);
-    await expect(update.locator('.update-notification-dot')).toHaveCount(0);
+    await expect(about.locator('.update-notification-dot')).toHaveCount(0);
 
     await app.evaluate(({ ipcMain }) => {
       ipcMain.removeHandler('deploy:load');

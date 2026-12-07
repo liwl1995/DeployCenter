@@ -197,17 +197,21 @@ export function ServiceSidebar({
           <ServicesIcon size={16} strokeWidth={1.6} aria-hidden="true" />
           <span>服务</span>
         </button>
-        <button
-          className="sidebar-link"
-          aria-label="设置"
-          aria-description={updateAvailable ? '有可用的软件更新' : undefined}
-          aria-current={page === 'settings' ? 'page' : undefined}
-          onClick={() => onPage('settings')}
-        >
-          <SettingsIcon size={16} strokeWidth={1.6} aria-hidden="true" />
-          <span>设置</span>
-          {updateAvailable && <i className="update-notification-dot" aria-hidden="true" title="有可用的软件更新" />}
-        </button>
+        <HoverTip content="设置 · YOTOO 部署中心有新版本" enabled={updateAvailable} side="top" disableHoverableContent>
+          <button
+            className="sidebar-link"
+            aria-label="设置"
+            aria-description={updateAvailable ? '有可用的软件更新' : undefined}
+            aria-current={page === 'settings' ? 'page' : undefined}
+            onClick={() => onPage('settings')}
+          >
+            <span className="sidebar-settings-icon" aria-hidden="true">
+              <SettingsIcon size={16} strokeWidth={1.6} />
+              {updateAvailable && <i className="update-notification-dot" />}
+            </span>
+            <span>设置</span>
+          </button>
+        </HoverTip>
       </div>
     </aside>
   );

@@ -6,6 +6,13 @@ import { build } from 'esbuild';
 
 test.skip(process.platform !== 'win32', '托盘和显示缩放需在 Windows 验收');
 
+const settingsGroups = {
+  通用: ['外观', '窗口与启动', '侧栏', '日志与通知'],
+  部署与构建: ['部署默认行为', '构建兼容性'],
+  数据与备份: ['存储占用与清理', '数据位置', '保留规则', '配置备份'],
+  关于: ['版本与安装'],
+};
+
 for (const scale of [1, 1.25, 1.5]) {
   test(`设置在 ${scale * 100}% 显示缩放下可用`, async () => {
     const root = path.resolve('.test-data');
@@ -30,7 +37,7 @@ for (const scale of [1, 1.25, 1.5]) {
       const menuSwitch = (name: string) => page.getByRole('switch', { name, exact: true });
       for (const name of optionalMenus) await expect(sidebarMenu(name)).toBeVisible();
       await page.getByRole('button', { name: '设置', exact: true }).click();
-      await expect(page.getByRole('tab')).toHaveText(['通用', '部署与构建', '数据与备份', '软件更新', '关于与帮助']);
+      await expect(page.getByRole('tab')).toHaveText(['通用', '部署与构建', '数据与备份', '关于']);
       await expect(page.getByRole('switch', { name: '记住窗口大小和位置' })).toBeChecked();
       await expect(page.getByRole('switch', { name: '任务日志默认跟随最新' })).toBeChecked();
       const captures = process.env.DEPLOY_CENTER_TEST_CAPTURES;
@@ -50,18 +57,37 @@ for (const scale of [1, 1.25, 1.5]) {
         });
         expect(labelStyles).toHaveLength(4);
         expect(labelStyles.slice(0, 3)).toEqual(Array(3).fill(labelStyles[3]));
-        for (const name of ['通用', '部署与构建', '数据与备份', '软件更新', '关于与帮助']) {
+        for (const [name, groups] of Object.entries(settingsGroups)) {
           const entry = page.getByRole('tab', { name, exact: true });
           await entry.click();
+          const content = page.getByRole('tabpanel', { name, exact: true });
+          await expect(content.getByRole('heading', { level: 2 })).toHaveText(groups);
+          for (const title of groups) {
+            const group = content.getByRole('region', { name: title, exact: true });
+            await expect(group.locator('.settings-panel')).toHaveCSS('border-radius', '10px');
+            expect(await group.evaluate((element) => {
+              const heading = element.querySelector('h2')!.getBoundingClientRect();
+              const panel = element.querySelector('.settings-panel')!.getBoundingClientRect();
+              return heading.bottom <= panel.top && heading.left >= panel.left;
+            })).toBe(true);
+          }
           await expect(page.locator('.desktop-page-header svg').first()).toHaveAttribute('class', (await entry.locator('svg').getAttribute('class'))!);
           await expect(page.getByRole('combobox')).toHaveCount(0);
           expect(await page.locator('main').evaluate((main) => main.scrollWidth - main.clientWidth)).toBeLessThanOrEqual(1);
-          if (name === '软件更新') {
-            await expect(page.getByText('定期检查更新', { exact: true })).toHaveCount(0);
-            await expect(page.getByRole('switch', { name: '启动时检查更新' })).toBeChecked();
-            await expect(page.getByRole('button', { name: '检查更新', exact: true })).toBeVisible();
+          if (name === '数据与备份') {
+            const directory = content.getByRole('textbox', { name: '当前目录', exact: true });
+            expect(await directory.evaluate((input) => {
+              const panel = input.closest('.settings-panel')!.getBoundingClientRect();
+              return input.getBoundingClientRect().width >= panel.width - 40;
+            })).toBe(true);
           }
-          if (captures && ['通用', '软件更新'].includes(name))
+          if (name === '关于') {
+            await expect(page.getByText('定期检查更新', { exact: true })).toHaveCount(0);
+            await expect(page.getByRole('switch', { name: '启动时检查更新' })).toHaveCount(0);
+            await expect(page.getByRole('button', { name: '检查更新', exact: true })).toBeVisible();
+            await expect(content.locator('.about-actions').getByRole('button')).toHaveText(['教学向导', '使用说明', '关于应用', '更新日志']);
+          }
+          if (captures)
             await page.screenshot({ path: path.join(captures, `settings-${name}-${scale}-${theme}.png`) });
         }
       }
@@ -89,15 +115,16 @@ for (const scale of [1, 1.25, 1.5]) {
       await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(900, 600));
       await expect(reset).toBeVisible();
       if (scale !== 1) return;
+      const help = page.getByRole('button', { name: '按最近部署排序说明', exact: true });
+      await help.focus();
+      await expect(page.getByRole('tooltip')).toContainText('手动调整顺序后自动关闭');
+      await page.keyboard.press('Escape');
+      await expect(page.getByRole('tooltip')).toHaveCount(0);
       await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].maximize());
       await reset.click();
       await expect(reset).toHaveCount(0);
       await expect.poll(() => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].isMaximized())).toBe(false);
       await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(900, 600));
-      await page.getByRole('tab', { name: '软件更新', exact: true }).click();
-      await page.getByRole('switch', { name: '启动时检查更新' }).press('Space');
-      await expect(page.getByRole('switch', { name: '启动时检查更新' })).not.toBeChecked();
-      await page.getByRole('tab', { name: '通用', exact: true }).click();
       await option('界面缩放', '125%').click();
       await expect.poll(() => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.getZoomFactor())).toBeCloseTo(1.25);
       await page.getByRole('tab', { name: '数据与备份', exact: true }).click();
@@ -133,8 +160,8 @@ for (const scale of [1, 1.25, 1.5]) {
       await expect(sidebarMenu('发布计划')).toHaveCount(0);
       await expect(sidebarMenu('容器管理')).toHaveCount(0);
       await page.getByRole('button', { name: '设置', exact: true }).click();
-      await page.getByRole('tab', { name: '软件更新', exact: true }).click();
-      await expect(page.getByRole('switch', { name: '启动时检查更新' })).not.toBeChecked();
+      await page.getByRole('tab', { name: '关于', exact: true }).click();
+      await expect(page.getByRole('button', { name: '检查更新' })).toBeVisible();
     } finally {
       await app.close().catch(() => {});
     }

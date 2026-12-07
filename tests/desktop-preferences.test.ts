@@ -22,11 +22,11 @@ it('本机偏好按数据目录保存，关闭记忆后不再恢复旧窗口', (
     const preferences = {
       ...first.preferences, zoom: 125 as const, closeToTray: true, followLogs: false,
       sortSidebarByDeployment: true, sidebarServiceOrder: ['second', 'first'], wrapLogs: true,
-      checkUpdatesOnStartup: true,
     };
     writeFileSync(path.join(dir, 'desktop-preferences.json'), JSON.stringify({
       preferences: {
         ...preferences,
+        checkUpdatesOnStartup: false,
         updatePolicy: 'download',
         showReleaseSchedules: undefined,
         showReleaseManifest: undefined,
@@ -56,14 +56,14 @@ it('恢复到可用显示器，托盘面板约束在负坐标显示器的工作�
     .toEqual({ x: -1280, y: 40, width: 324, height: 374 });
 });
 
-it('启用启动检查时恢复已校验的下载并仅检查一次', async () => {
+it('打开窗口后恢复已校验的下载并仅检查一次', async () => {
   vi.useFakeTimers();
   const server = {
     isBusy: () => false,
     restore: vi.fn(),
     check: vi.fn().mockResolvedValue({ stage: 'available' }),
   };
-  await checkForUpdateOnStartup(server, true);
+  await checkForUpdateOnStartup(server);
   await vi.advanceTimersByTimeAsync(6 * 3600_000);
   expect(server.restore).toHaveBeenCalledTimes(1);
   expect(server.check).toHaveBeenCalledTimes(1);
@@ -71,14 +71,14 @@ it('启用启动检查时恢复已校验的下载并仅检查一次', async () =
   expect(vi.getTimerCount()).toBe(0);
 });
 
-it('禁用启动检查时不会安排稍后的检查', async () => {
+it('已在处理更新时不会重复恢复或安排检查', async () => {
   vi.useFakeTimers();
   const server = {
-    isBusy: () => false,
+    isBusy: () => true,
     restore: vi.fn(),
     check: vi.fn(),
   };
-  await checkForUpdateOnStartup(server, false);
+  await checkForUpdateOnStartup(server);
   await vi.advanceTimersByTimeAsync(6 * 3600_000);
   expect(server.restore).not.toHaveBeenCalled();
   expect(server.check).not.toHaveBeenCalled();
@@ -90,7 +90,7 @@ it('恢复下载期间更新器变忙时跳过启动检查', async () => {
     restore: vi.fn(),
     check: vi.fn(),
   };
-  await checkForUpdateOnStartup(server, true);
+  await checkForUpdateOnStartup(server);
   expect(server.restore).toHaveBeenCalledTimes(1);
   expect(server.check).not.toHaveBeenCalled();
 });

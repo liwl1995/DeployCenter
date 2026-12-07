@@ -43,7 +43,7 @@ test('侧栏支持滚动、最近部署排序和手动排序，其他页面保�
     const list = () => page.locator('.sidebar-services');
     const rows = () => list().getByRole('button');
     const settings = () => page.getByRole('button', { name: '设置', exact: true });
-    const toggle = () => page.getByRole('switch', { name: '按最近部署时间排序' });
+    const toggle = () => page.getByRole('switch', { name: '按最近部署排序' });
     const back = () => page.getByRole('button', { name: '返回应用', exact: true });
     const theme = (name: string) =>
       page.getByRole('group', { name: '界面主题', exact: true }).getByRole('button', { name, exact: true });

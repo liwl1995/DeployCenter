@@ -1961,15 +1961,18 @@ async function boot() {
       trayPanel?.close();
       trayPanel = undefined;
     });
+    if (installed && !testing) {
+      // 登录时留在托盘的实例等到首次打开主窗口，之后再次显示窗口无需重新检查。
+      win.once('show', () => {
+        void checkForUpdateOnStartup({
+          isBusy: () => !win || win.isDestroyed() || updater!.isBusy() || migrating || pendingRestart,
+          restore: () => updater!.restore(),
+          check: () => updater!.check(),
+        }).catch((error) => console.warn('启动时检查更新失败', error));
+      });
+    }
     // Windows 上页面的媒体查询可能晚于原生主题更新，用首帧参数直接设置骨架。
     await win.loadFile(page, { hash: nativeTheme.shouldUseDarkColors ? 'startup-dark' : '' });
-    if (installed && !testing) {
-      void checkForUpdateOnStartup({
-        isBusy: () => !win || win.isDestroyed() || updater!.isBusy() || migrating || pendingRestart,
-        restore: () => updater!.restore(),
-        check: () => updater!.check(),
-      }, preferences.preferences.checkUpdatesOnStartup).catch((error) => console.warn('启动时检查更新失败', error));
-    }
     const updateError = path.join(dataPaths(dataDir).updateLogs, 'last-update-error.txt');
     try {
       const details = await fsp.readFile(updateError, 'utf8');

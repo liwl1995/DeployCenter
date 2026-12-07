@@ -1244,7 +1244,7 @@ test('日志优先任务页的八种状态与连续输出在三个尺寸下可�
   }
 });
 
-test('关于与帮助隐藏仓库入口并拒绝外链，软件更新可离线查看各版本', async () => {
+test('关于页隐藏仓库入口并拒绝外链，可离线查看各版本更新日志', async () => {
   const page = await app.firstWindow();
   await app.evaluate(({ shell }) => {
     shell.openExternal = async (destination: string) => {
@@ -1252,7 +1252,7 @@ test('关于与帮助隐藏仓库入口并拒绝外链，软件更新可离线�
     };
   });
   await page.getByRole('button', { name: '设置', exact: true }).click();
-  await page.getByRole('tab', { name: '关于与帮助', exact: true }).click();
+  await page.getByRole('tab', { name: '关于', exact: true }).click();
   await expect(page.getByRole('link', { name: '查看版本与源码', exact: true })).toHaveCount(0);
   await page.evaluate(() => {
     window.open('https://example.com');
@@ -1264,23 +1264,26 @@ test('关于与帮助隐藏仓库入口并拒绝外链，软件更新可离线�
     )
     .toBeUndefined();
   expect(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)).toBe(1);
+  const actions = page.locator('.about-actions');
+  await expect(actions.getByRole('button')).toHaveText(['教学向导', '使用说明', '关于应用', '更新日志']);
   for (const [width, height] of sizes) {
     await size(width, height);
-    expect(await page.locator('.help-resource-row').evaluateAll((elements) => {
-      const bounds = elements.map((element) => element.getBoundingClientRect());
-      return bounds.length === 3 && bounds.every((item, index) =>
-        index === 0 || item.top >= bounds[index - 1].bottom - 1);
+    expect(await actions.evaluate((element) => {
+      const panel = element.getBoundingClientRect();
+      return [...element.querySelectorAll('button')].every((button) => {
+        const bounds = button.getBoundingClientRect();
+        return bounds.left >= panel.left - 1 && bounds.right <= panel.right + 1;
+      });
     })).toBe(true);
   }
   await boundaries();
 
   await page.context().setOffline(true);
-  await page.getByRole('tab', { name: '软件更新', exact: true }).click();
   const entry = page.getByRole('button', { name: '更新日志', exact: true });
   await expect(entry).toHaveClass(/\bprimary\b/);
   const source = await fs.readFile('docs/CHANGELOG.md', 'utf8');
   const versions = [...source.matchAll(/^## (v\d+\.\d+\.\d+)\b/gm)].map((match) => match[1]);
-  const summaryEntries = [...source.matchAll(/^- \[(新增|修复|优化|调整)\] /gm)].length;
+  const categories = [...source.matchAll(/^- \[(新增|修复|优化|调整)\] /gm)].map((match) => match[1]);
   const modal = page.getByRole('dialog', { name: '更新日志' });
   for (const [dark, zoom] of [[false, 1], [true, 1.5]] as const) {
     await size(900, 600);
@@ -1289,9 +1292,9 @@ test('关于与帮助隐藏仓库入口并拒绝外链，软件更新可离线�
     await entry.press('Enter');
     await expect(modal.getByRole('heading', { level: 3 })).toHaveText(versions);
     expect((await modal.boundingBox())!.height).toBeLessThanOrEqual(540);
-    await expect(modal.locator('.changelog-release li')).toHaveCount(summaryEntries);
+    await expect(modal.locator('.changelog-release li')).toHaveCount(categories.length);
     await expect(modal.getByRole('link')).toHaveCount(0);
-    await expect(modal.locator('.changelog-category').first()).toHaveText('新增');
+    await expect(modal.locator('.changelog-category')).toHaveText(categories);
     expect(await modal.locator('.changelog-release ul').first().evaluate((list) => getComputedStyle(list).listStyleType)).toBe('none');
     expect(await modal.locator('.changelog-release').evaluateAll((releases) => releases.every((release) => release.querySelector('li')))).toBe(true);
     await modal.getByRole('region', { name: '各版本改动' }).focus();
@@ -1393,7 +1396,7 @@ test('更新设置三种窗口下无溢出，按需下载、取消和校验，�
   }, 'http://127.0.0.1:' + address.port);
   try {
     await page.getByRole('button', { name: '设置', exact: true }).click();
-    await page.getByRole('tab', { name: '软件更新', exact: true }).click();
+    await page.getByRole('tab', { name: '关于', exact: true }).click();
     await expect(page.getByRole('button', { name: '检查更新', exact: true })).toBeVisible();
     await expect(page.getByRole('heading', { name: '快捷键', exact: true })).toHaveCount(0);
     await page.getByRole('button', { name: '检查更新', exact: true }).click();
@@ -1486,7 +1489,7 @@ test('更新设置三种窗口下无溢出，按需下载、取消和校验，�
     await expect(page.getByRole('dialog')).toHaveCount(0);
     await main.focus();
     await page.keyboard.press('Alt+1');
-    await expect(page.getByRole('tab', { name: '软件更新', exact: true })).toHaveAttribute(
+    await expect(page.getByRole('tab', { name: '关于', exact: true })).toHaveAttribute(
       'aria-selected',
       'true',
     );
@@ -1508,7 +1511,7 @@ test('更新设置三种窗口下无溢出，按需下载、取消和校验，�
     });
     const reopened = await app.firstWindow();
     await reopened.getByRole('button', { name: '设置', exact: true }).click();
-    await reopened.getByRole('tab', { name: '软件更新', exact: true }).click();
+    await reopened.getByRole('tab', { name: '关于', exact: true }).click();
     await expect(reopened.getByRole('button', { name: '更新并重启', exact: true })).toBeVisible();
     expect(requests.length).toBe(beforeRestart);
     expect((await reopened.evaluate(() => window.deployCenter!.updateState())).installerPath).toBe(

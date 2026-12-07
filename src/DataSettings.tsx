@@ -4,7 +4,8 @@ import type { ArtifactPolicy } from './model';
 import type { CleanupKind, CleanupPlan, DataUsage } from './features';
 import type { DesktopAPI } from './platform';
 import { PreferenceChoice } from './PreferenceChoice';
-import { Card, Field, Modal } from './ui';
+import { SettingsGroup } from './SettingsGroup';
+import { Field, Modal } from './ui';
 
 export const storageSize = (bytes: number) =>
   bytes < 1024 ** 2
@@ -74,7 +75,7 @@ export function DataSettings({
     }
   };
   return (
-    <Card
+    <SettingsGroup
       title={
         section === 'usage'
           ? '存储占用与清理'
@@ -82,7 +83,7 @@ export function DataSettings({
             ? '保留规则'
             : '数据占用与产物保留'
       }
-      className="mt"
+      panelClassName="settings-panel-content"
       action={
         section !== 'retention' && (
           <Button
@@ -290,7 +291,7 @@ export function DataSettings({
           </div>
         </Modal>
       )}
-    </Card>
+    </SettingsGroup>
   );
 }
 

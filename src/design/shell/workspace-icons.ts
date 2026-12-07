@@ -1,6 +1,6 @@
 import {
   Activity, Box, CalendarClock, CircleHelp, Container, HardDrive, History,
-  Layers, ListOrdered, RefreshCw, Rocket, Server, Settings, SlidersHorizontal, Wrench,
+  Layers, ListOrdered, Rocket, Server, Settings, SlidersHorizontal, Wrench,
   type LucideIcon,
 } from 'lucide-react';
 import type { WorkspacePage } from '../../workspace-model';
@@ -23,6 +23,5 @@ export const settingsIcons: Readonly<Record<string, LucideIcon | undefined>> = {
   general: Settings,
   deploy: Rocket,
   data: HardDrive,
-  update: RefreshCw,
-  help: CircleHelp,
+  about: CircleHelp,
 };

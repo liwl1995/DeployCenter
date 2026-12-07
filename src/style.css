@@ -439,13 +439,25 @@ hr {
   margin: 0;
   justify-content: center;
 }
+.sidebar-link .sidebar-settings-icon {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  overflow: visible;
+  color: var(--text-2);
+}
+.sidebar-settings-icon > .update-notification-dot {
+  position: absolute;
+  inset-block-start: -1px;
+  inset-inline-end: -2px;
+}
 .sidebar-settings-tabs {
   margin-top: 8px;
 }
 .service-sidebar[data-collapsed='true']
   :is(
     .sidebar-brand strong,
-    .sidebar-link span,
+    .sidebar-link span:not(.sidebar-settings-icon),
     .sidebar-link small,
     .sidebar-service-heading > span,
     .sidebar-service-status
@@ -1067,14 +1079,6 @@ p.code,
   gap: var(--space-1);
   color: var(--text-2);
 }
-.preference-list > :is(.field, .switch-row) {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: var(--space-2) var(--space-4);
-  min-height: var(--h-control);
-  padding: var(--space-2) 0;
-}
 .preference-row {
   display: flex;
   flex-wrap: wrap;
@@ -1091,28 +1095,12 @@ p.code,
   max-width: 100%;
   margin-inline-start: auto;
 }
-.appearance-preferences .preference-row > .field-label {
-  color: var(--text-1);
-  font-weight: 600;
-}
 .window-size-reset.link {
   padding-inline: 0;
   font-size: var(--fs-caption);
 }
 .preference-row > small {
   flex-basis: 100%;
-}
-.preference-list > :is(.field, .switch-row, .preference-row) + :is(.field, .switch-row, .preference-row) {
-  border-top: 1px solid var(--line);
-}
-.preference-list > .field > input {
-  width: min(208px, 28vw);
-}
-.preference-list > .field > small {
-  grid-column: 1 / -1;
-}
-.preference-list > .field > input[aria-invalid='true'] + small {
-  color: var(--danger);
 }
 .wide {
   grid-column: 1 / -1;
@@ -3579,52 +3567,96 @@ th {
   animation: spin 1s linear infinite;
 }
 
-.help-settings > .card,
-.data-storage-sections > .card {
-  padding-bottom: 12px;
-  border-bottom: 1px solid var(--line);
-  margin-bottom: 12px;
+.settings-sections {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
 }
-.help-section-row {
+.settings-group {
+  min-width: 0;
+}
+.settings-group-heading {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+  padding-inline: 2px;
+}
+.settings-panel {
+  --settings-surface: color-mix(in srgb, var(--bg-card) 60%, var(--bg-subtle));
+  --settings-divider: color-mix(in srgb, var(--line) 60%, var(--settings-surface));
+  min-width: 0;
+  background: var(--settings-surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+}
+.settings-panel-content {
+  padding: var(--space-3) var(--space-4);
+}
+.settings-panel-content > :where(p, .row, dl) + :where(p, .row, dl) {
+  margin-top: var(--space-2);
+}
+.settings-panel:not(.settings-panel-content) > .field,
+.settings-panel > :is(.switch-row, .preference-row, .settings-row),
+.settings-subgroup > .switch-row {
+  min-height: calc(var(--h-control) + var(--space-1));
+  padding: var(--space-1) var(--space-4);
+}
+.settings-panel > :is(.field, .switch-row, .preference-row, .settings-row, .settings-subgroup)
+  + :is(.field, .switch-row, .preference-row, .settings-row, .settings-subgroup),
+.settings-subgroup > .switch-row + .switch-row {
+  border-top: 1px solid var(--settings-divider);
+}
+.settings-panel:not(.settings-panel-content) > .field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+}
+.settings-panel:not(.settings-panel-content) > .field > input {
+  width: min(208px, 28vw);
+}
+.settings-panel:not(.settings-panel-content) > .field > small {
+  grid-column: 1 / -1;
+}
+.settings-panel > .field > input[aria-invalid='true'] + small {
+  color: var(--danger);
+}
+.settings-panel :is(.field-label, .switch-row strong) {
+  color: var(--text-1);
+  font-weight: 400;
+}
+.settings-panel .switch-row-label {
+  align-items: center;
+}
+.settings-panel .preference-row > [role='group'] {
+  background: color-mix(in srgb, var(--bg-subtle) 70%, var(--bg-sidebar));
+}
+.settings-subgroup > h3 {
+  padding: var(--space-1) var(--space-4) 0;
+  color: var(--text-3);
+  font-size: var(--fs-caption);
+  font-weight: 400;
+}
+.settings-subgroup .switch-row > span {
+  padding-inline-start: var(--space-2);
+}
+.settings-action-row {
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
 }
-.help-resource-row {
-  display: flex;
-  align-items: center;
-  width: 100%;
-  gap: var(--space-2);
-  padding: var(--space-3) 0;
-  border-bottom: 1px solid var(--line);
-  color: var(--text-1);
-  text-align: left;
-}
-.help-resource-copy {
-  flex: 1;
-  min-width: 0;
-}
-.help-resource-copy > span,
-.help-resource-copy > strong {
-  display: block;
-}
-.help-resource-copy > span {
-  color: var(--text-3);
-  font-size: var(--fs-caption);
-}
-.help-resource-icon {
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  border-radius: var(--radius-control);
-  background: var(--bg-subtle);
-  color: var(--text-2);
+.settings-action-row > p {
+  flex: 1 1 220px;
 }
 .update-status,
 .update-release,
 .update-cache-location,
+.about-actions,
 .retention-policy,
 .maintenance-area {
   margin-top: var(--space-3);
@@ -3640,6 +3672,37 @@ th {
   align-self: flex-start;
   margin-top: 2px;
   flex: none;
+}
+.app-update-settings :is(.update-heading, .update-cache-location) {
+  flex-wrap: wrap;
+}
+.update-app-identity {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.update-app-mark {
+  width: 36px;
+  height: 36px;
+}
+.update-app-version {
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+}
+.update-heading > .row,
+.update-cache-location > button {
+  margin-inline-start: auto;
+}
+.update-cache-location > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-2);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.update-cache-location code {
+  min-width: 0;
 }
 .modal:has(.changelog-releases) {
   max-height: min(100%, 540px);

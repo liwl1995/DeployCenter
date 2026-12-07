@@ -1,17 +1,18 @@
 import { Button } from './design/ui/button';
-import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
-import { BookOpen, ChevronRight, Code2, Download, GraduationCap, History, Info, Upload } from 'lucide-react';
+import { useEffect, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react';
+import { BookOpen, Code2, Download, GraduationCap, History, Info, Upload } from 'lucide-react';
 import { AppUpdateSettings } from './AppUpdateSettings';
 import { ChangelogDialog } from './ChangelogDialog';
 import { DataSettings } from './DataSettings';
 import { DirectorySettings } from './DirectorySettings';
 import { PreferenceChoice } from './PreferenceChoice';
 import { HistoryRetention } from './HistoryRetention';
+import { SettingsGroup } from './SettingsGroup';
 import { staleLockMinutesRange } from './defaults';
 import type { Database } from './model';
 import type { DesktopAPI } from './platform';
 import { pruneHistory } from './records';
-import { Card, Demo, Field, Switch } from './ui';
+import { Demo, Field, Switch } from './ui';
 import { WorkspaceTabs } from './WorkspaceLayout';
 import { zoomOptions, type DesktopPreferences } from './desktop-preferences';
 
@@ -20,8 +21,7 @@ export const settingsLabels = {
   general: '通用',
   deploy: '部署与构建',
   data: '数据与备份',
-  update: '软件更新',
-  help: '关于与帮助',
+  about: '关于',
 } as const;
 export type SettingsSection = keyof typeof settingsLabels;
 
@@ -148,26 +148,23 @@ export function SettingsWorkspace({
     }} />
   );
   const configurationBackup = (
-    <Card className="help-settings-section">
-      <div className="help-section-row">
-        <div>
-          <h2>配置备份</h2>
-          <p className="muted">导出服务、服务器和目标配置，认证口令和本机偏好单独保存。</p>
-        </div>
+    <SettingsGroup title="配置备份">
+      <div className="settings-row settings-action-row">
+        <p className="muted">导出服务、服务器和目标配置，认证口令和本机偏好单独保存。</p>
         <div className="row wrap">
           <Button variant="neutral" size="compact" onClick={onExport}><Download size={16} />导出配置</Button>
           <Button variant="neutral" size="compact" onClick={onImport} disabled={busy}><Upload size={16} />导入配置</Button>
         </div>
       </div>
-    </Card>
+    </SettingsGroup>
   );
   const sections = [
     {
       id: 'general',
       label: settingsLabels.general,
       content: (
-        <div className="stack">
-          <Card title="外观" className="preference-list appearance-preferences">
+        <div className="settings-sections">
+          <SettingsGroup title="外观" panelClassName="appearance-preferences">
             <PreferenceChoice
               label="界面主题"
               value={db.settings.theme}
@@ -196,23 +193,9 @@ export function SettingsWorkspace({
                 items={zoomOptions.map((zoom) => ({ value: zoom, label: zoom + '%' }))}
               />
             )}
-          </Card>
+          </SettingsGroup>
           {desktop && (
-            <Card title="侧栏" className="preference-list">
-              <Switch label="按最近部署时间排序"
-                description="最近部署的服务排在左侧列表最上方。手动调整顺序后自动关闭。"
-                checked={preferences.sortSidebarByDeployment} disabled={saving}
-                onChange={(sortSidebarByDeployment) => void changePreferences({ sortSidebarByDeployment })} />
-              <Switch label="发布计划" checked={preferences.showReleaseSchedules} disabled={saving}
-                onChange={(showReleaseSchedules) => void changePreferences({ showReleaseSchedules })} />
-              <Switch label="发布清单" checked={preferences.showReleaseManifest} disabled={saving}
-                onChange={(showReleaseManifest) => void changePreferences({ showReleaseManifest })} />
-              <Switch label="容器管理" checked={preferences.showImageTools} disabled={saving}
-                onChange={(showImageTools) => void changePreferences({ showImageTools })} />
-            </Card>
-          )}
-          {desktop && (
-            <Card title="窗口与启动" className="preference-list">
+            <SettingsGroup title="窗口与启动">
               <Switch label="记住窗口大小和位置" checked={preferences.rememberWindow} disabled={saving}
                 controlRef={rememberWindowRef}
                 labelAction={canResetWindowSize && (
@@ -222,16 +205,33 @@ export function SettingsWorkspace({
                 onChange={(rememberWindow) => void changePreferences({ rememberWindow })} />
               <Switch label="开机启动" checked={preferences.launchAtLogin} disabled={saving}
                 onChange={(launchAtLogin) => void changePreferences({ launchAtLogin })} />
-              <Switch label="关闭时最小化到托盘" description="关闭窗口后留在托盘，部署和发布计划继续运行。"
+              <Switch label="关闭时最小化到托盘" help="关闭窗口后，应用留在托盘，部署和发布计划继续运行。"
                 checked={preferences.closeToTray} disabled={saving}
                 onChange={(closeToTray) => void changePreferences({ closeToTray })} />
-            </Card>
+            </SettingsGroup>
           )}
           {desktop && (
-            <Card title="任务与提醒" className="preference-list">
+            <SettingsGroup title="侧栏">
+              <Switch label="按最近部署排序"
+                help="最近部署的服务排在侧栏顶部。手动调整顺序后自动关闭。"
+                checked={preferences.sortSidebarByDeployment} disabled={saving}
+                onChange={(sortSidebarByDeployment) => void changePreferences({ sortSidebarByDeployment })} />
+              <div className="settings-subgroup" role="group" aria-label="显示菜单">
+                <h3>显示菜单</h3>
+                <Switch label="发布计划" checked={preferences.showReleaseSchedules} disabled={saving}
+                  onChange={(showReleaseSchedules) => void changePreferences({ showReleaseSchedules })} />
+                <Switch label="发布清单" checked={preferences.showReleaseManifest} disabled={saving}
+                  onChange={(showReleaseManifest) => void changePreferences({ showReleaseManifest })} />
+                <Switch label="容器管理" checked={preferences.showImageTools} disabled={saving}
+                  onChange={(showImageTools) => void changePreferences({ showImageTools })} />
+              </div>
+            </SettingsGroup>
+          )}
+          {desktop && (
+            <SettingsGroup title="日志与通知">
               <Switch label="任务日志默认跟随最新" checked={preferences.followLogs} disabled={saving}
                 onChange={(followLogs) => void changePreferences({ followLogs })} />
-              <Switch label="日志自动折行" description="随窗口宽度折行，部署、镜像和线上日志共用此设置。"
+              <Switch label="日志自动折行" help="按窗口宽度折行，适用于部署、镜像和线上日志。"
                 checked={preferences.wrapLogs} disabled={saving}
                 onChange={(wrapLogs) => void changePreferences({ wrapLogs })} />
               <Switch
@@ -243,7 +243,7 @@ export function SettingsWorkspace({
                     settings: { ...old.settings, notifications },
                   }))
                 }
-                description="窗口在后台时，任务完成或失败会提醒，点击通知回到任务。"
+                help="窗口在后台时，任务完成或失败会提醒，点击通知可回到任务。"
               />
               <Switch
                 label="通知提示音"
@@ -255,7 +255,7 @@ export function SettingsWorkspace({
                   }))
                 }
               />
-            </Card>
+            </SettingsGroup>
           )}
           {preferenceError && <p className="notice warning" role="alert">{preferenceError}</p>}
           {showDemo && (
@@ -278,8 +278,8 @@ export function SettingsWorkspace({
       label: settingsLabels.deploy,
       description: '这里设置全局默认值，部署页仍可单次覆盖。',
       content: (
-        <div className="stack">
-          <Card title="部署默认行为" className="preference-list">
+        <div className="settings-sections">
+          <SettingsGroup title="部署默认行为">
               <PreferenceChoice
                 label="某个目标失败后"
                 value={db.settings.failurePolicy}
@@ -313,11 +313,11 @@ export function SettingsWorkspace({
                   }}
                 />
               </Field>
-          </Card>
-          <Card title="构建兼容性" className="preference-list">
+          </SettingsGroup>
+          <SettingsGroup title="构建兼容性">
             <Switch
               label="兼容 Maven 异常非零退出码"
-              description="仅当日志包含 BUILD SUCCESS、产物有效且修改时间晚于本次构建开始时间时允许；默认开启，可关闭"
+              help="仅当日志包含 BUILD SUCCESS，且产物有效、修改时间晚于本次构建开始时间时，允许非零退出码。"
               checked={db.settings.allowMavenNonzero}
               onChange={(v) =>
                 setDb((old) => ({
@@ -326,7 +326,7 @@ export function SettingsWorkspace({
                 }))
               }
             />
-          </Card>
+          </SettingsGroup>
         </div>
       ),
     },
@@ -335,7 +335,7 @@ export function SettingsWorkspace({
       label: settingsLabels.data,
       description: '查看占用、管理数据位置及保留规则。清理与迁移均需明确确认。',
       content: desktop ? (
-        <div className="stack data-storage-sections">
+        <div className="settings-sections">
           <DataSettings
             section="usage"
             usageRef={usageRef}
@@ -369,101 +369,45 @@ export function SettingsWorkspace({
           {configurationBackup}
         </div>
       ) : (
-        <div className="stack">{historyFields}{configurationBackup}</div>
+        <div className="settings-sections">
+          <SettingsGroup title="保留规则" panelClassName="settings-panel-content">{historyFields}</SettingsGroup>
+          {configurationBackup}
+        </div>
       ),
     },
     {
-      id: 'update',
-      label: settingsLabels.update,
+      id: 'about',
+      label: settingsLabels.about,
       notification: updateAvailable ? '有可用的软件更新' : undefined,
       content: (
-        <div className="stack">
-          <AppUpdateSettings api={desktop} version={version} active={busy} />
-          {desktop && <Card title="检查方式" className="preference-list">
-            <Switch label="启动时检查更新" description="打开应用时检查新版本。"
-              checked={preferences.checkUpdatesOnStartup} disabled={saving}
-              onChange={(checkUpdatesOnStartup) => void changePreferences({ checkUpdatesOnStartup })} />
-            {preferenceError && <p className="notice warning" role="alert">{preferenceError}</p>}
-          </Card>}
-          <div className="row end">
+        <div className="settings-sections">
+          <AppUpdateSettings api={desktop} version={version} active={busy} actions={<>
+            {desktop && <>
+              <Button variant="neutral" size="compact" aria-haspopup="dialog" onClick={onTutorial}>
+                <GraduationCap size={16} aria-hidden="true" />教学向导
+              </Button>
+              <Button variant="neutral" size="compact" onClick={() => void desktop.help()}>
+                <BookOpen size={16} aria-hidden="true" />使用说明
+              </Button>
+              <Button variant="neutral" size="compact" onClick={() => void desktop.about()}>
+                <Info size={16} aria-hidden="true" />关于应用
+              </Button>
+              {showVersionAndSource && (
+                <a className="button" aria-label="查看版本与源码" href="https://github.com/liwl1995/DeployCenter/releases"
+                  target="_blank" rel="noopener noreferrer"><Code2 size={16} aria-hidden="true" />版本与源码</a>
+              )}
+            </>}
             <Button size="compact" aria-haspopup="dialog" onClick={() => setChangelogOpen(true)}>
               <History size={16} aria-hidden="true" />更新日志
             </Button>
-          </div>
-          {changelogOpen && section === 'update' && (
+          </>} />
+          {changelogOpen && section === 'about' && (
             <ChangelogDialog onClose={() => setChangelogOpen(false)} />
           )}
         </div>
       ),
     },
-    {
-      id: 'help',
-      label: settingsLabels.help,
-      content: (
-        <div className="help-settings">
-          {desktop && (
-            <Card className="help-settings-section">
-              <h2>帮助与项目</h2>
-              <div className="help-resource-list">
-                <button className="help-resource-row" onClick={onTutorial}>
-                  <span className="help-resource-icon"><GraduationCap size={18} /></span>
-                  <span className="help-resource-copy">
-                    <strong>教学向导</strong>
-                    <span>五步完成第一次部署，按需查看其他功能</span>
-                  </span>
-                  <ChevronRight size={16} aria-hidden="true" />
-                </button>
-                <button
-                  className="help-resource-row"
-                  aria-label="使用说明"
-                  onClick={() => void desktop.help()}
-                >
-                  <span className="help-resource-icon">
-                    <BookOpen size={18} />
-                  </span>
-                  <span className="help-resource-copy">
-                    <strong>使用说明</strong>
-                    <span>配置、部署、回滚与常见问题</span>
-                  </span>
-                  <ChevronRight size={16} aria-hidden="true" />
-                </button>
-                {showVersionAndSource && <a
-                  className="help-resource-row"
-                  aria-label="查看版本与源码"
-                  href="https://github.com/liwl1995/DeployCenter/releases"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >
-                  <span className="help-resource-icon">
-                    <Code2 size={18} />
-                  </span>
-                  <span className="help-resource-copy">
-                    <strong>版本与源码</strong>
-                    <span>在浏览器查看发布记录和安装包</span>
-                  </span>
-                  <ChevronRight size={16} aria-hidden="true" />
-                </a>}
-                <button
-                  className="help-resource-row"
-                  aria-label="关于 YOTOO 部署中心"
-                  onClick={() => void desktop.about()}
-                >
-                  <span className="help-resource-icon">
-                    <Info size={18} />
-                  </span>
-                  <span className="help-resource-copy">
-                    <strong>关于应用</strong>
-                    <span>YOTOO 部署中心 · 本地部署工作台</span>
-                  </span>
-                  <ChevronRight size={16} aria-hidden="true" />
-                </button>
-              </div>
-            </Card>
-          )}
-        </div>
-      ),
-    },
-  ] satisfies { id: SettingsSection; label: string; description?: string; notification?: string; content: React.ReactNode }[];
+  ] satisfies { id: SettingsSection; label: string; description?: string; notification?: string; content: ReactNode }[];
   return (
     <WorkspaceTabs
       label="设置分类"
