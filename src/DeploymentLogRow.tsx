@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import { entryLevel, isDeploymentSuccess, type DeploymentLogRow } from './deployment-log';
 import { fmtTime, seconds } from './model';
 import { stepNames } from './step-names';
+import { stripAnsi } from './terminal-output';
 
 const states = {
   pending: { Icon: Circle, label: '等待' },
@@ -130,7 +131,7 @@ export function DeploymentLogRowView({ row, collapsed, toggle, onCopy, trailing,
     <span className="deploy-log-body log-text">
       {hash ? <>{hash[1]}{hash[2].slice(0, 8)}…{hash[2].slice(-6)}
         <button className="deploy-log-copy-hash" type="button" onClick={() => onCopy(hash[2])}>复制完整哈希</button>
-      </> : line.text || ' '}
+      </> : stripAnsi(line.text) || ' '}
     </span>
   </div>;
 }

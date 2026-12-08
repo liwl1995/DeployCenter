@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { createTask } from '../src/engine';
 import { remoteJar, shellQuote as q, withoutIcon, type Server, type Target } from '../src/model';
 import type { WorkbenchAction, WorkbenchReview } from '../src/features';
+import { stripAnsi } from '../src/terminal-output';
 import { MemoryCredentials } from './native-capabilities';
 import { remotePaths } from './remote';
 import { applyRemoteJournal, targetOutcome } from './remote-events';
@@ -389,7 +390,7 @@ export class WorkbenchRecovery {
       logTail += text;
       const end = flush ? logTail.length : logTail.lastIndexOf('\n') + 1;
       if (!end) return;
-      this.storage.appendLog(task.id, mask.redact(logTail.slice(0, end)), run.target.id);
+      this.storage.appendLog(task.id, mask.redact(stripAnsi(logTail.slice(0, end))), run.target.id);
       logTail = logTail.slice(end);
     };
     const inspectedTask = Buffer.from(info.owner + '\n' + info.task, 'utf8');

@@ -2,6 +2,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import iconv from 'iconv-lite';
+import { stripAnsi } from '../src/terminal-output';
 
 export type ProcessOptions = {
   cwd?: string;
@@ -19,7 +20,6 @@ export type ProcessResult = {
   stderr: string;
   successMarker: boolean;
 };
-export const stripAnsi = (s: string) => s.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '');
 export function splitArguments(text: string): string[] {
   const args: string[] = [];
   let value = '',

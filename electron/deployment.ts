@@ -6,6 +6,7 @@ import { StringDecoder } from 'node:string_decoder';
 import { shellQuote as q, seconds, type RunTarget, type Step, type Task } from '../src/model';
 import type { LogContext } from '../src/features';
 import { acceptBuild } from '../src/validation';
+import { stripAnsi } from '../src/terminal-output';
 import { jarPath } from './files';
 import { nativeCapabilities } from './native-capabilities';
 import { knownCommit, targetLabels } from '../src/presentation';
@@ -71,7 +72,8 @@ export class Deployment {
       this.pendingLogs.set(id, pending);
       return;
     }
-    const safe = this.redact(pending.slice(0, cut));
+    const lineText = pending.slice(0, cut);
+    const safe = this.redact(context.source === 'remote' && context.kind === 'output' ? stripAnsi(lineText) : lineText);
     this.pendingLogs.set(id, pending.slice(cut));
     const step = contextStep ||
       (context.source === 'remote' && context.kind === 'output' ? undefined :

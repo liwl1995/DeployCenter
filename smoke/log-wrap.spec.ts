@@ -41,7 +41,7 @@ test('日志按全局设置随窗口折行，列表更多操作在最后', async
   try {
     storage.saveConfig(db);
     storage.saveTask(task);
-    storage.appendLog(task.id, '历史日志\n'.repeat(150) + longLine + '\n', target.id, {
+    storage.appendLog(task.id, '历史日志\n'.repeat(150) + '\x1b[0;32m' + longLine + '\x1b[0m\n', target.id, {
       time: task.endedAt,
       step: '上传',
     });
@@ -63,13 +63,14 @@ test('日志按全局设置随窗口折行，列表更多操作在最后', async
     const open = async (name: string) => page.getByRole('button', { name, exact: true }).click();
     const history = async () => {
       await open('部署历史');
-      await page.getByRole('row', { name: '查看任务：日志折行验收' }).click();
+      await page.getByRole('row', { name: '查看任务：日志折行验收' }).press('Enter');
       return page.getByRole('log', { name: '任务日志' });
     };
     await resize(1000);
     let logs = await history();
     const line = () => logs.getByText(longLine, { exact: true });
     await expect(line()).toBeVisible();
+    expect(await line().textContent()).toBe(longLine);
     await expect(logs).toHaveAttribute('data-wrap', 'true');
 
     await open('设置');
@@ -93,6 +94,22 @@ test('日志按全局设置随窗口折行，列表更多操作在最后', async
     await expect.poll(() => line().evaluate((element) => element.offsetHeight)).toBeLessThan(narrowHeight);
     await expect.poll(() => logs.evaluate((log) => log.scrollHeight - log.clientHeight - log.scrollTop)).toBeLessThanOrEqual(1);
     await expect(page.getByRole('checkbox', { name: '跟随最新' })).toBeChecked();
+
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(900, 600));
+    await expectViewport(page, 900, 600);
+    for (const [theme, label] of [['light', '浅色'], ['dark', '深色']]) {
+      await open('设置');
+      await page.getByRole('group', { name: '界面主题', exact: true }).getByRole('button', { name: label }).click();
+      await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+      await open('返回应用');
+      logs = await history();
+      await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.setZoomFactor(1.25));
+      await expect.poll(() => page.evaluate(() => window.devicePixelRatio)).toBeCloseTo(1.25);
+      await expect(line()).toBeVisible();
+      expect(await line().textContent()).toBe(longLine);
+      await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.setZoomFactor(1));
+    }
+    await resize(1000);
 
     for (const [name, middle] of [['服务管理', '去部署'], ['部署目标', '去部署'], ['服务器', '测试连接']]) {
       await open(name);

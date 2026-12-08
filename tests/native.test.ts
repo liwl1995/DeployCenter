@@ -126,8 +126,8 @@ describe('真实引擎的假能力测试（不访问文件、进程或网络）'
     const value = input();
     const fake = fakeCapabilities(value);
     const remote = fake.deps.remote;
-    const verifyOutput = '文件校验输出：中文\n';
-    const combined = Buffer.from(verifyOutput + '错误：新容器启动失败\n');
+    const verifyOutput = '\x1b[0;32m文件校验输出：中文\x1b[0m\n';
+    const combined = Buffer.from(verifyOutput + '\x1b[0;31m错误：新容器启动失败\x1b[0m\n');
     const journal = Buffer.from([
       '1000\tSTEP\tverify\tSTART\t0',
       '1001\tCOMMAND\tverify\tremote\tsha256sum -- upload.jar',
@@ -161,10 +161,12 @@ describe('真实引擎的假能力测试（不访问文件、进程或网络）'
     const logs = events.filter((event) => event.kind === 'log');
     expect(logs.find((log) => log.context?.kind === 'command' && log.text.includes('sha256sum')))
       .toMatchObject({ text: '执行命令（远端）：sha256sum -- upload.jar\n', context: { stepKey: 'verify' } });
-    expect(logs.find((log) => log.text.includes('文件校验输出'))?.context)
-      .toMatchObject({ stepKey: 'verify', kind: 'output' });
-    expect(logs.find((log) => log.text.includes('新容器启动失败'))?.context)
-      .toMatchObject({ stepKey: 'start', kind: 'output' });
+    expect(logs.find((log) => log.text.includes('文件校验输出'))).toMatchObject({
+      text: '文件校验输出：中文\n', context: { stepKey: 'verify', kind: 'output' },
+    });
+    expect(logs.find((log) => log.text.includes('新容器启动失败'))).toMatchObject({
+      text: '错误：新容器启动失败\n', context: { stepKey: 'start', kind: 'output' },
+    });
   });
   it.each(['stop', 'continue'] as const)('失败策略 %s 作用于后续目标', async (policy) => {
     const value = input(2);

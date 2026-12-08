@@ -34,7 +34,7 @@ it('部署日志可展开原始输出、复制命令，并保留已完成的上�
     { id: 'build:40', text: '[INFO] BUILD SUCCESS', stepKey: 'build', kind: 'output', time: 1500 },
     { id: 'target:0', text: '上传完成 · 100% · 1.0 / 1.0 MB', stepKey: 'upload', kind: 'upload' },
     { id: 'target:40', text: '执行命令（远端）：sha256sum -- upload.jar', stepKey: 'upload', source: 'remote', kind: 'command', time: 2000 },
-    { id: 'target:90', text: 'HTTP GET 返回 200（仅 2xx 通过）', stepKey: 'health', time: 2500 },
+    { id: 'target:90', text: '\x1b[0;32mHTTP GET 返回 200（仅 2xx 通过）\x1b[0m', stepKey: 'health', time: 2500 },
     { id: 'target:130', text: '本机健康检查第 1 次：通过', stepKey: 'health', time: 2600 },
     { id: 'target:170', text: '目标结果：健康检查通过。', stepKey: 'health', time: 2700 },
   ]} />);

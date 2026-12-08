@@ -38,7 +38,8 @@ import {
 } from './image-import';
 import { plainPath } from './managed-path';
 import { MemoryCredentials } from './native-capabilities';
-import { runProcess, stripAnsi, type ProcessOptions } from './process';
+import { stripAnsi } from '../src/terminal-output';
+import { runProcess, type ProcessOptions } from './process';
 import type { Transport } from './ssh';
 
 const absolute = z
