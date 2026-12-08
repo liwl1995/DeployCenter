@@ -138,24 +138,32 @@ it('本机 Maven 按需检测，PATH 扫描后通过提示反馈并收录新路�
   await user.click(screen.getByRole('button', { name: '更多 Maven 管理操作' }));
   await user.click(screen.getByRole('menuitem', { name: '检测 PATH 中的 Maven' }));
   expect(await screen.findByRole('row', { name: 'Maven PATH Maven' })).toBeTruthy();
-  expect(notify).toHaveBeenCalledWith('PATH 检测完成，已收录尚未登记的 Maven。');
-  expect(screen.queryByText('PATH 检测完成，已收录尚未登记的 Maven。')).toBeNull();
+  expect(notify).toHaveBeenCalledWith('info', 'PATH 检测完成', '已收录尚未登记的 Maven。');
+  expect(screen.queryByText('PATH 检测完成')).toBeNull();
   expect(screen.queryByLabelText('检测使用的 JDK')).toBeNull();
 });
 
 it('服务默认使用系统 PATH，可验证尚未保存的指定 Maven', async () => {
-  const db = seed(), save = vi.fn(), user = userEvent.setup();
+  const db = seed(), save = vi.fn(), notify = vi.fn(), user = userEvent.setup();
   const path = 'E:/tools/apache-maven/bin/mvn.cmd';
   db.mavens = [{ name: 'Maven 3.9', path }];
   const initial = { ...db.services[0], tool: 'auto' as const, useDefaultMaven: undefined, mavenPath: '' };
-  render(<ServiceForm initial={initial} db={db} onSave={save} onClose={() => {}} />);
+  render(<ServiceForm initial={initial} db={db} onSave={save} onClose={() => {}} onNotify={notify} />);
   const choice = screen.getByLabelText('本机 Maven') as HTMLSelectElement;
   expect(choice.value).toBe('');
   expect(within(choice).queryByRole('option', { name: /默认 Maven/ })).toBeNull();
   await user.selectOptions(choice, within(choice).getByRole('option', { name: 'Maven 3.9' }));
-  await user.click(screen.getByRole('button', { name: '验证当前构建配置' }));
-  expect(await screen.findByText('构建环境可用')).toBeTruthy();
+  const verify = screen.getByRole('button', { name: '验证' });
+  expect(within(verify.parentElement!).getAllByRole('button').map((button) => button.textContent)).toEqual(['取消', '验证', '保存配置']);
+  await user.click(verify);
+  await waitFor(() => expect(notify).toHaveBeenCalledWith('success', '构建配置验证通过'));
+  expect(screen.queryByText('构建配置验证通过')).toBeNull();
+  expect(screen.queryByText('Apache Maven 测试版本')).toBeNull();
   expect(bridge.toolInfo).toHaveBeenCalledWith(initial.id, expect.objectContaining({ mavenPath: path, tool: 'auto' }));
+  expect(save).not.toHaveBeenCalled();
+  bridge.toolInfo.mockRejectedValueOnce(new Error('找不到 Maven'));
+  await user.click(verify);
+  await waitFor(() => expect(notify).toHaveBeenLastCalledWith('error', '构建配置验证失败', '找不到 Maven'));
   expect(save).not.toHaveBeenCalled();
   await user.click(screen.getByRole('button', { name: '保存配置' }));
   expect(save).toHaveBeenCalledWith(expect.objectContaining({ mavenPath: path }));

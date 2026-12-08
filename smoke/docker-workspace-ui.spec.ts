@@ -415,7 +415,7 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
     await button('复制容器 ID').click();
     await expect(page.locator('.toast')).toContainText('已复制');
     await expect(drawer.getByText(containerId, { exact: true })).toHaveCount(0);
-    await button('关闭提示').click();
+    await expect(page.locator('.toast')).toHaveCount(0);
     await page.screenshot({ path: info.outputPath('container-details.png') });
     await expect(button('查看日志 · ' + containerName)).toHaveCount(0);
     await drawer.getByRole('button', { name: '查看日志', exact: true }).click();
@@ -438,7 +438,6 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
     await expect(page.locator('.toast')).toContainText('已导出容器日志');
     expect(await readFile(exportFile, 'utf8')).toBe('2026-12-02T01:02:04.000000000Z Filtered fixture');
     await logLevel.selectOption('all');
-    await button('关闭提示').click();
     await range.selectOption('custom');
     const customRange = page.getByRole('form', { name: '自定义日志时间' });
     const start = customRange.getByLabel('开始时间');
@@ -501,7 +500,6 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
     await expect(page.locator('.toast')).toContainText('已复制');
     await expect(detail.getByText('已复制', { exact: true })).toHaveCount(0);
     expect(await idField.boundingBox()).toEqual(idBounds);
-    await button('关闭提示').click();
     await tab('Compose 项目').click();
     const composeTable = page.getByRole('table', { name: 'Compose 项目列表' });
     await expect(composeTable.locator('.docker-state-good .docker-state-count')).toHaveText('3/3');
@@ -622,7 +620,6 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
     await volumeDrawer.getByRole('button', { name: '复制卷名' }).click();
     await expect(page.locator('.toast')).toContainText('已复制');
     await expect(volumeDrawer.getByText('c'.repeat(64), { exact: true })).toHaveCount(0);
-    await button('关闭提示').click();
     await button('关闭资源详情').click();
     await button('存储与清理').click();
     await expect(page.getByRole('rowheader', { name: '本地数据卷' })).toBeVisible();

@@ -2035,21 +2035,70 @@ p.code,
 .menu-selection {
   min-width: 16px;
 }
-.toast {
+.toast-position {
   position: fixed;
   z-index: 150;
+  top: clamp(56px, 9vh, 110px);
   left: 50%;
-  bottom: 16px;
   transform: translateX(-50%);
-  display: flex;
+  width: max-content;
+  max-width: min(440px, calc(100% - 2 * var(--space-6)));
+  pointer-events: none;
+}
+.toast {
+  --toast-accent: var(--direct-solid);
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr);
   align-items: center;
-  gap: var(--space-2);
-  border-radius: var(--radius-panel);
-  color: var(--inverse-fg);
-  background: var(--inverse-bg);
-  padding: 8px 12px;
+  gap: var(--space-3);
+  border-radius: var(--radius-toast);
+  border: 1px solid color-mix(in srgb, var(--toast-accent) 40%, var(--border-strong));
+  color: var(--text-1);
+  background: var(--bg-card);
+  padding: 10px var(--space-5) 10px var(--space-3);
   box-shadow: var(--shadow-md);
-  max-width: 90vw;
+  animation: toast-in 180ms ease-out both;
+}
+.dark .toast[data-kind='info'] { --toast-accent: var(--direct-text); }
+.toast[data-kind='success'] { --toast-accent: var(--success-text); }
+.toast[data-kind='warning'] { --toast-accent: var(--warning-text); }
+.toast[data-kind='error'] { --toast-accent: var(--danger-text); }
+.toast-icon {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--radius-circle);
+  background: var(--toast-accent);
+  color: var(--bg-app);
+  font-weight: 600;
+}
+.toast-content {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.toast-title {
+  display: block;
+  font-weight: 600;
+}
+.toast-description {
+  color: var(--text-2);
+  font-size: var(--fs-caption);
+  line-height: var(--lh-caption);
+}
+.toast[data-exiting='true'] { animation: toast-out 180ms ease-in both; }
+@keyframes toast-in {
+  from { opacity: 0; transform: translateY(8px) scale(0.98); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes toast-out {
+  to { opacity: 0; transform: translateY(-4px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .toast { animation-name: toast-fade-in; }
+  .toast[data-exiting='true'] { animation-name: toast-fade-out; }
+  @keyframes toast-fade-in { from { opacity: 0; } }
+  @keyframes toast-fade-out { to { opacity: 0; } }
 }
 
 .entity-toolbar,

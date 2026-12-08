@@ -5,6 +5,7 @@ import { Button } from './design/ui/button';
 import { Field, Modal } from './ui';
 import { VirtualLogs } from './LogViewer';
 import { composeDiff } from './compose-diff';
+import type { Notify } from './Toast';
 import { dockerImageIdPattern, dockerLogLineLimit, dockerLogWindows, imageIdValue, type DockerLogRange, type DockerLogRead, type DockerLogWindow, type DockerRead, type DockerReadResult, type DockerSnapshot, type DockerStorageRow, type DockerWrite } from './docker-management';
 
 export const dockerError = (error: unknown) =>
@@ -124,7 +125,7 @@ type LogWindowChoice = DockerLogWindow | '' | 'custom';
 export function DockerLogWorkspace({ name, server, request, read, followLogs, onBack, onExport, onNotify }: {
   name: string; server: string; request: DockerLogRead; read: DockerReadFn; followLogs: boolean; onBack: () => void;
   onExport: (name: string, content: string) => Promise<boolean>;
-  onNotify: (message: string) => void;
+  onNotify: Notify;
 }) {
   const [poll, setPoll] = useState(false);
   const [exporting, setExporting] = useState(false);
@@ -160,9 +161,9 @@ export function DockerLogWorkspace({ name, server, request, read, followLogs, on
   async function exportLoaded() {
     setExporting(true);
     try {
-      if (await onExport(name, content)) onNotify('已导出容器日志');
+      if (await onExport(name, content)) onNotify('success', '已导出容器日志');
     } catch (reason) {
-      onNotify(dockerError(reason));
+      onNotify('error', '容器日志导出失败', dockerError(reason));
     } finally {
       setExporting(false);
     }

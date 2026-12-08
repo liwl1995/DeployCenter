@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 const root = new URL('../src/', import.meta.url);
 const rules = {
   gap: /^(?:0|normal|var\(--space-\d+\))(?:\s+(?:0|var\(--space-\d+\)))?$/,
-  'border-radius': /^(?:0|var\(--radius-(?:control|panel|dialog|pill|circle)\))$/,
+  'border-radius': /^(?:0|var\(--radius-(?:control|panel|toast|dialog|pill|circle)\))$/,
   'font-weight': /^(?:400|600|inherit)$/,
 };
 

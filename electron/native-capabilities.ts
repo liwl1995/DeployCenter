@@ -3,6 +3,7 @@ import { snapshotJar, resolveBuild, gitInfo } from './files';
 import { runProcess } from './process';
 import { createTransport } from './ssh';
 import type { EngineDependencies, CredentialProvider } from './capabilities';
+import { redactCredentials } from '../src/credential-redaction';
 export class MemoryCredentials implements CredentialProvider {
   constructor(private values: Record<string, string>) {}
   get(id: string) {
@@ -12,13 +13,7 @@ export class MemoryCredentials implements CredentialProvider {
     this.values = {};
   }
   redact(text: string) {
-    for (const value of Object.values(this.values)
-      .filter(Boolean)
-      .sort((a, b) => b.length - a.length))
-      text = text.split(value).join('[已隐藏凭据]');
-    return text
-      .replace(/((?:password|passwd|token|secret)\s*[:=]\s*)[^\s]+/gi, '$1[已隐藏]')
-      .replace(/(Authorization:\s*)[^\r\n]+/gi, '$1[已隐藏]');
+    return redactCredentials(text, Object.values(this.values));
   }
 }
 export function nativeCapabilities(

@@ -17,7 +17,6 @@ import {
   Plus,
   ArrowLeft,
   RotateCcw,
-  X,
   GitBranch,
   Pencil,
   Loader2,
@@ -116,6 +115,8 @@ import {
 } from './DesktopViews';
 import { OnlineLogsWorkspace } from './OnlineLogsWorkspace';
 import { OperationsWorkspace } from './OperationsWorkspace';
+import { GlobalToast, type Notify, type ToastNotice } from './Toast';
+import { shortReason } from './compact-list';
 import type { OperationStatus } from './operations';
 
 type Page = WorkspacePage;
@@ -203,7 +204,7 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
     if (!desktop || !tutorialOpen || !tutorialInstallId || acknowledgedTutorial.current === tutorialInstallId) return;
     acknowledgedTutorial.current = tutorialInstallId;
     void desktop.saveDesktopPreferences({ tutorialInstallId }).then(setDesktopPreferences)
-      .catch(() => notify('未能保存教学向导偏好'));
+      .catch(() => notify('error', '未能保存教学向导偏好'));
   }, [tutorialInstallId, tutorialOpen]);
   const updateAvailable = !!update?.release && newerVersion(update.release.version, update.currentVersion);
   const sidebarEntries = useMemo(() => sidebarServices(db, desktopPreferences), [db, desktopPreferences]);
@@ -325,7 +326,8 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
   );
   const [inspected, setInspected] = useState(-1);
   const viewedTarget = Math.max(0, Math.min(inspected < 0 ? task?.active ?? 0 : inspected, (task?.targets.length || 1) - 1));
-  const [message, setMessage] = useState('');
+  const [toast, setToast] = useState<ToastNotice>();
+  const toastId = useRef(0);
   const [storageError, setStorageError] = useState('');
   const [historyFilter, setHistoryFilter] = useState('all');
   const [historyService, setHistoryService] = useState('all');
@@ -348,7 +350,12 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
   const PageIcon = page === 'settings' && desktop ? settingsIcons[settingsSection] || workspaceIcons.settings : workspaceIcons[page];
   const chosen = targets.filter((t) => selected.includes(t.id));
   const effective = (t: Target) => overrides[t.id] || t.backup;
-  const notify = (text: string) => setMessage(text);
+  const notify: Notify = (kind, title, description) => {
+    const safe = description ? shortReason(credentials.current.redact(description).trim()) : undefined;
+    setToast({ id: ++toastId.current, kind, title: credentials.current.redact(title),
+      description: safe && safe.length > 280 ? safe.slice(0, 280) + '…' : safe });
+  };
+  const dismissToast = useCallback((id: number) => setToast((old) => old?.id === id ? undefined : old), []);
   async function saveSidebarOrder(sidebarServiceOrder: string[]) {
     if (savingSidebarOrder) return;
     const changes = { sidebarServiceOrder, sortSidebarByDeployment: false };
@@ -357,7 +364,7 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
       if (desktop) setDesktopPreferences(await desktop.saveDesktopPreferences(changes));
       else setDesktopPreferences((previous) => ({ ...previous, ...changes }));
     } catch {
-      notify('服务顺序保存失败，请重试。');
+      notify('error', '服务顺序保存失败', '请重试。');
     } finally {
       setSavingSidebarOrder(false);
     }
@@ -380,11 +387,6 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
       setStorageError('浏览器未允许本地保存，本次修改将在关闭页面后丢失。');
     }
   }, [db, recovery]);
-  useEffect(() => {
-    if (!message) return;
-    const timer = setTimeout(() => setMessage(''), 4500);
-    return () => clearTimeout(timer);
-  }, [message]);
   useLayoutEffect(() => {
     const media = window.matchMedia?.('(prefers-color-scheme: dark)');
     const update = () => applyDocumentTheme(db.settings.theme, nativeDark);
@@ -475,7 +477,7 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
             },
         );
       } else if (event.kind === 'observation-error') {
-        notify(event.message);
+        notify('warning', '部署后日志观察未启动', event.message.replace(/^部署结果不受影响，自动观察未启动：/, ''));
       } else if (event.kind === 'container-log' && event.active === false) {
         setObservations((old) =>
           old.map((s) => (s.sessionId === event.id ? { ...s, active: false } : s)),
@@ -681,20 +683,20 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
   async function launch(targetList = chosen, rollback?: History, dryRun = false, schedule = false) {
     if (releasing && !taskRunning) {
       setPage('release-manifest');
-      notify('发布清单正在执行，请等待清单结束。');
+      notify('warning', '发布清单正在执行', '请等待清单结束。');
       return;
     }
     if (taskRunning) {
       openTask();
-      notify('请先结束当前任务');
+      notify('warning', '请先结束当前任务');
       return;
     }
     if (!targetList.length) {
-      notify('请至少选择一个部署目标');
+      notify('warning', '请至少选择一个部署目标');
       return;
     }
     if (fixture && build === 'existing' && !artifact.exists && !rollback) {
-      notify('请先选择有效的现有 JAR 文件');
+      notify('warning', '请先选择有效的现有 JAR 文件');
       return;
     }
     // 异步准备会暂时禁用发起按钮，先保留关闭确认弹窗后应恢复的焦点。
@@ -753,9 +755,9 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
   async function copy(text: string) {
     try {
       await copyText(text);
-      notify('已复制');
+      notify('info', '已复制');
     } catch {
-      notify('复制失败，请稍后重试。可先选中文字后按 Ctrl+C 复制。');
+      notify('error', '复制失败', '请重试，或选中文字后按 Ctrl+C。');
     }
   }
   async function repeatTask(dryRun: boolean) {
@@ -809,7 +811,7 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
       .map((r) => r.target.id);
     const s = db.services.find((s) => s.id === task.service.id);
     if (!s) {
-      notify('当前服务已不存在，请重新配置');
+      notify('warning', '当前服务已不存在', '请重新配置服务。');
       return;
     }
     selectService(s.id);
@@ -819,7 +821,7 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
     setJarSelection(snapshotPath);
     if (desktop) setRetrySource({ id: task.id, path: snapshotPath });
     setPage('deploy');
-    notify('已准备重试；复用本任务产物，部署前请重新确认配置。');
+    notify('success', '已准备重试', '将复用本次任务产物。部署前请重新确认配置。');
   }
   function newTarget(): Target {
     const example = newTargetTemplate(serviceId, db.servers[0]?.id || '');
@@ -894,7 +896,7 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
     setSelected((old) => old.filter((tid) => !removed.has(tid)));
     setArtifact((fixture ? artifactFor : initialArtifact)(current));
     setDialog(null);
-    notify('配置已删除，历史和远程文件保留');
+    notify('success', '配置已删除', '历史和远程文件已保留。');
   }
   function saveTarget(t: Target) {
     setDb((old) => ({ ...old, targets: upsert(old.targets, t) }));
@@ -905,14 +907,14 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
     });
     if (t.production) setSelected((old) => old.filter((id) => id !== t.id));
     setDialog(null);
-    notify('部署目标已保存');
+    notify('success', '部署目标已保存');
   }
   async function saveLogTarget(t: Target) {
     try {
       await desktop!.save({ ...db, targets: upsert(db.targets, t) });
       saveTarget(t);
     } catch (error) {
-      notify(String(error));
+      notify('error', '日志配置保存失败', String(error));
     }
   }
   const serviceActions = (s: Service) => (
@@ -1048,7 +1050,7 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
         variant="default" size="compact"
         onClick={() =>
           fixture
-            ? notify('原型未发起连接。正式版将展示主机指纹及认证结果。')
+            ? notify('info', '原型模式', '正式版将展示主机指纹及认证结果。')
             : setNativeDialog({ title: '测试连接 · ' + s.name, server: s })
         }
       >
@@ -1189,7 +1191,7 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
   );
   async function loadPreset(p: import('./model').Preset) {
     if (taskRunning || busy) {
-      notify('请先等待当前操作结束');
+      notify('warning', '请先等待当前操作结束');
       return;
     }
     setBusy(true);
@@ -1342,11 +1344,11 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
           taskRunning ||
           !db.services.length
         ) {
-          notify('请先结束当前操作并选择服务，再拖入 JAR。');
+          notify('warning', '暂时无法拖入 JAR', '请先结束当前操作并选择服务。');
           return;
         }
         if (e.dataTransfer.files.length !== 1) {
-          notify('每次请选择一个 JAR 文件。');
+          notify('warning', '每次请选择一个 JAR 文件');
           return;
         }
         const file = e.dataTransfer.files[0];
@@ -1358,7 +1360,7 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
           setBuild('existing');
           setPage('deploy');
           setInfoRefresh((n) => n + 1);
-          notify('已选中 JAR，部署前仍会完整校验。');
+          notify('info', '已选中 JAR', '部署前会完整校验。');
         });
       }}
     >
@@ -1550,7 +1552,7 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
                 </div>}
               </> : serviceTab === 'records' ? <div ref={serviceScrollRef} className="service-workspace-scroll" key={serviceId}>{renderHistory(true)}</div> :
                 serviceTab === 'build' ? <div ref={serviceScrollRef} className="service-workspace-scroll">
-                  <ServiceForm key={service.id} initial={service} db={db} onClose={() => setServiceTab('deploy')}
+                  <ServiceForm key={service.id} initial={service} db={db} onClose={() => setServiceTab('deploy')} onNotify={notify}
                     onSave={(value) => {
                       setDb((old) => ({ ...old, services: upsert(old.services, value) }));
                       setArtifact((fixture ? artifactFor : initialArtifact)(value));
@@ -1558,7 +1560,7 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
                       setRetrySource(undefined);
                       setLocalInfo(null);
                       setInfoRefresh((n) => n + 1);
-                      notify('服务配置已保存');
+                      notify('success', '服务配置已保存');
                     }} />
                 </div> : <>
                   <div ref={serviceScrollRef} className="service-workspace-scroll">
@@ -1865,7 +1867,7 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
                       ),
                     ],
                   }));
-                  notify('检测到 ' + found.length + ' 个完整 JDK，已添加未配置项');
+                  notify('info', 'JDK 检测完成', '检测到 ' + found.length + ' 个完整 JDK，已收录尚未配置的 JDK。');
                 }) : undefined
               }
             />
@@ -1981,7 +1983,7 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
                   onFailure={(kind) => {
                     if (!fixture) return;
                     setTask((t) => (t ? requestFailure(t, kind) : null));
-                    notify('将在当前目标启动或健康检查阶段触发模拟故障。');
+                    notify('info', '模拟故障已启用', '将在当前目标启动或健康检查阶段触发。');
                   }}
                   onRetry={retry}
                   onPromote={desktop ? () => void repeatTask(false) : undefined}
@@ -2090,9 +2092,9 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
             setSelected([]);
             setOverrides({});
             setArtifact(artifactFor(data.services[0]));
-            notify('配置已导入，正式环境仍需手动选择');
+            notify('success', '配置已导入', '部署前请手动选择正式环境。');
           } catch (error) {
-            notify('导入失败：' + (error as Error).message);
+            notify('error', '导入失败', (error as Error).message);
           }
           e.target.value = '';
         }}
@@ -2137,6 +2139,7 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
             initial={dialog.value}
             db={db}
             onClose={() => setDialog(null)}
+            onNotify={notify}
             onSave={(s) => {
               const apply = () => {
                 setDb((old) => ({ ...old, services: upsert(old.services, s) }));
@@ -2148,7 +2151,7 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
                   setInfoRefresh((n) => n + 1);
                 }
                 setDialog(null);
-                notify('服务配置已保存');
+                notify('success', '服务配置已保存');
               };
               if (desktop && !db.services.length)
                 void nativeAction(async () => {
@@ -2176,7 +2179,7 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
             onSave={(s) => {
               setDb((old) => ({ ...old, servers: upsert(old.servers, s) }));
               setDialog(null);
-              notify('服务器配置已保存；选择本机加密时，将在下次认证后保存输入的口令。');
+              notify('success', '服务器配置已保存', '选择本机加密时，口令将在下次认证后保存。');
             }}
           />
         </Modal>
@@ -2244,7 +2247,7 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
               setDialog(null);
               setPage('schedules');
               void refreshSchedules().catch(() => {
-                notify('计划已保存，列表刷新失败。');
+                notify('warning', '计划已保存', '发布计划列表刷新失败。');
               });
               return;
             }
@@ -2379,7 +2382,7 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
               const name = String(values.get('name')).trim(),
                 path = String(values.get('path')).trim();
               if (db.jdks.some((j) => j.name === name)) {
-                notify('JDK 名称已存在');
+                notify('warning', 'JDK 名称已存在');
                 return;
               }
               setDb((old) => ({ ...old, jdks: [...old.jdks, { name, path }] }));
@@ -2423,7 +2426,7 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
               review={nativeDialog.workbench}
               onDone={(result) => {
                 setNativeDialog(null);
-                notify(result);
+                notify('info', '远程工作台处理结果', result);
                 void desktop!.load().then((state) => setUnfinished(state.unfinished)).catch(() => {});
                 void desktop!.listTasks().then(setTaskRows).catch(() => {});
               }}
@@ -2434,7 +2437,7 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
               {...nativeDialog.lock}
               onDone={() => {
                 setNativeDialog(null);
-                notify('陈旧锁已归档，请重新试运行');
+                notify('success', '陈旧锁已归档', '请重新试运行。');
               }}
             />
           )}
@@ -2529,14 +2532,7 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
         </Modal>
       )}
       {trust && <TrustDialog key={trust.id} request={trust} onClose={() => setTrust(undefined)} />}
-      {message && (
-        <div className="toast" role="status">
-          {message}
-          <button aria-label="关闭提示" onClick={() => setMessage('')}>
-            <X size={15} />
-          </button>
-        </div>
-      )}
+      {toast && <GlobalToast key={toast.id} notice={toast} onDismiss={dismissToast} />}
     </div>
     </LogWrapContext.Provider>
   );

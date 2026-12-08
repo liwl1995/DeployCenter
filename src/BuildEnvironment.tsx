@@ -7,6 +7,7 @@ import { Card } from './ui';
 import { MoreMenu } from './EntityActions';
 import { BuildToolTable, type BuildToolCheck } from './BuildToolTable';
 import { WorkspaceTabs } from './WorkspaceLayout';
+import type { Notify } from './Toast';
 
 async function readJdk(api: DesktopAPI, path: string): Promise<BuildToolCheck> {
   try {
@@ -86,7 +87,7 @@ export function BuildEnvironment({
   checks: ReturnType<typeof useBuildEnvironmentChecks>;
   onChangeMaven: (update: (db: Database) => Database) => void;
   onCopy?: (text: string) => void;
-  onNotify: (message: string) => void;
+  onNotify: Notify;
   onAdd: () => void;
   onScan?: () => void;
   onDelete: (name: string) => void;
@@ -124,7 +125,7 @@ export function BuildEnvironment({
                 }
               >
                 {db.jdks.length > 0 && <BuildToolTable kind="jdk" onCopy={onCopy}
-                  onOpen={api && ((path) => { void api.openBuildToolDirectory('jdk', path).catch((failure) => onNotify(String(failure))); })}
+                  onOpen={api && ((path) => { void api.openBuildToolDirectory('jdk', path).catch((failure) => onNotify('error', '无法打开 JDK 安装目录', String(failure))); })}
                   rows={db.jdks.map((jdk) => {
                     const reason = deletionReason(jdk.name);
                     return {

@@ -84,6 +84,14 @@ test.beforeEach(async ({}, info) => {
     db.targets[3].icon = { name: 'Target', color: '#eab308' };
     db.targets[0].lastDeploy = new Date().toISOString();
   }
+  if (info.title.startsWith('全局提醒四种状态')) {
+    db.jdks = [{ name: 'JDK 21', path: path.join(dir, 'jdk-21') }];
+    db.services.forEach((service, index) => {
+      service.name = '示例服务 ' + (index + 1);
+      service.code = 'sample-service-' + (index + 1);
+      service.jdk = 'JDK 21';
+    });
+  }
   const store = new Storage(dir, {
     encrypt: async () => {
       throw new Error('界面夹具不写入凭据');
@@ -1560,6 +1568,136 @@ test('更新设置三种窗口下无溢出，按需下载、取消和校验，�
     );
   }
 });
+test('服务构建验证在表单底部并以提醒显示结果', async () => {
+  const page = await app.firstWindow();
+  await app.evaluate(({ ipcMain }) => {
+    let checks = 0;
+    ipcMain.removeHandler('deploy:tool-info');
+    ipcMain.handle('deploy:tool-info', () => ++checks === 1
+      ? { available: true }
+      : { available: false, reason: '找不到 Maven' });
+  });
+  await size(900, 600);
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.setZoomFactor(1.25));
+  await expect.poll(() => page.evaluate(() => window.devicePixelRatio)).toBeCloseTo(1.25);
+  await page.evaluate(() => {
+    document.documentElement.dataset.theme = 'dark';
+    document.documentElement.classList.add('dark');
+  });
+  await page.getByRole('tab', { name: '构建配置', exact: true }).press('Enter');
+  const workspace = page.getByRole('region', { name: '服务工作台' });
+  await expect(workspace.locator('.modal-actions button')).toHaveText(['取消', '验证', '保存配置']);
+  const verify = workspace.getByRole('button', { name: '验证', exact: true });
+  await verify.scrollIntoViewIfNeeded();
+  await verify.press('Enter');
+  const toast = page.locator('.toast');
+  await expect(toast).toContainText('构建配置验证通过');
+  await expect(workspace.getByText('构建配置验证通过')).toHaveCount(0);
+  await expect(toast.getByRole('button')).toHaveCount(0);
+
+  await page.getByRole('button', { name: '服务管理', exact: true }).click();
+  await page.getByRole('button', { name: '编辑', exact: true }).first().click();
+  await page.evaluate(() => {
+    document.documentElement.dataset.theme = 'light';
+    document.documentElement.classList.remove('dark');
+  });
+  const dialog = page.getByRole('dialog', { name: '服务与构建配置' });
+  await expect(dialog.locator('.modal-actions button')).toHaveText(['取消', '验证', '保存配置']);
+  const dialogVerify = dialog.getByRole('button', { name: '验证', exact: true });
+  await dialogVerify.scrollIntoViewIfNeeded();
+  await dialogVerify.press('Enter');
+  await expect(toast.locator('.toast-title')).toHaveText('构建配置验证失败');
+  await expect(toast.locator('.toast-description')).toHaveText('找不到 Maven');
+  await expect(dialog.getByText('找不到 Maven', { exact: false })).toHaveCount(0);
+  await expect(dialog).toBeVisible();
+});
+
+test('全局提醒四种状态在深浅主题和弹窗上可用', async () => {
+  const page = await app.firstWindow();
+  await size(1000, 650);
+  await app.evaluate(({ ipcMain }, files) => {
+    let checks = 0, scans = 0;
+    ipcMain.removeHandler('deploy:tool-info');
+    ipcMain.handle('deploy:tool-info', () => ++checks % 2 === 1
+      ? { available: true }
+      : { available: false, reason: '找不到 Maven 可执行文件，请核对安装路径。' });
+    ipcMain.removeHandler('deploy:detect-mavens');
+    ipcMain.handle('deploy:detect-mavens', () => {
+      const index = scans++;
+      return index % 2 === 0 && files[index / 2]
+        ? [{ name: 'Apache Maven 3.9', path: files[index / 2] }] : [];
+    });
+  }, ['maven-dark', 'maven-light'].map((folder) => path.join(dir, folder, 'bin', 'mvn.cmd')));
+
+  const toast = page.locator('.toast');
+  const output = process.env.DEPLOY_CENTER_TOAST_CAPTURES;
+  if (output) await fs.mkdir(output, { recursive: true });
+  const capture = async (theme: string, kind: string, title: string, description?: string) => {
+    await expect(toast).toHaveCount(1);
+    await expect(toast).toHaveAttribute('data-kind', kind);
+    await expect(toast).toHaveAttribute('role', kind === 'error' ? 'alert' : 'status');
+    await expect(toast.locator('.toast-title')).toHaveText(title);
+    if (description) await expect(toast.locator('.toast-description')).toHaveText(description);
+    await expect(toast.getByRole('button')).toHaveCount(0);
+    const geometry = await toast.evaluate((panel) => {
+      const { top, left, width, height } = panel.parentElement!.getBoundingClientRect();
+      const hit = document.elementFromPoint(left + width / 2, top + height / 2);
+      return {
+        centered: Math.abs(left + width / 2 - innerWidth / 2) < 1,
+        top,
+        expectedTop: Math.min(110, Math.max(56, innerHeight * 0.09)),
+        width,
+        passesPointer: !panel.contains(hit),
+      };
+    });
+    expect(geometry).toMatchObject({ centered: true, passesPointer: true });
+    expect(geometry.top).toBeCloseTo(geometry.expectedTop, 0);
+    expect(geometry.width).toBeLessThanOrEqual(440);
+    if (output) await page.screenshot({ path: path.join(output, theme + '-' + kind + '.png'), animations: 'disabled' });
+  };
+
+  for (const theme of ['dark', 'light']) {
+    await page.evaluate((theme) => {
+      document.documentElement.dataset.theme = theme;
+      document.documentElement.classList.toggle('dark', theme === 'dark');
+    }, theme);
+    await page.getByRole('button', { name: '服务管理', exact: true }).click();
+    await page.getByRole('button', { name: '编辑', exact: true }).first().click();
+    const dialog = page.getByRole('dialog', { name: '服务与构建配置' });
+    const verify = dialog.getByRole('button', { name: '验证', exact: true });
+    await verify.click();
+    await capture(theme, 'success', '构建配置验证通过');
+    await verify.click();
+    await capture(theme, 'error', '构建配置验证失败', '找不到 Maven 可执行文件，请核对安装路径。');
+    await dialog.getByRole('button', { name: '取消', exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(toast).toHaveAttribute('data-kind', 'error');
+
+    await page.getByRole('button', { name: '构建环境', exact: true }).click();
+    await page.getByRole('tab', { name: 'Maven 管理', exact: true }).press('Enter');
+    const scanPath = async () => {
+      await page.getByRole('button', { name: '更多 Maven 管理操作' }).press('Enter');
+      await page.getByRole('menuitem', { name: '检测 PATH 中的 Maven' }).press('Enter');
+    };
+    await scanPath();
+    await capture(theme, 'info', 'PATH 检测完成', '已收录尚未登记的 Maven。');
+    await scanPath();
+    await capture(theme, 'warning', '系统 PATH 中未找到 Maven', '可以手动添加。');
+  }
+
+  await size(900, 600);
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.setZoomFactor(1.25));
+  await expect.poll(() => page.evaluate(() => window.devicePixelRatio)).toBeCloseTo(1.25);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.getByRole('button', { name: '更多 Maven 管理操作' }).press('Enter');
+  await page.getByRole('menuitem', { name: '检测 PATH 中的 Maven' }).press('Enter');
+  await capture('light-125', 'warning', '系统 PATH 中未找到 Maven', '可以手动添加。');
+  await expect(toast).toHaveCSS('animation-name', 'toast-fade-in');
+  await expect(toast).toHaveCSS('transform', 'none');
+  await expect(toast).toHaveCount(0, { timeout: 6000 });
+  await boundaries();
+});
+
 test('历史与构建环境单行布局在三个尺寸和两种主题下紧凑可用', async () => {
   test.setTimeout(120_000);
   const page = await app.firstWindow();
@@ -1726,9 +1864,10 @@ test('历史与构建环境单行布局在三个尺寸和两种主题下紧凑�
   }, path.join(dir, 'maven-path', 'bin', 'mvn.cmd'));
   await page.getByRole('button', { name: '更多 Maven 管理操作' }).press('Enter');
   await page.getByRole('menuitem', { name: '检测 PATH 中的 Maven' }).press('Enter');
-  const toast = page.locator('.toast').getByText('PATH 检测完成，已收录尚未登记的 Maven。');
-  await expect(toast).toBeVisible();
-  await expect(page.getByRole('tabpanel', { name: 'Maven 管理' }).getByText('PATH 检测完成，已收录尚未登记的 Maven。')).toHaveCount(0);
+  const toast = page.locator('.toast');
+  await expect(toast.locator('.toast-title')).toHaveText('PATH 检测完成');
+  await expect(toast.locator('.toast-description')).toHaveText('已收录尚未登记的 Maven。');
+  await expect(page.getByRole('tabpanel', { name: 'Maven 管理' }).getByText('PATH 检测完成')).toHaveCount(0);
   await expect(toast).toHaveCount(0, { timeout: 6000 });
   await boundaries();
 });

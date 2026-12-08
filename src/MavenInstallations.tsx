@@ -6,13 +6,14 @@ import { Card, Field, Modal, PathInput } from './ui';
 import { Button } from './design/ui/button';
 import { MoreMenu } from './EntityActions';
 import { BuildToolTable, type BuildToolCheck } from './BuildToolTable';
+import type { Notify } from './Toast';
 
 export function MavenInstallations({ api, db, onChange, onCopy, onNotify }: {
   api?: DesktopAPI;
   db: Database;
   onChange: (update: (db: Database) => Database) => void;
   onCopy?: (text: string) => void;
-  onNotify: (message: string) => void;
+  onNotify: Notify;
 }) {
   const [entry, setEntry] = useState<MavenInstallation>();
   const [checking, setChecking] = useState('');
@@ -52,10 +53,10 @@ export function MavenInstallations({ api, db, onChange, onCopy, onNotify }: {
         return added.length ? { ...old, mavens: [...(old.mavens ?? []), ...added] } : old;
       });
       const hasNew = found.some((item) => !installations.some((maven) => mavenPathKey(maven.path) === mavenPathKey(item.path)));
-      onNotify(!found.length ? '系统 PATH 中未找到 Maven，请手动添加。'
-        : hasNew ? 'PATH 检测完成，已收录尚未登记的 Maven。' : '系统 PATH 中的 Maven 已在列表中。');
+      if (!found.length) onNotify('warning', '系统 PATH 中未找到 Maven', '可以手动添加。');
+      else onNotify('info', 'PATH 检测完成', hasNew ? '已收录尚未登记的 Maven。' : '系统 PATH 中的 Maven 已在列表中。');
     } catch (failure) {
-      onNotify(String(failure));
+      onNotify('error', 'Maven 检测失败', String(failure));
     } finally {
       setScanning(false);
     }
@@ -70,7 +71,7 @@ export function MavenInstallations({ api, db, onChange, onCopy, onNotify }: {
         setEntry({ name: '', path: '' });
       }}>添加 Maven</Button></div>}>
       {installations.length ? <BuildToolTable kind="maven" onCopy={onCopy}
-        onOpen={api && ((path) => { void api.openBuildToolDirectory('maven', path).catch((failure) => onNotify(String(failure))); })}
+        onOpen={api && ((path) => { void api.openBuildToolDirectory('maven', path).catch((failure) => onNotify('error', '无法打开 Maven 安装目录', String(failure))); })}
         rows={installations.map((maven) => {
           const key = mavenPathKey(maven.path);
           const refs = db.services.filter((service) => mavenPathKey(service.mavenPath) === key);

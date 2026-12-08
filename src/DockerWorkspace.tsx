@@ -5,6 +5,7 @@ import { workspaceIcons } from './design/shell/workspace-icons';
 import { Button } from './design/ui/button';
 import { PageTabs } from './design/ui/page-tabs';
 import { DockerActionForm, DockerCleanup, DockerComposeDiff, DockerComposeEditor, DockerLogWorkspace, DockerReadModal, dockerError, type DockerComposeDraft, type TextField } from './DockerDialogs';
+import type { Notify } from './Toast';
 import { DockerPortSummary, DockerResourceDetails, shortDockerId } from './DockerResourceDetails';
 import { dockerConfirmation, dockerDefaultPortBinding, dockerLogServerKey, dockerTabs, imageIdValue, type DockerJob, type DockerLogRead, type DockerRead, type DockerRow, type DockerRun, type DockerSnapshot, type DockerTab, type DockerWrite } from './docker-management';
 import { MoreMenu, type MenuAction } from './EntityActions';
@@ -102,7 +103,7 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
   onCredentialSaved: (id: string) => void;
   onOpenServers: () => void;
   onCopy: (value: string) => Promise<void>;
-  onNotify: (message: string) => void;
+  onNotify: Notify;
 }) {
   const id = useId();
   const [page, setPage] = useState<Page>('containers');
@@ -319,7 +320,7 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
     try {
       const preserved = await api.dockerRestoreComposeRegistration();
       close();
-      onNotify('已恢复 Compose 登记，原文件保留为 ' + preserved);
+      onNotify('success', '已恢复 Compose 登记', '原文件保留为 ' + preserved);
       await load(currentId, secrets.current.get(currentId));
     } catch (reason) {
       setDialogError(dockerError(reason));

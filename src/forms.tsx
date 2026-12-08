@@ -1,7 +1,7 @@
 import { Button } from './design/ui/button';
-import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { PageTabs } from './design/ui/page-tabs';
-import type { DiagnosticResult, ToolResult } from './features';
+import type { DiagnosticResult } from './features';
 import { fmtTime } from './model';
 import { ShieldCheck } from 'lucide-react';
 import { Field, Switch, Demo, PathInput } from './ui';
@@ -18,38 +18,43 @@ import { desktop } from './platform';
 import { healthTiming } from './health-timing';
 import { prototype } from './defaults';
 import { mavenInstallations, mavenPathKey } from './maven';
+import type { Notify } from './Toast';
 type SaveProps<T> = { initial: T; db: Database; onSave: (value: T) => void; onClose: () => void };
-const Submit = ({ onClose }: { onClose: () => void }) => (
+const Submit = ({ onClose, children }: { onClose: () => void; children?: ReactNode }) => (
   <footer className="modal-actions">
     <Button type="button" variant="neutral" size="compact" onClick={onClose}>
       取消
     </Button>
+    {children}
     <Button variant="default" size="compact" type="submit">
       保存配置
     </Button>
   </footer>
 );
-export function ServiceForm({ initial, db, onSave, onClose }: SaveProps<Service>) {
+export function ServiceForm({ initial, db, onSave, onClose, onNotify }: SaveProps<Service> & { onNotify: Notify }) {
   const [v, set] = useState(structuredClone(initial));
   const [probing, setProbing] = useState(false);
-  const [probe, setProbe] = useState<{ key: string; result?: ToolResult; error?: string }>();
+  const revision = useRef(0);
   const update = (key: keyof Service, value: string) => set((old) => ({ ...old, [key]: value }));
   const mavens = mavenInstallations(db);
   const maven = v.mavenPath ? mavenPathKey(v.mavenPath) : '';
-  const probeKey = JSON.stringify([v, db.jdks]);
-  const result = probe?.key === probeKey ? probe.result : undefined;
-  const probeError = probe?.key === probeKey ? probe.error : undefined;
+  useEffect(() => () => { revision.current++; }, [v, db.jdks]);
   async function verify() {
     if (!desktop || probing) return;
+    const current = revision.current;
     setProbing(true);
-    setProbe(undefined);
+    let failure: string | undefined;
     try {
-      setProbe({ key: probeKey, result: await desktop.toolInfo(v.id, v) });
+      const result = await desktop.toolInfo(v.id, v);
+      if (!result.available) failure = result.reason;
     } catch (error) {
-      setProbe({ key: probeKey, error: String(error) });
+      failure = error instanceof Error ? error.message : String(error);
     } finally {
       setProbing(false);
     }
+    if (current !== revision.current) return;
+    if (failure === undefined) onNotify('success', '构建配置验证通过');
+    else onNotify('error', '构建配置验证失败', failure || '请检查项目目录、JDK 和 Maven 配置');
   }
   return (
     <form
@@ -160,19 +165,10 @@ export function ServiceForm({ initial, db, onSave, onClose }: SaveProps<Service>
       <p className="note">
         <ShieldCheck size={16} /> JAVA_HOME 和 PATH 只作用于本次构建进程，不修改系统环境变量。
       </p>
-      {desktop && <div className="field">
-        <div className="row"><Button type="button" variant="neutral" size="compact" disabled={probing}
-          onClick={() => void verify()}>{probing ? '正在验证…' : '验证当前构建配置'}</Button></div>
-        <div role="status">
-          {result?.available && <>
-            <p>构建环境可用</p>
-            <p className="path">{result.tool} · {result.workDir}</p>
-            <pre className="tool-version">{result.version.trim()}</pre>
-          </>}
-          {(probeError || result && !result.available) && <p className="warning">{probeError || result?.reason}</p>}
-        </div>
-      </div>}
-      <Submit onClose={onClose} />
+      <Submit onClose={onClose}>
+        {desktop && <Button type="button" variant="neutral" size="compact" disabled={probing}
+          onClick={() => void verify()}>{probing ? '正在验证…' : '验证'}</Button>}
+      </Submit>
     </form>
   );
 }
