@@ -1,6 +1,5 @@
 import { createHash } from 'node:crypto';
 import type { Database, Task } from '../src/model';
-import { buildService } from '../src/maven';
 import { pendingSchedule, scheduleWindow } from '../src/schedules';
 import type { Storage } from './storage';
 import type { Controller } from './controller';
@@ -11,7 +10,7 @@ const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(va
 export function scheduleConfiguration(db: Database, task: Task) {
   const service = db.services.find((s) => s.id === task.service.id);
   return digest([
-    service && { ...buildService(db, service), git: undefined, description: undefined, icon: undefined },
+    service && { ...service, git: undefined, description: undefined, icon: undefined },
     task.targets.map((r) => {
       const target = db.targets.find((t) => t.id === r.target.id);
       const server = db.servers.find((s) => s.id === r.server.id);

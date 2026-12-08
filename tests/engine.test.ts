@@ -16,23 +16,22 @@ import {
   targetSteps,
 } from '../src/engine';
 import { acceptBuild, acceptUpload } from '../src/validation';
-import { buildService, mavenInstallations } from '../src/maven';
+import { mavenInstallations, normalizeMavenConfiguration } from '../src/maven';
 
-it('默认 Maven 固定到任务快照，旧服务的 PATH 和显式路径保持原选择', () => {
-  const db = seed();
-  const legacy = db.services.find((service) => service.mavenPath)!;
-  const selected = { ...db.services[0], tool: 'maven' as const, useDefaultMaven: true, mavenPath: '' };
+it('旧默认 Maven 转为显式路径，其他服务继续使用原路径或系统 PATH', () => {
+  const previous = seed();
+  const legacy = previous.services.find((service) => service.mavenPath)!;
+  const selected = { ...previous.services[0], id: 'legacy-default', tool: 'maven' as const, useDefaultMaven: true, mavenPath: '' };
   const original = 'D:/tools/apache-maven-3.9.9/bin/mvn.cmd';
-  const next = 'D:/tools/apache-maven-3.9.11/bin/mvn.cmd';
-  db.mavens = [{ name: 'Maven 3.9.9', path: original }, { name: 'Maven 3.9.11', path: next }];
-  db.defaultMaven = original;
-  const task = createTask(db, selected, db.targets.slice(0, 1), {}, 'rebuild');
-  db.defaultMaven = next;
-  expect(task.service.mavenPath).toBe(original);
-  expect(task.buildContext.tool).toBe(original);
-  expect(buildService(db, selected).mavenPath).toBe(next);
-  expect(buildService(db, { ...selected, useDefaultMaven: undefined }).mavenPath).toBe('');
-  expect(buildService(db, legacy).mavenPath).toBe(legacy.mavenPath);
+  previous.mavens = [{ name: 'Maven 3.9.9', path: original }];
+  previous.defaultMaven = original;
+  previous.services.push(selected);
+  const db = normalizeMavenConfiguration(previous);
+  expect(db.defaultMaven).toBeUndefined();
+  expect(db.services.at(-1)).toMatchObject({ mavenPath: original });
+  expect(db.services.at(-1)?.useDefaultMaven).toBeUndefined();
+  expect(db.services[0].mavenPath).toBe(previous.services[0].mavenPath);
+  expect(db.services.find((service) => service.id === legacy.id)?.mavenPath).toBe(legacy.mavenPath);
   expect(mavenInstallations(db)).toContainEqual(expect.objectContaining({ path: legacy.mavenPath }));
 });
 function run(task: Task) {

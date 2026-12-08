@@ -7,7 +7,6 @@ import { DataDirectory, migrationDestination } from '../electron/data-directory'
 import { MigrationReporter } from '../electron/migration-progress';
 import { Storage } from '../electron/storage';
 import { seed } from '../src/model';
-import { buildService } from '../src/maven';
 import type { MigrationProgress } from '../src/features';
 const roots: string[] = [],
   stores: Storage[] = [];
@@ -74,7 +73,6 @@ it('上级目录可有其他内容，只迁入 DeployCenter；全部内容校验
   expect(moved.database().services[0].name).toBe(seed().services[0].name);
   const relocatedMaven = path.join(target, 'apache-maven', 'bin', 'mvn.cmd');
   expect(moved.database()).toMatchObject({
-    defaultMaven: relocatedMaven,
     mavens: [{ name: 'Maven', path: relocatedMaven }],
   });
   expect(existsSync(path.join(f.source, 'deploy-center.sqlite'))).toBe(true);
@@ -109,7 +107,7 @@ it('已有非空 DeployCenter 不覆盖，父路径链接及越界片段不能�
   );
 });
 
-it('合并配置保留本机默认 Maven，并固定导入服务原来的默认版本', async () => {
+it('合并配置保留本机和导入服务原先配置的 Maven 路径', async () => {
   const { store } = await fixture();
   const local = store.database(), remote = seed();
   const localMaven = 'E:/tools/local-maven/bin/mvn.cmd';
@@ -124,9 +122,9 @@ it('合并配置保留本机默认 Maven，并固定导入服务原来的默认�
   remote.targets = [];
   store.importDatabase(remote, false);
   const merged = store.database();
-  expect(merged.defaultMaven).toBe(localMaven);
+  expect(merged.defaultMaven).toBeUndefined();
   expect(merged.mavens).toHaveLength(2);
-  expect(buildService(merged, merged.services.find((s) => s.id === local.services[0].id)!).mavenPath).toBe(localMaven);
+  expect(merged.services.find((s) => s.id === local.services[0].id)?.mavenPath).toBe(localMaven);
   expect(merged.services.find((s) => s.id === 'imported-maven-service')?.mavenPath).toBe(remoteMaven);
 });
 it('准备阶段取消不复制、不暂停数据库，校验阶段取消安全清理副本并恢复原目录', async () => {

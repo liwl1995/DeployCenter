@@ -311,6 +311,7 @@ export type Database = {
 };
 
 import { seed } from './demo';
+import { normalizeMavenConfiguration } from './maven';
 export { seed };
 export function localJar(service: Service) {
   return /^[a-zA-Z]:[\\/]|^\\\\/.test(service.jarDir)
@@ -374,7 +375,7 @@ export function loadDatabase(): { database: Database; recovery?: Recovery } {
       data.lastTargets = data.lastTargets.filter((id) =>
         data.targets.some((t) => t.id === id && !t.production),
       );
-      return { database: data };
+      return { database: normalizeMavenConfiguration(data) };
     }
   } catch {
     /* 保留原键；损坏数据不能被示例配置覆盖。 */
@@ -638,7 +639,7 @@ export function validDatabase(data: unknown): data is Database {
 /** 原型不保存认证口令；对导入配置中的额外敏感字段同样排除。 */
 export function safeConfigJson(db: Database) {
   return JSON.stringify(
-    db,
+    normalizeMavenConfiguration(db),
     (key, value) =>
       key !== 'credentialMode' && /password|passphrase|privatekey|secret|credential/i.test(key)
         ? undefined

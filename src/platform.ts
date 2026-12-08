@@ -219,9 +219,9 @@ export interface DesktopAPI {
   serverHealth(serverId: string, credential?: string): Promise<DiagnosticResult>;
   acceptDrop(file: File): Promise<Artifact>;
   detectJdks(): Promise<{ name: string; path: string }[]>;
-  checkTool(kind: 'jdk' | 'maven', value: string, jdkName?: string): Promise<string>;
+  checkTool(kind: 'jdk' | 'maven', value: string): Promise<string>;
   detectMavens(): Promise<NonNullable<Database['mavens']>>;
-  openMavenDirectory(path: string): Promise<void>;
+  openBuildToolDirectory(kind: 'jdk' | 'maven', path: string): Promise<void>;
   resolveAlias(serverId: string): Promise<{ host: string; user: string; port: number }>;
   inspectWorkbench(targetId: string, credential?: string): Promise<import('./features').WorkbenchReview>;
   resolveWorkbench(token: string, confirmation: string): Promise<string>;

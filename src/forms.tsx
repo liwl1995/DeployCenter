@@ -17,7 +17,7 @@ import {
 import { desktop } from './platform';
 import { healthTiming } from './health-timing';
 import { prototype } from './defaults';
-import { buildService, mavenInstallations, mavenPathKey } from './maven';
+import { mavenInstallations, mavenPathKey } from './maven';
 type SaveProps<T> = { initial: T; db: Database; onSave: (value: T) => void; onClose: () => void };
 const Submit = ({ onClose }: { onClose: () => void }) => (
   <footer className="modal-actions">
@@ -35,9 +35,8 @@ export function ServiceForm({ initial, db, onSave, onClose }: SaveProps<Service>
   const [probe, setProbe] = useState<{ key: string; result?: ToolResult; error?: string }>();
   const update = (key: keyof Service, value: string) => set((old) => ({ ...old, [key]: value }));
   const mavens = mavenInstallations(db);
-  const maven = v.useDefaultMaven ? 'default' : v.mavenPath ? 'path:' + mavenPathKey(v.mavenPath) : '';
-  const resolved = buildService(db, v);
-  const probeKey = JSON.stringify([resolved, db.jdks]);
+  const maven = v.mavenPath ? mavenPathKey(v.mavenPath) : '';
+  const probeKey = JSON.stringify([v, db.jdks]);
   const result = probe?.key === probeKey ? probe.result : undefined;
   const probeError = probe?.key === probeKey ? probe.error : undefined;
   async function verify() {
@@ -45,7 +44,7 @@ export function ServiceForm({ initial, db, onSave, onClose }: SaveProps<Service>
     setProbing(true);
     setProbe(undefined);
     try {
-      setProbe({ key: probeKey, result: await desktop.toolInfo(v.id, resolved) });
+      setProbe({ key: probeKey, result: await desktop.toolInfo(v.id, v) });
     } catch (error) {
       setProbe({ key: probeKey, error: String(error) });
     } finally {
@@ -90,7 +89,10 @@ export function ServiceForm({ initial, db, onSave, onClose }: SaveProps<Service>
           </select>
         </Field>
         <Field label="构建工具">
-          <select value={v.tool} onChange={(e) => update('tool', e.target.value)}>
+          <select value={v.tool} onChange={(event) => {
+            const tool = event.target.value as Service['tool'];
+            set((old) => ({ ...old, tool, useDefaultMaven: undefined }));
+          }}>
             <option value="wrapper">项目 Maven Wrapper</option>
             <option value="maven">本地 Maven</option>
             <option value="auto">自动（Wrapper 优先）</option>
@@ -99,16 +101,13 @@ export function ServiceForm({ initial, db, onSave, onClose }: SaveProps<Service>
         {v.tool !== 'wrapper' && <Field label="本机 Maven" hint={v.tool === 'auto' ? '项目没有 Wrapper 时使用。' : undefined}>
           <select value={maven} onChange={(event) => {
             const selection = event.target.value;
-            const entry = mavens.find((item) => 'path:' + mavenPathKey(item.path) === selection);
-            set((old) => ({ ...old, useDefaultMaven: selection === 'default' || undefined, mavenPath: entry?.path ?? '' }));
+            const entry = mavens.find((item) => mavenPathKey(item.path) === selection);
+            update('mavenPath', entry?.path ?? '');
           }}>
             <option value="">系统 PATH</option>
-            <option value="default">{db.defaultMaven
-              ? '默认 Maven · ' + (mavens.find((item) => item.path === db.defaultMaven)?.name ?? db.defaultMaven)
-              : '默认 Maven · 未配置时使用系统 PATH'}</option>
             {v.mavenPath && !mavens.some((item) => mavenPathKey(item.path) === mavenPathKey(v.mavenPath)) &&
-              <option value={'path:' + mavenPathKey(v.mavenPath)}>{v.mavenPath}</option>}
-            {mavens.map((item) => <option key={item.path} value={'path:' + mavenPathKey(item.path)} title={item.path}>{item.name}</option>)}
+              <option value={mavenPathKey(v.mavenPath)}>{v.mavenPath}</option>}
+            {mavens.map((item) => <option key={item.path} value={mavenPathKey(item.path)} title={item.path}>{item.name}</option>)}
           </select>
         </Field>}
         {desktop && (

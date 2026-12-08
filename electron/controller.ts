@@ -9,7 +9,6 @@ import { createTask, startTask, targetSteps } from '../src/engine';
 import { confirmProduction } from '../src/presentation';
 import { canRollback } from '../src/records';
 import { backupPath, localJar, type Artifact, type Task } from '../src/model';
-import { buildService } from '../src/maven';
 import type { Approval, DesktopEvent, TrustRequest } from '../src/platform';
 import { inspectJar, resolveBuild, gitInfo } from './files';
 import { Storage } from './storage';
@@ -138,7 +137,7 @@ export class Controller {
       throw new Error('回滚必须使用历史记录对应的单个目标');
     for (const b of Object.values(request.overrides)) validateBackup(b);
     await mkdir(path.join(this.storage.dataDir, 'tmp'), { recursive: true });
-    const service = structuredClone(buildService(db, s));
+    const service = structuredClone(s);
     service.git = history
       ? { ...history.service.git, commit: history.backupVersion || history.target.version }
       : await gitInfo(s.root);

@@ -10,7 +10,7 @@ import {
   type Task,
 } from '../src/model';
 import { recordTask, pruneHistory } from '../src/records';
-import { buildService, mavenPathKey } from '../src/maven';
+import { mavenPathKey, normalizeMavenConfiguration } from '../src/maven';
 import type { ReleaseSchedule } from '../src/schedules';
 import type { ReleaseRun } from '../src/serial-release';
 import type { Pin } from './contracts';
@@ -122,7 +122,7 @@ export class Storage {
       try {
         const value = JSON.parse(raw);
         if (!validDatabase(value)) throw new Error('配置字段或版本无效');
-        this.state = value;
+        this.state = normalizeMavenConfiguration(value);
         this.state.settings.demoMode = false;
       } catch {
         const key = 'config-backup-' + Date.now();
@@ -199,7 +199,7 @@ export class Storage {
   saveConfig(incoming: Database) {
     if (this.recovery) throw new Error('请先下载原始配置并确认恢复');
     if (!validDatabase(incoming)) throw new Error('配置格式无效');
-    const next = structuredClone(incoming);
+    const next = normalizeMavenConfiguration(structuredClone(incoming));
     // 执行结果只由主进程写入，避免界面的延迟自动保存覆盖刚完成的版本和历史。
     next.history = this.state.history;
     next.taskHistory = this.state.taskHistory;
@@ -238,11 +238,7 @@ export class Storage {
       ...old.filter((x) => !incoming.some((y) => y.id === x.id)),
       ...incoming,
     ];
-    const defaultMaven = this.state.defaultMaven ?? state.defaultMaven;
-    // 合并配置时固定采用另一套默认值的服务，保留它们原来选择的构建工具。
-    const retainMaven = (db: Database) => db.defaultMaven === defaultMaven
-      ? db.services : db.services.map((service) => buildService(db, service));
-    state.services = merge(retainMaven(this.state), retainMaven(state));
+    state.services = merge(this.state.services, state.services);
     state.servers = merge(this.state.servers, state.servers);
     state.targets = merge(this.state.targets, state.targets);
     state.jdks = [
@@ -252,7 +248,6 @@ export class Storage {
     const mavens = new Map([...(this.state.mavens ?? []), ...(state.mavens ?? [])]
       .map((maven) => [mavenPathKey(maven.path), maven]));
     state.mavens = [...mavens.values()];
-    state.defaultMaven = defaultMaven ? mavens.get(mavenPathKey(defaultMaven))?.path : undefined;
     if (!includeHistory) {
       state.history = this.state.history;
       state.taskHistory = this.state.taskHistory;

@@ -1,4 +1,4 @@
-import type { Database, Service } from './model';
+import type { Database } from './model';
 
 export type MavenInstallation = NonNullable<Database['mavens']>[number];
 
@@ -23,9 +23,15 @@ export function mavenInstallations(db: Database): MavenInstallation[] {
   return [...configured.values()];
 }
 
-/** 确认和任务快照锁定实际选用的 Maven 路径，避免默认值修改影响已确认的构建。 */
-export function buildService(db: Database, service: Service): Service {
-  return service.useDefaultMaven && service.tool !== 'wrapper'
-    ? { ...service, useDefaultMaven: undefined, mavenPath: db.defaultMaven ?? '' }
-    : service;
+/** 将曾选用应用默认 Maven 的服务转成显式路径，保持它们原有的构建工具。 */
+export function normalizeMavenConfiguration(db: Database): Database {
+  if (db.defaultMaven === undefined && db.services.every((service) =>
+    service.useDefaultMaven === undefined || service.tool === 'wrapper')) return db;
+  const { defaultMaven, ...config } = db;
+  return { ...config, services: db.services.map((entry) => {
+    // Wrapper 从未读取应用默认值，保留旧字段以兼容已经保存的定时计划指纹。
+    if (entry.tool === 'wrapper' || entry.useDefaultMaven === undefined) return entry;
+    const { useDefaultMaven, ...service } = entry;
+    return { ...service, mavenPath: useDefaultMaven ? defaultMaven ?? '' : service.mavenPath };
+  }) };
 }

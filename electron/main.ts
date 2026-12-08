@@ -1240,18 +1240,22 @@ async function boot() {
           ? { name: mavenInstallationName(file), path: file } : undefined));
       return found.filter((item) => item !== undefined);
     });
-    handle('open-maven-directory', async (value) => {
+    handle('open-build-tool-directory', async (kind, value) => {
+      const tool = z.enum(['jdk', 'maven']).parse(kind);
+      const db = storage.database();
       const key = mavenPathKey(text(value));
-      const entry = mavenInstallations(storage.database()).find((item) => mavenPathKey(item.path) === key);
-      if (!entry || !path.isAbsolute(entry.path)) throw new Error('请先保存 Maven 路径');
+      const entries = tool === 'jdk' ? db.jdks : mavenInstallations(db);
+      const entry = entries.find((item) => mavenPathKey(item.path) === key);
+      if (!entry || !path.isAbsolute(entry.path)) throw new Error('请先保存工具路径');
       const parent = path.dirname(entry.path);
-      const directory = path.basename(parent).toLowerCase() === 'bin' ? path.dirname(parent) : parent;
+      const directory = tool === 'jdk' ? entry.path
+        : path.basename(parent).toLowerCase() === 'bin' ? path.dirname(parent) : parent;
       if (!(await fsp.stat(directory).catch(() => undefined))?.isDirectory())
-        throw new Error('Maven 安装目录不存在，请核对路径');
+        throw new Error('安装目录不存在，请核对路径');
       const error = await shell.openPath(directory);
-      if (error) throw new Error('无法打开 Maven 安装目录，请核对路径');
+      if (error) throw new Error('无法打开安装目录，请核对路径');
     });
-    handle('check-tool', async (kind, value, jdkName) => {
+    handle('check-tool', async (kind, value) => {
       if (kind === 'jdk') {
         const jdk = storage.database().jdks.find((j) => j.path === text(value));
         if (!jdk) throw new Error('请先保存 JDK 配置');
@@ -1263,15 +1267,10 @@ async function boot() {
       if (!isMavenExecutable(file) || !path.isAbsolute(file) ||
           !(await fsp.stat(file).catch(() => undefined))?.isFile())
         throw new Error('找不到 Maven 可执行文件，请选择 Maven 安装目录下的 bin/mvn.cmd');
-      const jdk = jdkName ? storage.database().jdks.find((entry) => entry.name === text(jdkName)) : undefined;
-      if (jdkName && !jdk) throw new Error('所选 JDK 已不存在，请重新选择');
-      if (jdk) await checkJdk(jdk.path);
       const temp = path.join(dataDir, 'tmp');
       await fsp.mkdir(temp, { recursive: true });
       const result = await runBatch(file, ['--version'], temp, {
         cwd: temp,
-        env: jdk ? { ...process.env, JAVA_HOME: jdk.path,
-          PATH: path.join(jdk.path, 'bin') + path.delimiter + (process.env.PATH || '') } : process.env,
         timeout: 60000,
       });
       if (result.code) throw new Error(result.stderr || result.stdout);

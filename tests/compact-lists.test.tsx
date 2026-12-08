@@ -158,7 +158,7 @@ function BuildEnvironmentFixture({ visible = true, ...props }: Omit<ComponentPro
   return visible ? <BuildEnvironment {...props} checks={checks} /> : null;
 }
 
-it('JDK 详情按需展开，切换 Maven 或返回页面不会重复检测', async () => {
+it('JDK 记录不展开，切换 Maven 或返回页面不会重复检测', async () => {
   const db = seed(), user = userEvent.setup();
   const client = {
     save: vi.fn().mockResolvedValue(undefined),
@@ -167,15 +167,15 @@ it('JDK 详情按需展开，切换 Maven 或返回页面不会重复检测', as
   };
   const view = (visible: boolean) => <BuildEnvironmentFixture visible={visible}
     api={client as unknown as DesktopAPI} db={db}
-    onAdd={() => {}} onScan={() => {}} onChangeMaven={() => {}} onDelete={() => {}}
+    onAdd={() => {}} onScan={() => {}} onChangeMaven={() => {}} onNotify={() => {}} onDelete={() => {}}
     deletionReason={() => '仍被服务使用'} />;
   const { rerender } = render(view(true));
   await waitFor(() => expect(client.checkTool).toHaveBeenCalledTimes(db.jdks.length));
   expect(document.querySelectorAll('.compact-detail-row')).toHaveLength(0);
   const jdk = screen.getByRole('row', { name: 'JDK ' + db.jdks[0].name });
   expect(within(jdk).getByText('Java 21.0.8')).toBeTruthy();
-  fireEvent.keyDown(jdk, { key: 'Enter' });
-  expect(document.querySelector('.tool-version')?.textContent).toContain('javac');
+  await user.click(jdk);
+  expect(document.querySelectorAll('.compact-detail-row')).toHaveLength(0);
   await user.click(screen.getByRole('tab', { name: 'Maven 管理' }));
   expect(screen.getByRole('table', { name: '本机 Maven 列表' })).toBeTruthy();
   expect(client.toolInfo).not.toHaveBeenCalled();
@@ -199,7 +199,7 @@ it('JDK 检测失败摘要给出原因，尚未轮到的条目显示等待检测
     })).mockRejectedValue(new Error('路径不可用\n详细错误')),
   };
   render(<BuildEnvironmentFixture api={client as unknown as DesktopAPI} db={db}
-    onAdd={() => {}} onScan={() => {}} onChangeMaven={() => {}} onDelete={() => {}}
+    onAdd={() => {}} onScan={() => {}} onChangeMaven={() => {}} onNotify={() => {}} onDelete={() => {}}
     deletionReason={() => ''} />);
   await waitFor(() => expect(client.checkTool).toHaveBeenCalledOnce());
   expect(screen.getAllByText('等待检测').length).toBeGreaterThan(0);

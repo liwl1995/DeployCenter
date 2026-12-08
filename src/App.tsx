@@ -80,7 +80,6 @@ import { releaseHistoryView, TaskHistory, type HistoryViewState } from './TaskHi
 import { useWorkspaceNavigation } from './workspace-navigation';
 import { MoreMenu, DeleteEntity } from './EntityActions';
 import { BuildEnvironment, useBuildEnvironmentChecks } from './BuildEnvironment';
-import { buildService } from './maven';
 import { DockerWorkspace } from './DockerWorkspace';
 import { ServersWorkspace, serverIdentity } from './ServersWorkspace';
 import { TargetsWorkspace } from './TargetsWorkspace';
@@ -1574,7 +1573,7 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
                         <>
                           <p className="code">
                             {service.tool === 'auto' ? 'Wrapper 优先，备选 ' : ''}
-                            {service.tool === 'wrapper' ? '.\\mvnw.cmd' : buildService(db, service).mavenPath || 'mvn.cmd'}{' '}
+                            {service.tool === 'wrapper' ? '.\\mvnw.cmd' : service.mavenPath || 'mvn.cmd'}{' '}
                             {service.args}
                             {service.profiles ? ' -P' + service.profiles : ''}
                           </p>
@@ -1844,6 +1843,7 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
               db={db}
               checks={buildEnvironmentChecks}
               onChangeMaven={setDb}
+              onNotify={notify}
               onCopy={(value) => void copy(value)}
               onAdd={() => setDialog({ kind: 'jdk' })}
               onDelete={(name) => setDialog({ kind: 'delete', entity: 'jdk', id: name })}

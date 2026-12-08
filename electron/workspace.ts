@@ -2,7 +2,6 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { shellQuote as q, remoteJar, type Database, type Server, type Target } from '../src/model';
-import { buildService } from '../src/maven';
 import type {
   DiagnosticResult,
   LocalPrecheck,
@@ -137,7 +136,7 @@ export async function toolInfo(
     reason: '',
   };
   try {
-    const resolved = await resolveBuild(buildService(db, service), db.jdks, temp);
+    const resolved = await resolveBuild(service, db.jdks, temp);
     result.javaVersion = await checkJdk(resolved.jdkPath);
     result.workDir = resolved.cwd;
     if (path.isAbsolute(resolved.tool)) {

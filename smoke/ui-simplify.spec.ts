@@ -103,6 +103,10 @@ test.beforeEach(async ({}, info) => {
       service.profiles = 'production';
       service.args = '-DskipTests';
     });
+    const mvn = path.join(dir, 'apache-maven-3.9.9', 'bin', 'mvn.cmd');
+    await fs.mkdir(path.dirname(mvn), { recursive: true });
+    await fs.writeFile(mvn, '@echo off\r\necho Apache Maven 3.9.9\r\n', 'ascii');
+    db.mavens = [{ name: 'Maven 3.9', path: mvn }];
   }
   store.saveConfig(db);
   if (info.title.startsWith('串行发布清单')) {
@@ -1561,11 +1565,7 @@ test('历史与构建环境单行布局在三个尺寸和两种主题下紧凑�
   const page = await app.firstWindow();
   const config = (await page.evaluate(() => window.deployCenter!.load())).database;
   expect(config.jdks).toHaveLength(6);
-  config.mavens = [{ name: 'Maven 3.9', path: path.join(dir, 'apache-maven-3.9.9', 'bin', 'mvn.cmd') }];
-  const mvn = config.mavens[0].path;
-  await fs.mkdir(path.dirname(mvn), { recursive: true });
-  await fs.writeFile(mvn, '@echo off\r\necho Apache Maven 3.9.9\r\n', 'ascii');
-  await page.evaluate((database) => window.deployCenter!.save(database), config);
+  const mvn = config.mavens![0].path;
   expect(await page.evaluate((file) => window.deployCenter!.checkTool('maven', file), mvn)).toContain('Apache Maven 3.9.9');
   await app.evaluate(
     ({ ipcMain }, fixture) => {
@@ -1691,10 +1691,11 @@ test('历史与构建环境单行布局在三个尺寸和两种主题下紧凑�
       await boundaries();
       await shot(`单行JDK-${theme}-${width}x${height}`);
       const jdkRow = jdk.getByRole('row', { name: 'JDK JDK 21-0', exact: true });
-      await jdkRow.focus();
-      await page.keyboard.press('Enter');
-      await expect(jdk.locator('.tool-version')).toContainText('javac 21.0.8');
-      await page.keyboard.press('Enter');
+      await jdkRow.getByRole('button', { name: /更多 JDK 操作/ }).press('Enter');
+      await expect(page.getByRole('menuitem', { name: '打开安装目录' })).toBeVisible();
+      await page.getByRole('menuitem', { name: '检测版本' }).press('Enter');
+      await expect(jdkRow.getByText('Java 21.0.8', { exact: true })).toBeVisible();
+      await expect(jdk.locator('.compact-detail-row')).toHaveCount(0);
       const mavenTab = page.getByRole('tab', { name: 'Maven 管理', exact: true });
       await mavenTab.press('Enter');
       const maven = page.getByRole('table', { name: '本机 Maven 列表', exact: true });
@@ -1718,6 +1719,17 @@ test('历史与构建环境单行布局在三个尺寸和两种主题下紧凑�
   await expect.poll(() => page.evaluate(() => window.devicePixelRatio)).toBeCloseTo(1.25);
   await page.getByRole('tab', { name: 'Maven 管理', exact: true }).press('Enter');
   await expect(page.getByRole('table', { name: '本机 Maven 列表' })).toBeVisible();
+  await expect(page.getByLabel('检测使用的 JDK')).toHaveCount(0);
+  await app.evaluate(({ ipcMain }, file) => {
+    ipcMain.removeHandler('deploy:detect-mavens');
+    ipcMain.handle('deploy:detect-mavens', () => [{ name: '新增 PATH Maven', path: file }]);
+  }, path.join(dir, 'maven-path', 'bin', 'mvn.cmd'));
+  await page.getByRole('button', { name: '更多 Maven 管理操作' }).press('Enter');
+  await page.getByRole('menuitem', { name: '检测 PATH 中的 Maven' }).press('Enter');
+  const toast = page.locator('.toast').getByText('PATH 检测完成，已收录尚未登记的 Maven。');
+  await expect(toast).toBeVisible();
+  await expect(page.getByRole('tabpanel', { name: 'Maven 管理' }).getByText('PATH 检测完成，已收录尚未登记的 Maven。')).toHaveCount(0);
+  await expect(toast).toHaveCount(0, { timeout: 6000 });
   await boundaries();
 });
 
