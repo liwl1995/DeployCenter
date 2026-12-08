@@ -761,6 +761,12 @@ hr {
   display: grid;
   gap: var(--space-2);
 }
+.release-service .build-mode-choice {
+  background: var(--bg-selected);
+}
+.dark .release-service .build-mode-choice {
+  background: var(--bg-app);
+}
 .release-grip {
   cursor: grab;
 }

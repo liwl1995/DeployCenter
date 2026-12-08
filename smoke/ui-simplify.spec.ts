@@ -593,6 +593,20 @@ test('串行发布清单复用部署控件，确认后串行执行并进入完�
     await page.getByRole('button', { name: '返回应用', exact: true }).click();
     await nav.getByRole('button', { name: '发布清单', exact: true }).click();
     await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+    const buildMode = manifest.getByRole('group', { name: '构建方式', exact: true }).first();
+    const colors = await buildMode.evaluate((control) => ({
+      track: getComputedStyle(control).backgroundColor,
+      card: getComputedStyle(control.closest('.release-service')!).backgroundColor,
+      selected: getComputedStyle(control.querySelector('span[aria-hidden]')!).backgroundColor,
+    }));
+    expect(colors.track).not.toBe(colors.card);
+    expect(colors.track).not.toBe(colors.selected);
+    const rebuild = buildMode.getByRole('button', { name: '重新构建', exact: true });
+    const existing = buildMode.getByRole('button', { name: '使用现有 JAR', exact: true });
+    await rebuild.press('Space');
+    await expect(rebuild).toHaveAttribute('aria-pressed', 'true');
+    await existing.press('Space');
+    await expect(existing).toHaveAttribute('aria-pressed', 'true');
     for (const zoom of [1.25, 1.5]) {
       await app.evaluate(({ BrowserWindow }, factor) => BrowserWindow.getAllWindows()[0].webContents.setZoomFactor(factor), zoom);
       await expect(footer.getByRole('button', { name: '下一步：确认' })).toBeInViewport({ ratio: 1 });

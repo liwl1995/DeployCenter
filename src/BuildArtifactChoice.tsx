@@ -7,7 +7,7 @@ export function BuildModeChoice({ mode, onMode }: {
   mode: Task['build'];
   onMode: (mode: Task['build']) => void;
 }) {
-  return <SegmentedControl aria-label="构建方式" size="sm" value={mode} onValueChange={onMode}
+  return <SegmentedControl aria-label="构建方式" size="sm" className="build-mode-choice" value={mode} onValueChange={onMode}
     items={[{ value: 'rebuild', label: '重新构建' }, { value: 'existing', label: '使用现有 JAR' }]} />;
 }
 
