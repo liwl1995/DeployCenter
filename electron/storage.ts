@@ -10,6 +10,7 @@ import {
   type Task,
 } from '../src/model';
 import { recordTask, pruneHistory } from '../src/records';
+import { buildService, mavenPathKey } from '../src/maven';
 import type { ReleaseSchedule } from '../src/schedules';
 import type { ReleaseRun } from '../src/serial-release';
 import type { Pin } from './contracts';
@@ -237,13 +238,21 @@ export class Storage {
       ...old.filter((x) => !incoming.some((y) => y.id === x.id)),
       ...incoming,
     ];
-    state.services = merge(this.state.services, state.services);
+    const defaultMaven = this.state.defaultMaven ?? state.defaultMaven;
+    // 合并配置时固定采用另一套默认值的服务，保留它们原来选择的构建工具。
+    const retainMaven = (db: Database) => db.defaultMaven === defaultMaven
+      ? db.services : db.services.map((service) => buildService(db, service));
+    state.services = merge(retainMaven(this.state), retainMaven(state));
     state.servers = merge(this.state.servers, state.servers);
     state.targets = merge(this.state.targets, state.targets);
     state.jdks = [
       ...this.state.jdks.filter((x) => !state.jdks.some((y) => y.name === x.name)),
       ...state.jdks,
     ];
+    const mavens = new Map([...(this.state.mavens ?? []), ...(state.mavens ?? [])]
+      .map((maven) => [mavenPathKey(maven.path), maven]));
+    state.mavens = [...mavens.values()];
+    state.defaultMaven = defaultMaven ? mavens.get(mavenPathKey(defaultMaven))?.path : undefined;
     if (!includeHistory) {
       state.history = this.state.history;
       state.taskHistory = this.state.taskHistory;

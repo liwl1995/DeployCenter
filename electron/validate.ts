@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { z } from 'zod';
 import { validDatabase, type Database, type Server } from '../src/model';
+import { isMavenExecutable, mavenPathKey } from '../src/maven';
 import { emptyDatabase, staleLockMinutesRange } from '../src/defaults';
 import type { Approval, PrepareRequest } from '../src/platform';
 import { artifactPolicy } from './artifact-store';
@@ -50,6 +51,13 @@ const clean = (s: string, label: string) => {
 export function validateDatabase(v: unknown): Database {
   if (!validDatabase(v)) throw new Error('配置版本、字段或引用关系无效');
   if (v.settings.artifactPolicy) artifactPolicy(v.settings.artifactPolicy);
+  const mavenPaths = new Set<string>();
+  for (const maven of v.mavens ?? []) {
+    const key = mavenPathKey(maven.path);
+    if (!maven.name.trim() || !isMavenExecutable(maven.path) || mavenPaths.has(key))
+      throw new Error('Maven 名称、可执行文件路径无效或路径重复');
+    mavenPaths.add(key);
+  }
   for (const s of v.services) {
     id.parse(s.id);
     if (!s.name.trim()) throw new Error('服务名称不能为空');

@@ -13,10 +13,11 @@ vi.mock('../src/platform', async (original) => ({
   ...(await original<typeof import('../src/platform')>()),
   desktop: bridge,
 }));
-import { ServerForm, TargetForm } from '../src/forms';
+import { ServerForm, ServiceForm, TargetForm } from '../src/forms';
 import { MoreMenu, DeleteEntity } from '../src/EntityActions';
 import { BuildEnvironment, useBuildEnvironmentChecks } from '../src/BuildEnvironment';
-import { seed } from '../src/model';
+import { seed, type Database } from '../src/model';
+import { useState } from 'react';
 beforeEach(() => {
   vi.clearAllMocks();
   bridge.sshAliases.mockResolvedValue({
@@ -100,44 +101,58 @@ it('服务器表单显示别名候选且标签关联输入；草稿测试不保�
   expect((screen.getByLabelText('测试使用的密码') as HTMLInputElement).value).toBe('');
   expect(tested).toHaveBeenCalledOnce();
 });
-it('JDK自动检测展示版本和服务引用；Maven显示实际工具与版本，不只显示PATH', async () => {
-  const db = seed();
-  const api = bridge as unknown as DesktopAPI;
-  function BuildEnvironmentFixture() {
+it('本机 Maven 收录旧路径，按需检测并设为默认，进页面不逐个检测服务', async () => {
+  const seedDb = seed(), api = bridge as unknown as DesktopAPI, user = userEvent.setup();
+  function Fixture() {
+    const [db, setDb] = useState<Database>(seedDb);
     const checks = useBuildEnvironmentChecks(api, db, true);
-    return <BuildEnvironment
-      api={api}
-      db={db}
-      checks={checks}
-      onEdit={() => {}}
-      onAdd={() => {}}
-      onScan={() => {}}
-      onDelete={() => {}}
-      deletionReason={(name) => (db.services.some((s) => s.jdk === name) ? '服务仍在使用' : '')}
-    />;
+    return <BuildEnvironment api={api} db={db} checks={checks} onChangeMaven={setDb}
+      onAdd={() => {}} onScan={() => {}} onDelete={() => {}} deletionReason={() => ''} />;
   }
-  render(<BuildEnvironmentFixture />);
-  await waitFor(() => expect(bridge.checkTool).toHaveBeenCalledTimes(db.jdks.length));
-  await waitFor(() => expect(bridge.toolInfo).toHaveBeenCalledTimes(db.services.length));
-  expect(screen.queryByText('Java 21 测试版本')).toBeNull();
+  render(<Fixture />);
+  await waitFor(() => expect(bridge.checkTool).toHaveBeenCalledTimes(seedDb.jdks.length));
   const jdkPanel = screen.getByRole('tabpanel', { name: 'JDK 管理' });
-  await userEvent
-    .setup()
-    .click(within(jdkPanel).getByRole('row', { name: 'JDK ' + db.jdks[0].name }));
-  expect(within(jdkPanel).getByText('Java 21 测试版本')).toBeTruthy();
+  await user.click(within(jdkPanel).getByRole('row', { name: 'JDK ' + seedDb.jdks[0].name }));
   expect(within(jdkPanel).getByText('使用服务')).toBeTruthy();
-  await userEvent.setup().click(screen.getByRole('tab', { name: '服务构建工具' }));
-  const toolPanel = screen.getByRole('tabpanel', { name: '服务构建工具' });
-  expect(within(toolPanel).queryByText('Apache Maven 测试版本')).toBeNull();
-  await userEvent
-    .setup()
-    .click(within(toolPanel).getByRole('row', { name: '构建工具 ' + db.services[0].name }));
-  expect(within(toolPanel).getByText('Apache Maven 测试版本')).toBeTruthy();
-  expect(within(toolPanel).getByText('实际工具')).toBeTruthy();
-  expect(within(toolPanel).getByText(/E:\/tools/)).toBeTruthy();
-  await userEvent.setup().click(screen.getByRole('tab', { name: 'JDK 管理' }));
-  expect(bridge.checkTool).toHaveBeenCalledTimes(db.jdks.length);
+  await user.click(screen.getByRole('tab', { name: 'Maven 管理' }));
+  expect(screen.getByRole('row', { name: 'Maven maven-3.6.1' })).toBeTruthy();
+  await user.click(screen.getByRole('button', { name: '添加 Maven' }));
+  const dialog = screen.getByRole('dialog', { name: '添加 Maven' });
+  const mavenPath = 'E:/tools/apache-maven/bin/mvn.cmd';
+  await user.type(within(dialog).getByLabelText('名称'), 'Apache Maven 3.9');
+  await user.type(within(dialog).getByLabelText('Maven 可执行文件'), mavenPath);
+  await user.click(within(dialog).getByRole('button', { name: /^添加$/ }));
+  const row = screen.getByRole('row', { name: 'Maven Apache Maven 3.9' });
+  expect(bridge.toolInfo).not.toHaveBeenCalled();
+  bridge.checkTool.mockResolvedValueOnce('Apache Maven 3.9.9');
+  await user.click(within(row).getByRole('button', { name: /更多 Maven 操作/ }));
+  await user.click(screen.getByRole('menuitem', { name: '检测版本' }));
+  expect(await within(row).findByText('Maven 3.9.9')).toBeTruthy();
+  expect(bridge.checkTool).toHaveBeenLastCalledWith('maven', mavenPath, seedDb.jdks[0].name);
+  await user.click(within(row).getByRole('button', { name: /更多 Maven 操作/ }));
+  await user.click(screen.getByRole('menuitem', { name: '设为默认' }));
+  await user.click(within(screen.getByRole('dialog', { name: '设置默认 Maven' })).getByRole('button', { name: '确认' }));
+  expect(within(row).getByText('默认')).toBeTruthy();
 });
+
+it('服务保留旧 PATH 选择，可验证尚未保存的默认 Maven 配置', async () => {
+  const db = seed(), save = vi.fn(), user = userEvent.setup();
+  const path = 'E:/tools/apache-maven/bin/mvn.cmd';
+  db.mavens = [{ name: 'Maven 3.9', path }];
+  db.defaultMaven = path;
+  const initial = { ...db.services[0], tool: 'auto' as const, useDefaultMaven: undefined, mavenPath: '' };
+  render(<ServiceForm initial={initial} db={db} onSave={save} onClose={() => {}} />);
+  const choice = screen.getByLabelText('本机 Maven') as HTMLSelectElement;
+  expect(choice.value).toBe('');
+  await user.selectOptions(choice, 'default');
+  await user.click(screen.getByRole('button', { name: '验证当前构建配置' }));
+  expect(await screen.findByText('构建环境可用')).toBeTruthy();
+  expect(bridge.toolInfo).toHaveBeenCalledWith(initial.id, expect.objectContaining({ mavenPath: path, tool: 'auto' }));
+  expect(save).not.toHaveBeenCalled();
+  await user.click(screen.getByRole('button', { name: '保存配置' }));
+  expect(save).toHaveBeenCalledWith(expect.objectContaining({ useDefaultMaven: true, mavenPath: '' }));
+});
+
 it('部署目标只在最后一步保存，日志观察只在健康检查页显示', async () => {
   const db = seed(),
     save = vi.fn(),

@@ -32,7 +32,7 @@ const lessons: Lesson[] = [
     alt: '构建环境页面，标出添加 JDK 按钮',
     instructions: [
       '在「构建环境」点击「添加 JDK」，选择项目需要的完整 JDK 安装目录。',
-      'Maven 在服务的构建配置中选择。项目有 Maven Wrapper 时可以优先使用它。',
+      '在「Maven 管理」添加本机 Maven，再到服务的构建配置里选择。项目也可使用自己的 Maven Wrapper。',
     ],
     page: 'tools',
     action: '去构建环境',

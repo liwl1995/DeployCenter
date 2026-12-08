@@ -51,7 +51,7 @@ import { dockerReadSchema, dockerWriteSchema } from './docker-command';
 import { dockerRunFieldLabel } from '../src/docker-run-validation';
 import { parseApproval } from './validate';
 import { Controller } from './controller';
-import { detectJdks, inspectJar, checkJdk, resolveBuild, serviceInfo } from './files';
+import { detectJdks, inspectJar, checkJdk, serviceInfo } from './files';
 import { runBatch, runProcess } from './process';
 import { ImageJobs, imageBuildSchema, imageDistributions, imageEngineSchema, imageIdSchema, imageSourceSchema, probeImageEngine } from './images';
 import { checkImageImport } from './image-import';
@@ -70,7 +70,8 @@ import { taskNotice, taskProgress, taskWindowTitle } from '../src/presentation';
 import { HistorySearch } from './history-services';
 import { deploymentReport } from '../src/report';
 import { createTransport, systemSsh, mustExec } from './ssh';
-import { shellQuote, safeConfigJson, validDatabase } from '../src/model';
+import { shellQuote, safeConfigJson, validDatabase, type Service } from '../src/model';
+import { isMavenExecutable, mavenInstallationName, mavenInstallations, mavenPathKey } from '../src/maven';
 import type { DesktopEvent } from '../src/platform';
 import type { WorkerMessage } from './contracts';
 
@@ -1218,26 +1219,59 @@ async function boot() {
         throw new Error('请先选择或拖入本地 JAR');
       return localPrecheck(db, request, storage.credentialIds(), path.join(dataDir, 'tmp'));
     });
-    handle('tool-info', (value) => {
+    handle('tool-info', (value, draft) => {
       if (controller.active()) throw new Error('请等待当前任务结束后再检测构建工具版本');
-      return toolInfo(storage.database(), id(value), path.join(dataDir, 'tmp'), true);
+      const serviceId = id(value);
+      const db = storage.database();
+      const config = draft === undefined ? db : validateDatabase({
+        ...db, services: [draft as Service], targets: [], presets: [],
+      });
+      return toolInfo(config, serviceId, path.join(dataDir, 'tmp'), true);
     });
     handle('ssh-aliases', (file) => aliases(file === undefined ? undefined : text(file)));
     handle('detect-jdks', () => detectJdks());
-    handle('check-tool', async (kind, value) => {
+    handle('detect-mavens', async () => {
+      const executable = process.platform === 'win32' ? 'mvn.cmd' : 'mvn';
+      const directories = (process.env.PATH || process.env.Path || '').split(path.delimiter)
+        .map((entry) => entry.trim().replace(/^"(.*)"$/, '$1')).filter(path.isAbsolute);
+      const candidates = [...new Set(directories)].map((directory) => path.join(directory, executable));
+      const found = await Promise.all(candidates.map(async (file) =>
+        isMavenExecutable(file) && (await fsp.stat(file).catch(() => undefined))?.isFile()
+          ? { name: mavenInstallationName(file), path: file } : undefined));
+      return found.filter((item) => item !== undefined);
+    });
+    handle('open-maven-directory', async (value) => {
+      const key = mavenPathKey(text(value));
+      const entry = mavenInstallations(storage.database()).find((item) => mavenPathKey(item.path) === key);
+      if (!entry || !path.isAbsolute(entry.path)) throw new Error('请先保存 Maven 路径');
+      const parent = path.dirname(entry.path);
+      const directory = path.basename(parent).toLowerCase() === 'bin' ? path.dirname(parent) : parent;
+      if (!(await fsp.stat(directory).catch(() => undefined))?.isDirectory())
+        throw new Error('Maven 安装目录不存在，请核对路径');
+      const error = await shell.openPath(directory);
+      if (error) throw new Error('无法打开 Maven 安装目录，请核对路径');
+    });
+    handle('check-tool', async (kind, value, jdkName) => {
       if (kind === 'jdk') {
         const jdk = storage.database().jdks.find((j) => j.path === text(value));
         if (!jdk) throw new Error('请先保存 JDK 配置');
         return checkJdk(jdk.path);
       }
       if (kind !== 'maven') throw new Error('未知工具');
-      const db = storage.database(),
-        service = db.services.find((s) => s.id === id(value));
-      if (!service) throw new Error('服务不存在');
-      const resolved = await resolveBuild(service, db.jdks, path.join(dataDir, 'tmp'));
-      const result = await runBatch(resolved.tool, ['--version'], path.join(dataDir, 'tmp'), {
-        cwd: resolved.cwd,
-        env: resolved.env,
+      if (controller.active()) throw new Error('请等待当前任务结束后再检测 Maven');
+      const file = text(value);
+      if (!isMavenExecutable(file) || !path.isAbsolute(file) ||
+          !(await fsp.stat(file).catch(() => undefined))?.isFile())
+        throw new Error('找不到 Maven 可执行文件，请选择 Maven 安装目录下的 bin/mvn.cmd');
+      const jdk = jdkName ? storage.database().jdks.find((entry) => entry.name === text(jdkName)) : undefined;
+      if (jdkName && !jdk) throw new Error('所选 JDK 已不存在，请重新选择');
+      if (jdk) await checkJdk(jdk.path);
+      const temp = path.join(dataDir, 'tmp');
+      await fsp.mkdir(temp, { recursive: true });
+      const result = await runBatch(file, ['--version'], temp, {
+        cwd: temp,
+        env: jdk ? { ...process.env, JAVA_HOME: jdk.path,
+          PATH: path.join(jdk.path, 'bin') + path.delimiter + (process.env.PATH || '') } : process.env,
         timeout: 60000,
       });
       if (result.code) throw new Error(result.stderr || result.stdout);

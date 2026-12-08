@@ -54,6 +54,7 @@ export type Service = {
   workDir: string;
   tool: 'wrapper' | 'maven' | 'auto';
   mavenPath: string;
+  useDefaultMaven?: boolean;
   jdk: string;
   args: string;
   profiles: string;
@@ -299,6 +300,8 @@ export type Database = {
   servers: Server[];
   targets: Target[];
   jdks: { name: string; path: string }[];
+  mavens?: { name: string; path: string }[];
+  defaultMaven?: string;
   settings: Settings;
   history: History[];
   taskHistory: Record<string, TaskRecord>;
@@ -451,6 +454,7 @@ export function validDatabase(data: unknown): data is Database {
       'jarName',
     ]) &&
     ['auto', 'wrapper', 'maven'].includes(v.tool) &&
+    (v.useDefaultMaven === undefined || typeof v.useDefaultMaven === 'boolean') &&
     strings(v.git, ['branch', 'commit', 'time']) &&
     Number.isFinite(Date.parse(v.git.time)) &&
     entityIcon(v.icon);
@@ -553,6 +557,9 @@ export function validDatabase(data: unknown): data is Database {
     unique(d.targets) &&
     Array.isArray(d.jdks) &&
     d.jdks.every((j: unknown) => strings(j, ['name', 'path'])) &&
+    (d.mavens === undefined || (Array.isArray(d.mavens) && d.mavens.every((m: unknown) => strings(m, ['name', 'path'])))) &&
+    (d.defaultMaven === undefined || (typeof d.defaultMaven === 'string' &&
+      d.mavens?.some((m: { path: string }) => m.path === d.defaultMaven))) &&
     Array.isArray(d.history) &&
     d.history.every(
       (h: any) =>

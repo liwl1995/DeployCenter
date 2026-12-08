@@ -12,6 +12,7 @@ export function newService(): Service {
     workDir: '.',
     tool: 'auto',
     mavenPath: '',
+    useDefaultMaven: true,
     jdk: '',
     args: 'clean package -DskipTests',
     profiles: '',

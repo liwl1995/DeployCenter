@@ -9,7 +9,7 @@ import { ReleaseSchedules, type ScheduleViewState } from './ReleaseSchedules';
 import { ReleaseManifest, type ReleaseDraft } from './ReleaseManifest';
 import type { ReleaseRun } from './serial-release';
 import type { ReleaseSchedule, ReleaseScheduleView } from './schedules';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Rocket,
   Box,
@@ -80,6 +80,7 @@ import { releaseHistoryView, TaskHistory, type HistoryViewState } from './TaskHi
 import { useWorkspaceNavigation } from './workspace-navigation';
 import { MoreMenu, DeleteEntity } from './EntityActions';
 import { BuildEnvironment, useBuildEnvironmentChecks } from './BuildEnvironment';
+import { buildService } from './maven';
 import { DockerWorkspace } from './DockerWorkspace';
 import { ServersWorkspace, serverIdentity } from './ServersWorkspace';
 import { TargetsWorkspace } from './TargetsWorkspace';
@@ -1106,9 +1107,6 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
       />
     </div>
   );
-  const header = (_title: string, description: string, action?: ReactNode) => (
-    <div className="page-intro">{description}{action}</div>
-  );
   const filteredHistory = db.history.filter(
     (h) =>
       (historyFilter === 'all' ||
@@ -1575,9 +1573,8 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
                       {build === 'rebuild' ? (
                         <>
                           <p className="code">
-                            {service.tool === 'wrapper'
-                              ? '.\\mvnw.cmd'
-                              : service.mavenPath || 'mvn.cmd'}{' '}
+                            {service.tool === 'auto' ? 'Wrapper 优先，备选 ' : ''}
+                            {service.tool === 'wrapper' ? '.\\mvnw.cmd' : buildService(db, service).mavenPath || 'mvn.cmd'}{' '}
                             {service.args}
                             {service.profiles ? ' -P' + service.profiles : ''}
                           </p>
@@ -1842,38 +1839,36 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
             />
           )}
           {page === 'tools' && (
-            <>
-              {header('构建环境', '管理本机 JDK，查看各服务的构建工具检测结果。')}
-                <BuildEnvironment
-                  api={desktop}
-                  db={db}
-                  checks={buildEnvironmentChecks}
-                  onEdit={(value) => setDialog({ kind: 'service', value })}
-                  onAdd={() => setDialog({ kind: 'jdk' })}
-                  onDelete={(name) => setDialog({ kind: 'delete', entity: 'jdk', id: name })}
-                  deletionReason={(name) => entityRemovalReason('jdk', name)}
-                  onScan={desktop ? () =>
-                    void nativeAction(async () => {
-                      const found = await desktop!.detectJdks();
-                      setDb((old) => ({
-                        ...old,
-                        jdks: [
-                          ...old.jdks,
-                          ...found.filter(
-                            (j) =>
-                              !old.jdks.some(
-                                (x) =>
-                                  x.name === j.name ||
-                                  x.path.toLowerCase() === j.path.toLowerCase(),
-                              ),
+            <BuildEnvironment
+              api={desktop}
+              db={db}
+              checks={buildEnvironmentChecks}
+              onChangeMaven={setDb}
+              onCopy={(value) => void copy(value)}
+              onAdd={() => setDialog({ kind: 'jdk' })}
+              onDelete={(name) => setDialog({ kind: 'delete', entity: 'jdk', id: name })}
+              deletionReason={(name) => entityRemovalReason('jdk', name)}
+              onScan={desktop ? () =>
+                void nativeAction(async () => {
+                  const found = await desktop!.detectJdks();
+                  setDb((old) => ({
+                    ...old,
+                    jdks: [
+                      ...old.jdks,
+                      ...found.filter(
+                        (j) =>
+                          !old.jdks.some(
+                            (x) =>
+                              x.name === j.name ||
+                              x.path.toLowerCase() === j.path.toLowerCase(),
                           ),
-                        ],
-                      }));
-                      notify('检测到 ' + found.length + ' 个完整 JDK，已添加未配置项');
-                    }) : undefined
-                  }
-                />
-            </>
+                      ),
+                    ],
+                  }));
+                  notify('检测到 ' + found.length + ' 个完整 JDK，已添加未配置项');
+                }) : undefined
+              }
+            />
           )}
           {page === 'history' && renderHistory()}
           {page === 'release-manifest' && desktop && (

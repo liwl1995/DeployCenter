@@ -14,6 +14,7 @@ import {
   type Task,
 } from './model';
 import { healthLabels } from './presentation';
+import { buildService } from './maven';
 export type Clock = () => number;
 export function targetSteps(t: Target, b: Backup, rollback = false): Step[] {
   const steps: Step[] = [{ key: 'connect', label: '检查连接、目录、权限与可用空间' }];
@@ -74,6 +75,7 @@ export function targetSteps(t: Target, b: Backup, rollback = false): Step[] {
   return steps.map((s) => ({ ...s, elapsed: 0, status: 'pending' }));
 }
 export function buildContext(db: Database, s: Service): Task['buildContext'] {
+  s = buildService(db, s);
   const absolute = (p: string) => /^[a-zA-Z]:[\\/]|^\\\\/.test(p);
   const workDir =
     s.workDir === '.' ? s.root : absolute(s.workDir) ? s.workDir : `${s.root}\\${s.workDir}`;
@@ -102,7 +104,7 @@ export function createTask(
   const task: Task = {
     id,
     operation: rollback ? 'rollback' : 'deploy',
-    service: structuredClone(service),
+    service: structuredClone(buildService(db, service)),
     artifact: structuredClone(artifact),
     build: rollback ? 'existing' : build,
     targets: targets.map((t) => {

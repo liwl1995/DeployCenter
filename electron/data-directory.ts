@@ -747,6 +747,8 @@ function rebaseDatabase(file: string, source: string, target: string) {
           for (const key of ['root', 'workDir', 'jarDir', 'mavenPath'])
             if (typeof s[key] === 'string') s[key] = move(s[key]);
         for (const j of db.jdks || []) j.path = move(j.path);
+        for (const m of db.mavens || []) m.path = move(m.path);
+        if (typeof db.defaultMaven === 'string') db.defaultMaven = move(db.defaultMaven);
         for (const s of db.servers || [])
           for (const key of ['keyPath', 'sshConfigFile'])
             if (typeof s[key] === 'string') s[key] = move(s[key]);

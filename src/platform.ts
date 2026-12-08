@@ -208,7 +208,7 @@ export interface DesktopAPI {
   localDifferences(): Promise<Record<string, string>>;
   serviceInfo(serviceId: string, jarPath?: string): Promise<ServiceInfo>;
   precheck(request: LocalPrecheckRequest): Promise<LocalPrecheck>;
-  toolInfo(serviceId: string): Promise<ToolResult>;
+  toolInfo(serviceId: string, draft?: Database['services'][number]): Promise<ToolResult>;
   sshAliases(configFile?: string): Promise<{ hosts: string[]; warnings: string[] }>;
   testDraft(server: import('./model').Server, credential?: string): Promise<DiagnosticResult>;
   diagnose(
@@ -219,7 +219,9 @@ export interface DesktopAPI {
   serverHealth(serverId: string, credential?: string): Promise<DiagnosticResult>;
   acceptDrop(file: File): Promise<Artifact>;
   detectJdks(): Promise<{ name: string; path: string }[]>;
-  checkTool(kind: 'jdk' | 'maven', value: string): Promise<string>;
+  checkTool(kind: 'jdk' | 'maven', value: string, jdkName?: string): Promise<string>;
+  detectMavens(): Promise<NonNullable<Database['mavens']>>;
+  openMavenDirectory(path: string): Promise<void>;
   resolveAlias(serverId: string): Promise<{ host: string; user: string; port: number }>;
   inspectWorkbench(targetId: string, credential?: string): Promise<import('./features').WorkbenchReview>;
   resolveWorkbench(token: string, confirmation: string): Promise<string>;

@@ -158,110 +158,55 @@ function BuildEnvironmentFixture({ visible = true, ...props }: Omit<ComponentPro
   return visible ? <BuildEnvironment {...props} checks={checks} /> : null;
 }
 
-it('构建摘要版本、路径和关联数可见，详情按需展开；切换标签或页面不重复检测，编辑不展开行', async () => {
-  const db = seed(),
-    user = userEvent.setup(),
-    edit = vi.fn();
+it('JDK 详情按需展开，切换 Maven 或返回页面不会重复检测', async () => {
+  const db = seed(), user = userEvent.setup();
   const client = {
     save: vi.fn().mockResolvedValue(undefined),
     checkTool: vi.fn().mockResolvedValue('openjdk version "21.0.8"\njavac 21.0.8'),
-    toolInfo: vi.fn().mockImplementation((serviceId: string) =>
-      Promise.resolve({
-        serviceId,
-        available: true,
-        reason: '',
-        tool: 'D:/项目 中文/mvnw.cmd',
-        workDir: 'D:/项目 中文',
-        javaVersion: 'openjdk version "21.0.8"',
-        version: 'Apache Maven 3.9.9\nMaven home: fixture',
-      }),
-    ),
+    toolInfo: vi.fn(),
   };
-  const view = (visible: boolean) =>
-    <BuildEnvironmentFixture
-      visible={visible}
-      api={client as unknown as DesktopAPI}
-      db={db}
-      onAdd={() => {}}
-      onScan={() => {}}
-      onEdit={edit}
-      onDelete={() => {}}
-      deletionReason={() => '仍被服务使用'}
-    />;
+  const view = (visible: boolean) => <BuildEnvironmentFixture visible={visible}
+    api={client as unknown as DesktopAPI} db={db}
+    onAdd={() => {}} onScan={() => {}} onChangeMaven={() => {}} onDelete={() => {}}
+    deletionReason={() => '仍被服务使用'} />;
   const { rerender } = render(view(true));
-  await waitFor(() => expect(client.toolInfo).toHaveBeenCalledTimes(db.services.length));
+  await waitFor(() => expect(client.checkTool).toHaveBeenCalledTimes(db.jdks.length));
   expect(document.querySelectorAll('.compact-detail-row')).toHaveLength(0);
   const jdk = screen.getByRole('row', { name: 'JDK ' + db.jdks[0].name });
   expect(within(jdk).getByText('Java 21.0.8')).toBeTruthy();
   fireEvent.keyDown(jdk, { key: 'Enter' });
   expect(document.querySelector('.tool-version')?.textContent).toContain('javac');
-  await user.click(screen.getByRole('tab', { name: '服务构建工具' }));
-  const panel = screen.getByRole('tabpanel', { name: '服务构建工具' });
-  const service = within(panel).getByRole('row', { name: '构建工具 ' + db.services[0].name });
-  expect(within(service).getByText('Wrapper')).toBeTruthy();
-  expect(within(service).getByText('Maven 3.9.9')).toBeTruthy();
-  await user.click(within(service).getByRole('button', { name: '编辑配置' }));
-  expect(edit).toHaveBeenCalledWith(db.services[0]);
-  expect(service.getAttribute('aria-expanded')).toBe('false');
-  await user.click(service);
-  expect(within(panel).getByText('Maven Profile')).toBeTruthy();
+  await user.click(screen.getByRole('tab', { name: 'Maven 管理' }));
+  expect(screen.getByRole('table', { name: '本机 Maven 列表' })).toBeTruthy();
+  expect(client.toolInfo).not.toHaveBeenCalled();
   await user.click(screen.getByRole('tab', { name: 'JDK 管理' }));
-  expect(client.checkTool).toHaveBeenCalledTimes(db.jdks.length);
   await user.click(within(jdk).getByRole('button', { name: /更多 JDK/ }));
-  expect(screen.getByRole('menuitem', { name: '删除 JDK 配置' }).hasAttribute('disabled')).toBe(
-    true,
-  );
+  expect(screen.getByRole('menuitem', { name: '删除 JDK 配置' }).hasAttribute('disabled')).toBe(true);
   rerender(view(false));
   expect(screen.queryByRole('table', { name: '本机 JDK 列表' })).toBeNull();
   rerender(view(true));
   expect(screen.getAllByText('Java 21.0.8')).toHaveLength(db.jdks.length);
-  await user.click(screen.getByRole('tab', { name: '服务构建工具' }));
-  expect(screen.getAllByText('Maven 3.9.9')).toHaveLength(db.services.length);
   expect(client.checkTool).toHaveBeenCalledTimes(db.jdks.length);
-  expect(client.toolInfo).toHaveBeenCalledTimes(db.services.length);
 });
-it('检测失败摘要给出原因，完整错误默认收起，尚未轮到的条目显示等待检测', async () => {
+
+it('JDK 检测失败摘要给出原因，尚未轮到的条目显示等待检测', async () => {
   const db = seed();
-  let finish!: (v: string) => void;
+  let finish!: (value: string) => void;
   const client = {
     save: vi.fn().mockResolvedValue(undefined),
-    checkTool: vi
-      .fn()
-      .mockImplementationOnce(
-        () =>
-          new Promise<string>((resolve) => {
-            finish = resolve;
-          }),
-      )
-      .mockRejectedValue(new Error('路径不可用\n详细错误')),
-    toolInfo: vi.fn().mockResolvedValue({
-      available: false,
-      reason: '找不到 Maven，请配置路径',
-      tool: '',
-      version: '',
-      javaVersion: '',
-      workDir: '',
-    }),
+    checkTool: vi.fn().mockImplementationOnce(() => new Promise<string>((resolve) => {
+      finish = resolve;
+    })).mockRejectedValue(new Error('路径不可用\n详细错误')),
   };
-  render(
-    <BuildEnvironmentFixture
-      api={client as unknown as DesktopAPI}
-      db={db}
-      onAdd={() => {}}
-      onScan={() => {}}
-      onEdit={() => {}}
-      onDelete={() => {}}
-      deletionReason={() => ''}
-    />,
-  );
+  render(<BuildEnvironmentFixture api={client as unknown as DesktopAPI} db={db}
+    onAdd={() => {}} onScan={() => {}} onChangeMaven={() => {}} onDelete={() => {}}
+    deletionReason={() => ''} />);
   await waitFor(() => expect(client.checkTool).toHaveBeenCalledOnce());
   expect(screen.getAllByText('等待检测').length).toBeGreaterThan(0);
   finish('java version "21"');
-  await waitFor(() => expect(client.toolInfo).toHaveBeenCalledTimes(db.services.length));
+  await waitFor(() => expect(screen.getAllByText('不可用').length).toBeGreaterThan(0));
+  expect(screen.getAllByText('路径不可用', { exact: false }).length).toBeGreaterThan(0);
   expect(document.querySelector('.tool-version')).toBeNull();
-  expect(screen.getAllByText('不可用').length).toBeGreaterThan(0);
-  await userEvent.setup().click(screen.getByRole('tab', { name: '服务构建工具' }));
-  expect(screen.getAllByText('找不到 Maven，请配置路径').length).toBeGreaterThan(0);
 });
 
 it('窗口收窄时真正移除版本列，表头和展开内容列数保持一致，恢复宽屏后版本重新显示', () => {

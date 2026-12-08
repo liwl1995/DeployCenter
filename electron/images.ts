@@ -16,6 +16,7 @@ import { z } from 'zod';
 import { acceptBuild } from '../src/validation';
 import { imageIdentities, imageSize } from '../src/images';
 import type { Database, Service } from '../src/model';
+import { buildService } from '../src/maven';
 import type {
   ImageBuild,
   ImageCheck,
@@ -448,7 +449,7 @@ export class ImageJobs {
           jarArgument = selected.split(path.sep).join('/');
         }
         if (request.mode === 'build') {
-          const resolved = await resolveBuild(service, db.jdks, path.join(this.dataDir, 'tmp'), { signal });
+          const resolved = await resolveBuild(buildService(db, service), db.jdks, path.join(this.dataDir, 'tmp'), { signal });
           log('Maven 工作目录：' + resolved.cwd + '\n使用 JDK：' + resolved.jdkPath + '\n');
           log([resolved.tool, ...resolved.args].join(' ') + '\n');
           const started = Date.now();

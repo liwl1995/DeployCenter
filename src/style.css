@@ -2325,13 +2325,6 @@ th {
 .tool-version-col {
   width: 110px;
 }
-.maven-kind-col,
-.maven-jdk-col {
-  width: 105px;
-}
-.maven-edit-col {
-  width: 63px;
-}
 .compact-facts {
   display: grid;
   grid-template-columns: minmax(90px, max-content) minmax(0, 1fr);

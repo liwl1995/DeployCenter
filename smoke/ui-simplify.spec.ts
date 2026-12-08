@@ -1561,10 +1561,17 @@ test('历史与构建环境单行布局在三个尺寸和两种主题下紧凑�
   const page = await app.firstWindow();
   const config = (await page.evaluate(() => window.deployCenter!.load())).database;
   expect(config.jdks).toHaveLength(6);
+  config.mavens = [{ name: 'Maven 3.9', path: path.join(dir, 'apache-maven-3.9.9', 'bin', 'mvn.cmd') }];
+  const mvn = config.mavens[0].path;
+  await fs.mkdir(path.dirname(mvn), { recursive: true });
+  await fs.writeFile(mvn, '@echo off\r\necho Apache Maven 3.9.9\r\n', 'ascii');
+  await page.evaluate((database) => window.deployCenter!.save(database), config);
+  expect(await page.evaluate((file) => window.deployCenter!.checkTool('maven', file), mvn)).toContain('Apache Maven 3.9.9');
   await app.evaluate(
     ({ ipcMain }, fixture) => {
       ipcMain.removeHandler('deploy:check-tool');
-      ipcMain.handle('deploy:check-tool', (_event, _kind, file: string) => {
+      ipcMain.handle('deploy:check-tool', (_event, kind, file: string) => {
+        if (kind === 'maven') return 'Apache Maven 3.9.9\nJava version: 21.0.8';
         if (file.includes('环境-2'))
           throw new Error('测试夹具：JDK 路径不可用，展开可查看完整诊断。');
         return 'openjdk version "21.0.8" 2025-07-15\nOpenJDK Runtime Environment\njavac 21.0.8';
@@ -1688,21 +1695,30 @@ test('历史与构建环境单行布局在三个尺寸和两种主题下紧凑�
       await page.keyboard.press('Enter');
       await expect(jdk.locator('.tool-version')).toContainText('javac 21.0.8');
       await page.keyboard.press('Enter');
-      await page.getByRole('tab', { name: '服务构建工具', exact: true }).click();
-      const maven = page.getByRole('table', { name: '服务构建工具列表', exact: true });
-      await expect(maven.getByText('Maven 3.9.9', { exact: true })).toHaveCount(5);
-      await expect(maven.getByText('不可用', { exact: true })).toHaveCount(1);
+      const mavenTab = page.getByRole('tab', { name: 'Maven 管理', exact: true });
+      await mavenTab.press('Enter');
+      const maven = page.getByRole('table', { name: '本机 Maven 列表', exact: true });
+      const mavenRow = maven.getByRole('row', { name: 'Maven Maven 3.9', exact: true });
+      await expect(mavenRow).toBeVisible();
+      await mavenRow.getByRole('button', { name: /更多 Maven 操作/ }).press('Enter');
+      await page.getByRole('menuitem', { name: '检测版本' }).press('Enter');
+      await expect(mavenRow.getByText('Maven 3.9.9', { exact: true })).toBeVisible();
+      await expect(page.getByText('管理本机 JDK，查看各服务的构建工具检测结果。')).toHaveCount(0);
       expect(
         await page.locator('main').evaluate((main) => main.scrollWidth <= main.clientWidth),
       ).toBe(true);
       await boundaries();
       await shot(`单行Maven-${theme}-${width}x${height}`);
-      await maven.locator('.compact-data-row').first().click();
-      await expect(maven.getByText('Maven Profile', { exact: true })).toBeVisible();
-      await shot(`构建详情-${theme}-${width}x${height}`);
       await nav.getByRole('button', { name: '部署历史', exact: true }).click();
     }
   }
+  await size(900, 600);
+  await nav.getByRole('button', { name: '构建环境', exact: true }).click();
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.setZoomFactor(1.25));
+  await expect.poll(() => page.evaluate(() => window.devicePixelRatio)).toBeCloseTo(1.25);
+  await page.getByRole('tab', { name: 'Maven 管理', exact: true }).press('Enter');
+  await expect(page.getByRole('table', { name: '本机 Maven 列表' })).toBeVisible();
+  await boundaries();
 });
 
 test('设置外观支持两种主题、跟随系统和重新启动后的偏好恢复', async () => {

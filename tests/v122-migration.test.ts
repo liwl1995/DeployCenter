@@ -7,6 +7,7 @@ import { DataDirectory, migrationDestination } from '../electron/data-directory'
 import { MigrationReporter } from '../electron/migration-progress';
 import { Storage } from '../electron/storage';
 import { seed } from '../src/model';
+import { buildService } from '../src/maven';
 import type { MigrationProgress } from '../src/features';
 const roots: string[] = [],
   stores: Storage[] = [];
@@ -45,6 +46,8 @@ it('上级目录可有其他内容，只迁入 DeployCenter；全部内容校验
   await fs.writeFile(path.join(f.parent, '其他应用.txt'), '保留');
   await fs.mkdir(path.join(f.source, '空目录'));
   await fs.writeFile(path.join(f.source, '完整文件.bin'), Buffer.alloc(512 * 1024, 7));
+  const maven = path.join(f.source, 'apache-maven', 'bin', 'mvn.cmd');
+  f.store.saveConfig({ ...f.store.database(), defaultMaven: maven, mavens: [{ name: 'Maven', path: maven }] });
   expect((await f.manager.inspect(target)).valid).toBe(true);
   const result = await f.manager.migrate(
     target,
@@ -69,6 +72,11 @@ it('上级目录可有其他内容，只迁入 DeployCenter；全部内容校验
   const moved = new Storage(target, crypto);
   stores.push(moved);
   expect(moved.database().services[0].name).toBe(seed().services[0].name);
+  const relocatedMaven = path.join(target, 'apache-maven', 'bin', 'mvn.cmd');
+  expect(moved.database()).toMatchObject({
+    defaultMaven: relocatedMaven,
+    mavens: [{ name: 'Maven', path: relocatedMaven }],
+  });
   expect(existsSync(path.join(f.source, 'deploy-center.sqlite'))).toBe(true);
 });
 it('已有非空 DeployCenter 不覆盖，父路径链接及越界片段不能绕过安全检查', async () => {
@@ -99,6 +107,27 @@ it('已有非空 DeployCenter 不覆盖，父路径链接及越界片段不能�
   expect((await f.manager.inspect(migrationDestination(path.join(f.root, 'system')))).valid).toBe(
     false,
   );
+});
+
+it('合并配置保留本机默认 Maven，并固定导入服务原来的默认版本', async () => {
+  const { store } = await fixture();
+  const local = store.database(), remote = seed();
+  const localMaven = 'E:/tools/local-maven/bin/mvn.cmd';
+  const remoteMaven = 'E:/tools/remote-maven/bin/mvn.cmd';
+  local.defaultMaven = localMaven;
+  local.mavens = [{ name: '本机 Maven', path: localMaven }];
+  local.services[0] = { ...local.services[0], tool: 'maven', useDefaultMaven: true };
+  store.saveConfig(local);
+  remote.defaultMaven = remoteMaven;
+  remote.mavens = [{ name: '导入 Maven', path: remoteMaven }];
+  remote.services = [{ ...remote.services[0], id: 'imported-maven-service', tool: 'maven', useDefaultMaven: true }];
+  remote.targets = [];
+  store.importDatabase(remote, false);
+  const merged = store.database();
+  expect(merged.defaultMaven).toBe(localMaven);
+  expect(merged.mavens).toHaveLength(2);
+  expect(buildService(merged, merged.services.find((s) => s.id === local.services[0].id)!).mavenPath).toBe(localMaven);
+  expect(merged.services.find((s) => s.id === 'imported-maven-service')?.mavenPath).toBe(remoteMaven);
 });
 it('准备阶段取消不复制、不暂停数据库，校验阶段取消安全清理副本并恢复原目录', async () => {
   const f = await fixture();

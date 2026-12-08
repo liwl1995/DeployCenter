@@ -1,7 +1,7 @@
 import { Button } from './design/ui/button';
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { PageTabs } from './design/ui/page-tabs';
-import type { DiagnosticResult } from './features';
+import type { DiagnosticResult, ToolResult } from './features';
 import { fmtTime } from './model';
 import { ShieldCheck } from 'lucide-react';
 import { Field, Switch, Demo, PathInput } from './ui';
@@ -17,6 +17,7 @@ import {
 import { desktop } from './platform';
 import { healthTiming } from './health-timing';
 import { prototype } from './defaults';
+import { buildService, mavenInstallations, mavenPathKey } from './maven';
 type SaveProps<T> = { initial: T; db: Database; onSave: (value: T) => void; onClose: () => void };
 const Submit = ({ onClose }: { onClose: () => void }) => (
   <footer className="modal-actions">
@@ -30,7 +31,27 @@ const Submit = ({ onClose }: { onClose: () => void }) => (
 );
 export function ServiceForm({ initial, db, onSave, onClose }: SaveProps<Service>) {
   const [v, set] = useState(structuredClone(initial));
+  const [probing, setProbing] = useState(false);
+  const [probe, setProbe] = useState<{ key: string; result?: ToolResult; error?: string }>();
   const update = (key: keyof Service, value: string) => set((old) => ({ ...old, [key]: value }));
+  const mavens = mavenInstallations(db);
+  const maven = v.useDefaultMaven ? 'default' : v.mavenPath ? 'path:' + mavenPathKey(v.mavenPath) : '';
+  const resolved = buildService(db, v);
+  const probeKey = JSON.stringify([resolved, db.jdks]);
+  const result = probe?.key === probeKey ? probe.result : undefined;
+  const probeError = probe?.key === probeKey ? probe.error : undefined;
+  async function verify() {
+    if (!desktop || probing) return;
+    setProbing(true);
+    setProbe(undefined);
+    try {
+      setProbe({ key: probeKey, result: await desktop.toolInfo(v.id, resolved) });
+    } catch (error) {
+      setProbe({ key: probeKey, error: String(error) });
+    } finally {
+      setProbing(false);
+    }
+  }
   return (
     <form
       onSubmit={(e) => {
@@ -75,22 +96,21 @@ export function ServiceForm({ initial, db, onSave, onClose }: SaveProps<Service>
             <option value="auto">自动（Wrapper 优先）</option>
           </select>
         </Field>
-        <Field
-          label="Maven 可执行文件路径"
-          hint={
-            v.tool === 'wrapper'
-              ? 'Wrapper 模式不会回退到本地 Maven'
-              : '可留空使用 PATH 中的 mvn.cmd'
-          }
-        >
-          <PathInput
-            label="Maven 可执行文件路径"
-            kind="maven"
-            value={v.mavenPath}
-            disabled={v.tool === 'wrapper'}
-            onChange={(value) => update('mavenPath', value)}
-          />
-        </Field>
+        {v.tool !== 'wrapper' && <Field label="本机 Maven" hint={v.tool === 'auto' ? '项目没有 Wrapper 时使用。' : undefined}>
+          <select value={maven} onChange={(event) => {
+            const selection = event.target.value;
+            const entry = mavens.find((item) => 'path:' + mavenPathKey(item.path) === selection);
+            set((old) => ({ ...old, useDefaultMaven: selection === 'default' || undefined, mavenPath: entry?.path ?? '' }));
+          }}>
+            <option value="">系统 PATH</option>
+            <option value="default">{db.defaultMaven
+              ? '默认 Maven · ' + (mavens.find((item) => item.path === db.defaultMaven)?.name ?? db.defaultMaven)
+              : '默认 Maven · 未配置时使用系统 PATH'}</option>
+            {v.mavenPath && !mavens.some((item) => mavenPathKey(item.path) === mavenPathKey(v.mavenPath)) &&
+              <option value={'path:' + mavenPathKey(v.mavenPath)}>{v.mavenPath}</option>}
+            {mavens.map((item) => <option key={item.path} value={'path:' + mavenPathKey(item.path)} title={item.path}>{item.name}</option>)}
+          </select>
+        </Field>}
         {desktop && (
           <>
             <Field label="构建超时（秒）">
@@ -141,6 +161,18 @@ export function ServiceForm({ initial, db, onSave, onClose }: SaveProps<Service>
       <p className="note">
         <ShieldCheck size={16} /> JAVA_HOME 和 PATH 只作用于本次构建进程，不修改系统环境变量。
       </p>
+      {desktop && <div className="field">
+        <div className="row"><Button type="button" variant="neutral" size="compact" disabled={probing}
+          onClick={() => void verify()}>{probing ? '正在验证…' : '验证当前构建配置'}</Button></div>
+        <div role="status">
+          {result?.available && <>
+            <p>构建环境可用</p>
+            <p className="path">{result.tool} · {result.workDir}</p>
+            <pre className="tool-version">{result.version.trim()}</pre>
+          </>}
+          {(probeError || result && !result.available) && <p className="warning">{probeError || result?.reason}</p>}
+        </div>
+      </div>}
       <Submit onClose={onClose} />
     </form>
   );
