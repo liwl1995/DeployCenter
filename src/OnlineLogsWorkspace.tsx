@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Ellipsis, Pause, Play, Search } from 'lucide-react';
 import { Button } from './design/ui/button';
 import { HoverTip } from './design/ui/hover-tip';
@@ -20,6 +20,7 @@ import {
 } from './online-logs';
 import { Badge, Field, Modal } from './ui';
 import { MoreMenu } from './EntityActions';
+import { ToastContext } from './Toast';
 
 type LogEvent = Extract<DesktopEvent, { kind: 'container-log' }>;
 const encoder = new TextEncoder();
@@ -208,6 +209,7 @@ function OnlineLogPanel({
   initialSession?: string;
   initialFollow: boolean;
 }) {
+  const notify = useContext(ToastContext);
   const log = useOnlineConnection(api, targetId, initialSession);
   const [view, setView] = useState<'loaded' | 'server'>('loaded');
   const [filter, setFilter] = useState('');
@@ -672,7 +674,7 @@ function OnlineLogPanel({
               onClick={() => {
                 setLoadedConfirm(false);
                 void run('loaded', async () => {
-                  if (await api.saveLoadedLogs(log.session)) setFeedback('已保存已加载日志。');
+                  if (await api.saveLoadedLogs(log.session)) notify('success', '已保存已加载日志');
                 });
               }}
             >
@@ -709,9 +711,8 @@ function OnlineLogPanel({
                     void run('download', async () => {
                       try {
                         const saved = await api.saveOnlineLogs(download.token);
-                        setFeedback(
-                          saved ? '完整日志已保存。' : '下载未完成，可重新获取大小后下载。',
-                        );
+                        if (saved) notify('success', '完整日志已保存');
+                        else setFeedback('下载未完成，可重新获取大小后下载。');
                       } finally {
                         clearDownload();
                       }

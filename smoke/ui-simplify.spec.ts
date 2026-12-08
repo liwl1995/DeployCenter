@@ -1570,6 +1570,14 @@ test('更新设置三种窗口下无溢出，按需下载、取消和校验，�
         () => (globalThis as unknown as { shownUpdateFile: string }).shownUpdateFile,
       ),
     ).toBe(before.installerPath);
+    await app.evaluate(({ shell }) => {
+      shell.showItemInFolder = () => { throw new Error('无法访问安装包目录'); };
+    });
+    await reopened.getByRole('button', { name: '打开下载位置', exact: true }).click();
+    const notice = reopened.locator('.toast[data-kind="error"]');
+    await expect(notice).toContainText('无法打开下载位置');
+    await expect(notice).toContainText('无法访问安装包目录');
+    await expect(reopened.locator('.app-update-settings').getByRole('alert')).toHaveCount(0);
   } finally {
     await app.evaluate(({ net }) => {
       const original = (globalThis as unknown as { originalUpdateRequest?: typeof net.request })

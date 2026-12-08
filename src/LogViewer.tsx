@@ -7,6 +7,7 @@ import { copyText } from './clipboard';
 import { LogWrapContext } from './log-wrap';
 import { deploymentLogRows, entryLevel, type DeploymentLog, type DeploymentLogRow } from './deployment-log';
 import { DeploymentLogRowView } from './DeploymentLogRow';
+import { ToastContext } from './Toast';
 const height = 28;
 type Row = { id: string; kind: 'group' | 'command' | 'line'; step: string; line: LogLine };
 type DisplayRow = Row | { id: string; kind: 'deployment'; row: DeploymentLogRow };
@@ -63,6 +64,7 @@ export function VirtualLogs({
     batch = useRef<HTMLDivElement>(null),
     frozen = useRef(entries);
   const wrap = useContext(LogWrapContext);
+  const notify = useContext(ToastContext);
   const dynamicHeight = wrap || !!deployment;
   const openLiveOutput = useRef(!!deployment?.running);
   const latestEntry = useRef<string>(undefined);
@@ -257,9 +259,9 @@ export function VirtualLogs({
     const text = entries.map((r) => r.text).join('\n');
     try {
       await copyText(text);
-      setMessage('已复制全部已加载日志。');
+      notify('success', '已复制全部已加载日志');
     } catch {
-      setMessage('复制失败，请稍后重试。可先选中文字后按 Ctrl+C 复制。');
+      notify('error', '复制失败', '请重试，或选中文字后按 Ctrl+C。');
     }
   };
   const [frozenTop, setFrozenTop] = useState(0);

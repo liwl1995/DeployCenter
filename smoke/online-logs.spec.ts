@@ -18,6 +18,7 @@ test('服务工作台与目标详情共享日志界面，通过回环 SSH 跟随
   const dir = await mkdtemp(path.join(base, 'online-e2e-'));
   const fixture = path.join(dir, "app's log.log");
   const destination = path.join(dir, '原始应用日志.log');
+  const loadedDestination = path.join(dir, '已加载应用日志.log');
   const secret = 'fixture-secret-online-only';
   const line = '[ERROR] sync-orders ' + secret;
   const longLine = '线上长行 ' + 'x'.repeat(350);
@@ -227,8 +228,17 @@ test('服务工作台与目标详情共享日志界面，通过回环 SSH 跟随
     await expect(page.locator('.online-log-results pre')).toHaveCSS('white-space', 'pre-wrap');
     await app.evaluate(({ dialog }, file) => {
       dialog.showSaveDialog = async () => ({ canceled: false, filePath: file });
-    }, destination);
+    }, loadedDestination);
     const more = button('更多日志操作');
+    await more.click();
+    await page.getByRole('menuitem', { name: '下载已加载日志' }).click();
+    await page.getByRole('dialog', { name: '下载已加载日志' })
+      .getByRole('button', { name: '选择保存位置' }).click();
+    const toast = page.locator('.toast[data-kind="success"]');
+    await expect(toast).toContainText('已保存已加载日志');
+    expect(await readFile(loadedDestination, 'utf8')).toContain(line);
+    const logWorkspace = page.getByRole('region', { name: '线上应用日志' });
+    await expect(logWorkspace.getByText('已保存已加载日志')).toHaveCount(0);
     await more.focus();
     await page.keyboard.press('ArrowDown');
     await expect(page.getByRole('menuitem', { name: '下载已加载日志' })).toBeFocused();
@@ -238,8 +248,20 @@ test('服务工作台与目标详情共享日志界面，通过回环 SSH 跟随
     const download = page.getByRole('dialog', { name: '下载完整日志' });
     await expect(download.getByText('服务器日志大小', { exact: false })).toBeVisible();
     await expect(download.getByText('按服务器原文保存，内容未脱敏。')).toBeVisible();
-    await download.getByRole('button', { name: '选择保存位置' }).click();
-    await expect(page.getByText('完整日志已保存。')).toBeVisible();
+    const save = download.getByRole('button', { name: '选择保存位置' });
+    await app.evaluate(({ dialog }, file) => {
+      let attempts = 0;
+      dialog.showSaveDialog = async () => ++attempts === 1
+        ? { canceled: true, filePath: '' }
+        : { canceled: false, filePath: file };
+    }, destination);
+    await save.click();
+    await expect(logWorkspace.getByText('下载未完成，可重新获取大小后下载。')).toBeVisible();
+    await more.click();
+    await page.getByRole('menuitem', { name: '下载完整日志' }).click();
+    await save.click();
+    await expect(toast).toContainText('完整日志已保存');
+    await expect(logWorkspace.getByText('完整日志已保存')).toHaveCount(0);
     expect(await readFile(destination, 'utf8')).toBe(text);
     expect(
       commands.filter((command) => command.startsWith('LC_ALL=C tail -n 200 -F')),

@@ -7,6 +7,7 @@ import { summarizeTask, importedSummaries } from '../src/history-model';
 import { createTask } from '../src/engine';
 import { seed } from '../src/model';
 import type { DesktopAPI, TaskSummary } from '../src/platform';
+import { ToastContext } from '../src/Toast';
 afterEach(cleanup);
 const api = () =>
   ({
@@ -159,19 +160,27 @@ it('失败建议给出具体操作；诊断只在明确点击后执行，结果�
   await user.click(screen.getByRole('button', { name: '查看磁盘剩余' }));
   expect(diagnose).toHaveBeenCalledWith('disk');
   view.unmount();
+  const notify = vi.fn();
+  const write = vi.spyOn(navigator.clipboard, 'writeText');
   render(
-    <DiagnosticPanel
-      api={client}
-      server={db.servers[0]}
-      target={db.targets[0]}
-      saved={[]}
-      initial="disk"
-    />,
+    <ToastContext.Provider value={notify}>
+      <DiagnosticPanel api={client} server={db.servers[0]} target={db.targets[0]} saved={[]} initial="disk" />
+    </ToastContext.Provider>,
   );
   expect(client.diagnose).not.toHaveBeenCalled();
   await user.click(screen.getByRole('button', { name: '执行只读诊断' }));
   expect(await screen.findByText('available fixture')).toBeTruthy();
   expect(screen.getByText('执行命令：df -Pk -- /fixture')).toBeTruthy();
+  const copy = screen.getByRole('button', { name: '复制命令和结果' });
+  await user.click(copy);
+  expect(write).toHaveBeenCalledWith('df -Pk -- /fixture\navailable fixture');
+  expect(notify).toHaveBeenLastCalledWith('success', '已复制命令和结果');
+  expect(screen.queryByRole('status')).toBeNull();
+  write.mockRejectedValueOnce(new Error('剪贴板不可用'));
+  await user.click(copy);
+  expect(notify).toHaveBeenLastCalledWith('error', '复制失败', expect.stringContaining('Ctrl+C'));
+  expect(screen.queryByRole('status')).toBeNull();
+  write.mockRestore();
 });
 
 it('筛选先编辑草稿，取消和重置不提前改变记录，应用后可逐项清除', async () => {

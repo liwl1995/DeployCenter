@@ -5,6 +5,7 @@ import { LogAccumulator, logLevel, type LogLine } from '../src/log-model';
 import { VirtualLogs } from '../src/LogViewer';
 import type { DeploymentLog } from '../src/deployment-log';
 import { LogWrapContext } from '../src/log-wrap';
+import { ToastContext } from '../src/Toast';
 afterEach(() => {
   cleanup();
   window.getSelection()?.removeAllRanges();
@@ -71,6 +72,29 @@ it('分片和重叠实时数据只合并一次，中文字节偏移与旧行引�
   expect(logLevel('[WARNING] test')).toBe('warning');
   expect(logLevel('普通信息')).toBe('info');
   expect(logLevel('[ERROR] 失败')).toBe('error');
+});
+it('复制全部已加载日志由全局提醒反馈，保留当前筛选和日志内容', async () => {
+  const user = userEvent.setup();
+  const notify = vi.fn();
+  const write = vi.spyOn(navigator.clipboard, 'writeText');
+  render(<ToastContext.Provider value={notify}>
+    <VirtualLogs grouped={false} entries={[
+      { id: '1', text: '普通日志' },
+      { id: '2', text: '[ERROR] 失败日志' },
+    ]} />
+  </ToastContext.Provider>);
+  await user.selectOptions(screen.getByRole('combobox', { name: '日志级别' }), 'error');
+  const copy = screen.getByRole('button', { name: '复制已加载日志' });
+  await user.click(copy);
+  expect(write).toHaveBeenCalledWith('普通日志\n[ERROR] 失败日志');
+  expect(notify).toHaveBeenLastCalledWith('success', '已复制全部已加载日志');
+  write.mockRejectedValueOnce(new Error('剪贴板不可用'));
+  await user.click(copy);
+  expect(notify).toHaveBeenLastCalledWith('error', '复制失败', expect.stringContaining('Ctrl+C'));
+  expect(screen.queryByText(/已复制全部已加载日志|复制失败/)).toBeNull();
+  expect(screen.queryByText('普通日志')).toBeNull();
+  expect(screen.getByText('[ERROR] 失败日志')).toBeTruthy();
+  write.mockRestore();
 });
 it('上万行只渲染可见窗口，搜索可跳转，错误和警告有文字标记', async () => {
   const user = userEvent.setup(),

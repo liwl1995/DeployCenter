@@ -1,5 +1,5 @@
 import { Button } from './design/ui/button';
-import { useState } from 'react';
+import { useContext, useState } from 'react';
 import { copyText } from './clipboard';
 import type { DesktopAPI } from './platform';
 import type { Server, Target } from './model';
@@ -7,6 +7,7 @@ import { fmtTime, serverAddress } from './model';
 import type { DiagnosticKind, DiagnosticResult } from './features';
 import { Field } from './ui';
 import { failureAdvice } from './presentation';
+import { ToastContext } from './Toast';
 const labels: Record<DiagnosticKind, string> = {
   directory: '目标目录文件',
   disk: '磁盘剩余',
@@ -29,16 +30,15 @@ export function DiagnosticPanel({
   saved: string[];
   initial?: DiagnosticKind;
 }) {
+  const notify = useContext(ToastContext);
   const [kind, setKind] = useState<DiagnosticKind>(target ? initial : 'server'),
     [credential, setCredential] = useState(''),
     [busy, setBusy] = useState(false),
     [result, setResult] = useState<DiagnosticResult>(),
-    [copyMessage, setCopyMessage] = useState(''),
     [error, setError] = useState('');
   const execute = async () => {
     setBusy(true);
     setError('');
-    setCopyMessage('');
     try {
       setResult(
         target
@@ -123,20 +123,15 @@ export function DiagnosticPanel({
               void (async () => {
                 try {
                   await copyText(text);
-                  setCopyMessage('已复制命令和结果');
+                  notify('success', '已复制命令和结果');
                 } catch {
-                  setCopyMessage('复制失败，请稍后重试。可先选中文字后按 Ctrl+C 复制。');
+                  notify('error', '复制失败', '请重试，或选中文字后按 Ctrl+C。');
                 }
               })();
             }}
           >
             复制命令和结果
           </Button>
-          {copyMessage && (
-            <p role="status" className="note">
-              {copyMessage}
-            </p>
-          )}
         </>
       )}
     </>

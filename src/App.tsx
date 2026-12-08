@@ -115,7 +115,7 @@ import {
 } from './DesktopViews';
 import { OnlineLogsWorkspace } from './OnlineLogsWorkspace';
 import { OperationsWorkspace } from './OperationsWorkspace';
-import { GlobalToast, type Notify, type ToastNotice } from './Toast';
+import { GlobalToast, ToastContext, type Notify, type ToastNotice } from './Toast';
 import { shortReason } from './compact-list';
 import type { OperationStatus } from './operations';
 
@@ -350,11 +350,11 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
   const PageIcon = page === 'settings' && desktop ? settingsIcons[settingsSection] || workspaceIcons.settings : workspaceIcons[page];
   const chosen = targets.filter((t) => selected.includes(t.id));
   const effective = (t: Target) => overrides[t.id] || t.backup;
-  const notify: Notify = (kind, title, description) => {
+  const notify = useCallback<Notify>((kind, title, description) => {
     const safe = description ? shortReason(credentials.current.redact(description).trim()) : undefined;
     setToast({ id: ++toastId.current, kind, title: credentials.current.redact(title),
       description: safe && safe.length > 280 ? safe.slice(0, 280) + '…' : safe });
-  };
+  }, []);
   const dismissToast = useCallback((id: number) => setToast((old) => old?.id === id ? undefined : old), []);
   async function saveSidebarOrder(sidebarServiceOrder: string[]) {
     if (savingSidebarOrder) return;
@@ -1328,6 +1328,7 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
   };
 
   return (
+    <ToastContext.Provider value={notify}>
     <LogWrapContext.Provider value={desktopPreferences.wrapLogs}>
     <div
       className={desktop ? "app desktop-shell" : "app"}
@@ -2535,6 +2536,7 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
       {toast && <GlobalToast key={toast.id} notice={toast} onDismiss={dismissToast} />}
     </div>
     </LogWrapContext.Provider>
+    </ToastContext.Provider>
   );
 }
 

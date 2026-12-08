@@ -1,9 +1,10 @@
 import { Button } from './design/ui/button';
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
 import { Download, RefreshCw, Loader2, CheckCircle2 } from 'lucide-react';
 import { SettingsGroup } from './SettingsGroup';
 import type { DesktopAPI } from './platform';
 import type { AppUpdate } from './app-update';
+import { ToastContext } from './Toast';
 
 const size = (bytes: number) => (bytes / 1024 ** 2).toFixed(1) + ' MB';
 export function AppUpdateSettings({
@@ -17,6 +18,7 @@ export function AppUpdateSettings({
   active: boolean;
   actions?: ReactNode;
 }) {
+  const notify = useContext(ToastContext);
   const [state, setState] = useState<AppUpdate>({
     currentVersion: version,
     stage: 'idle',
@@ -169,7 +171,8 @@ export function AppUpdateSettings({
             <Button
               variant="neutral" size="compact"
               disabled={!api}
-              onClick={() => void action(() => api!.openUpdateCache())}
+              onClick={() => void api!.openUpdateCache().catch((reason) =>
+                notify('error', '无法打开下载位置', String(reason)))}
             >
               打开下载位置
             </Button>

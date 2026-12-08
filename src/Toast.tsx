@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { createContext, useEffect, useState } from 'react';
 
 const appearances = {
   success: { icon: '✓', duration: 2600 },
@@ -10,6 +10,7 @@ const appearances = {
 type ToastKind = keyof typeof appearances;
 export type Notify = (kind: ToastKind, title: string, description?: string) => void;
 export type ToastNotice = { id: number; kind: ToastKind; title: string; description?: string };
+export const ToastContext = createContext<Notify>(() => {});
 
 /** 调用方以提醒 ID 为 key，每次触发独立计时并重播入场。 */
 export function GlobalToast({ notice, onDismiss }: { notice: ToastNotice; onDismiss: (id: number) => void }) {

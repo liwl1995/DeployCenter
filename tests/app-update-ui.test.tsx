@@ -5,6 +5,7 @@ import { Modal } from '../src/ui';
 import App from '../src/App';
 import type { DesktopAPI, DesktopEvent } from '../src/platform';
 import type { AppUpdate } from '../src/app-update';
+import { ToastContext } from '../src/Toast';
 
 afterEach(() => {
   cleanup();
@@ -144,8 +145,11 @@ it('缓存位置单独展示，旧版缓存先检查再复用，错误移除 IPC
   f.state.cacheDirectory = 'D:\\自定义 数据\\Updates';
   f.state.installerPath = 'D:\\自定义 数据\\Updates\\update-abc\\setup.exe';
   const open = vi.fn().mockResolvedValue(undefined);
+  const notify = vi.fn();
   f.api.openUpdateCache = open;
-  render(<AppUpdateSettings api={f.api} version="1.5.6" active={false} />);
+  render(<ToastContext.Provider value={notify}>
+    <AppUpdateSettings api={f.api} version="1.5.6" active={false} />
+  </ToastContext.Provider>);
   await waitFor(() =>
     expect(screen.getByRole('button', { name: '检查更新' })).toBeTruthy(),
   );
@@ -158,4 +162,8 @@ it('缓存位置单独展示，旧版缓存先检查再复用，错误移除 IPC
   fireEvent.click(screen.getByRole('button', { name: '检查更新' }));
   await waitFor(() => expect(screen.getByRole('alert').textContent).toBe('无法访问更新服务器'));
   expect(screen.getByRole('alert').classList.contains('update-error')).toBe(true);
+  open.mockRejectedValueOnce(new Error('目录无法访问'));
+  fireEvent.click(screen.getByRole('button', { name: '打开下载位置' }));
+  await waitFor(() => expect(notify).toHaveBeenCalledWith('error', '无法打开下载位置', 'Error: 目录无法访问'));
+  expect(screen.getByRole('alert').textContent).toBe('无法访问更新服务器');
 });
