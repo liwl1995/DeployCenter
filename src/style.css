@@ -98,7 +98,7 @@ textarea {
   .entity-select {
     gap: var(--space-2);
     align-items: center;
-    width: fit-content;
+    width: min(176px, 100%);
     max-width: 100%;
   }
   .field > .entity-select { width: 100%; }
@@ -2206,11 +2206,34 @@ p.code,
   color: var(--text-3);
   pointer-events: none;
 }
+.main-page:has(.target-service-filter) {
+  scrollbar-gutter: stable;
+}
+.entity-toolbar:has(> .target-service-filter) {
+  flex-wrap: wrap;
+}
+.entity-toolbar:has(> .target-service-filter) > .search-box {
+  flex: 0 1 280px;
+  min-width: min(160px, 100%);
+}
+.entity-toolbar:has(> .target-service-filter) > button {
+  margin-inline-start: auto;
+}
+.target-service-filter {
+  min-width: 0;
+  max-width: 100%;
+}
 .target-service-filter .field {
-  display: flex;
   flex-direction: row;
   align-items: center;
   gap: var(--space-2);
+}
+.target-service-filter .field-label {
+  flex: none;
+  white-space: nowrap;
+}
+.target-service-filter .field > .entity-select {
+  width: 176px;
 }
 .schedule-record {
   display: flex;
@@ -3149,9 +3172,13 @@ th {
 .operation-push {
   margin-inline-start: auto;
 }
-.operation-heading select {
-  width: auto;
-  max-width: 230px;
+.operation-heading > label {
+  min-width: 0;
+  max-width: 100%;
+  white-space: nowrap;
+}
+.operation-heading .entity-select {
+  width: 200px;
 }
 .operation-state {
   border: 1px solid var(--border);

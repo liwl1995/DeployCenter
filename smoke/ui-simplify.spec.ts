@@ -79,6 +79,11 @@ test.beforeEach(async ({}, info) => {
   }
   if (info.title.startsWith('部署统计')) db.targets[1].serverId = db.servers[1].id;
   if (info.title.startsWith('部署历史全文搜索')) db.targets[1].serviceId = db.services[1].id;
+  if (info.title.startsWith('部署目标工具栏')) {
+    db.services[0].name = 'crm';
+    db.services[1].name = 'campus-alarm-用于验证筛选布局保持稳定的长服务名称';
+    db.targets[1].serviceId = db.services[1].id;
+  }
   if (info.title.startsWith('界面收尾')) {
     db.targets[3].name = longProductionName;
     db.targets[3].icon = { name: 'Target', color: '#eab308' };
@@ -451,6 +456,56 @@ test('界面收尾统一各主页面标题、卡片间距和正式环境标记',
   await expect(iconList.locator('[tabindex="0"]')).toHaveCount(1);
   await page.keyboard.press('Escape');
   await expect(iconList).toBeHidden();
+});
+
+test('部署目标工具栏切换长短服务名时保持稳定', async () => {
+  const page = await app.firstWindow();
+  await size(1000, 650);
+  await page.getByRole('navigation', { name: '主导航' })
+    .getByRole('button', { name: '部署目标', exact: true }).click();
+
+  const toolbar = page.locator('.entity-toolbar');
+  const service = toolbar.getByRole('combobox', { name: '筛选服务' });
+  const layout = () => toolbar.evaluate((element) => {
+    const rect = (selector: string) => {
+      const { x, y, width, height } = element.querySelector(selector)!.getBoundingClientRect();
+      return { x, y, width, height };
+    };
+    return {
+      search: rect('.search-box'),
+      label: rect('.field-label'),
+      select: rect('.entity-select'),
+      add: rect(':scope > button'),
+    };
+  });
+  const initial = await layout();
+  expect(initial.search.width).toBeLessThanOrEqual(280);
+  expect(initial.label.height).toBeLessThan(initial.select.height);
+  const center = (rect: { y: number; height: number }) => rect.y + rect.height / 2;
+  expect(center(initial.search)).toBeCloseTo(center(initial.select));
+  expect(center(initial.add)).toBeCloseTo(center(initial.select));
+
+  await service.selectOption('workspace-smoke-1');
+  await expect(service).toHaveValue('workspace-smoke-1');
+  await expect(page.locator('.entity-record')).toHaveCount(1);
+  expect(await layout()).toEqual(initial);
+  expect(await service.locator('.entity-select-trigger .entity-select-label').evaluate(
+    (label) => label.scrollWidth > label.clientWidth,
+  )).toBe(true);
+
+  await size(900, 600);
+  const deviceScale = await page.evaluate(() => devicePixelRatio);
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.setZoomFactor(1.25));
+  await expect.poll(() => page.evaluate(() => devicePixelRatio)).toBeCloseTo(deviceScale * 1.25);
+  await page.evaluate(() => new Promise<void>((resolve) => {
+    requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+  }));
+  const narrow = await layout();
+  await service.selectOption('workspace-smoke');
+  await expect(service).toHaveValue('workspace-smoke');
+  expect(await layout()).toEqual(narrow);
+  await expect(toolbar.getByRole('button', { name: '添加部署目标' })).toBeInViewport({ ratio: 1 });
+  await boundaries();
 });
 
 test('弹窗固定底栏、路径浏览、服务器提醒和带图标下拉', async ({}, info) => {
