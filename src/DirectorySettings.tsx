@@ -1,7 +1,7 @@
 import { Button } from './design/ui/button';
 import { useEffect, useRef, useState } from 'react';
 import type { DesktopAPI } from './platform';
-import type { DirectoryCheck, DirectoryInfo, MigrationProgress } from './features';
+import type { DataUsage, DirectoryCheck, DirectoryInfo, MigrationProgress } from './features';
 import { Field, Modal } from './ui';
 import { SettingsGroup } from './SettingsGroup';
 import { storageSize } from './DataSettings';
@@ -43,11 +43,13 @@ export function DirectorySettings({
   blocked,
   onManage,
   beforeMigrate,
+  usage,
 }: {
   api: DesktopAPI;
   blocked?: string;
   onManage: () => void;
   beforeMigrate?: () => Promise<void>;
+  usage?: DataUsage | null;
 }) {
   const [info, setInfo] = useState<DirectoryInfo>();
   const [parent, setParent] = useState('');
@@ -64,8 +66,11 @@ export function DirectorySettings({
   const cancelRequested = useRef(false);
   const cancelButton = useRef<HTMLButtonElement>(null);
   const currentDirectory = useRef<HTMLInputElement>(null);
+  const sharedUsage = usage !== undefined;
+  const bytes = sharedUsage ? usage?.total : info?.bytes;
+  const files = sharedUsage ? usage?.fileCount : info?.files;
   const refresh = async () => {
-    const [location, state] = await Promise.all([api.directoryInfo(), api.migrationState()]);
+    const [location, state] = await Promise.all([api.directoryInfo(!sharedUsage), api.migrationState()]);
     setInfo(location);
     setProgress(state);
   };
@@ -74,7 +79,7 @@ export function DirectorySettings({
     return api.onEvent((event) => {
       if (event.kind === 'migration') setProgress(event.progress);
     });
-  }, [api]);
+  }, [api, sharedUsage]);
   const active = !!progress && ['preparing', 'copying', 'verifying'].includes(progress.state);
   const pending = progress?.state === 'pending' || !!info?.pending;
   useEffect(() => {
@@ -116,9 +121,9 @@ export function DirectorySettings({
       setProgress({
         state: 'preparing',
         copied: 0,
-        total: info?.bytes || 0,
+        total: bytes || 0,
         files: 0,
-        totalFiles: info?.files || 0,
+        totalFiles: files || 0,
         message: '正在准备迁移，原目录保留。',
         target: check.path,
       });
@@ -178,7 +183,7 @@ export function DirectorySettings({
           <input ref={currentDirectory} readOnly value={info?.path || '读取中…'} />
         </Field>
         <p className="note">
-          当前占用 {info ? storageSize(info.bytes) : '读取中…'}
+          当前占用 {bytes === undefined ? '读取中…' : storageSize(bytes)}
           。配置、历史、完整日志、产物、临时文件和备份全部随目录迁移。
         </p>
         <Button variant="link" size="compact" onClick={() => void api.openDataDir()}>

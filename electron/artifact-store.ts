@@ -578,7 +578,7 @@ export class ArtifactStore {
     const plan = this.preview('policy');
     if (plan.files) await this.apply(plan.token, true);
   }
-  usage(): DataUsage {
+  async usage(): Promise<DataUsage> {
     const value: DataUsage = {
       database: 0,
       logs: 0,
@@ -590,18 +590,20 @@ export class ArtifactStore {
       runtime: 0,
       installerBackups: 0,
       total: 0,
+      fileCount: 0,
       legacy: { pending: false, bytes: 0, successBytes: 0, warnings: [] },
     };
-    this.tasks();
+    const tasks = this.tasks();
     if (this.unreadable.size)
       value.legacy.warnings.push(
         '任务元数据无法读取，相关产物已保留：' + [...this.unreadable].join('、'),
       );
     const known = new Set(this.objects().map((o) => o.path));
-    const walk = (dir: string) => {
+    let fileCount = 0;
+    const walk = async (dir: string) => {
       let names: string[];
       try {
-        names = fs.readdirSync(dir);
+        names = await fs.promises.readdir(dir);
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
         throw error;
@@ -610,7 +612,7 @@ export class ArtifactStore {
         const file = path.join(dir, name);
         let stat: fs.Stats;
         try {
-          stat = fs.lstatSync(file);
+          stat = await fs.promises.lstat(file);
         } catch (error) {
           if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue;
           throw error;
@@ -622,10 +624,11 @@ export class ArtifactStore {
           continue;
         }
         if (stat.isDirectory()) {
-          walk(file);
+          await walk(file);
           continue;
         }
         if (!stat.isFile()) continue;
+        fileCount++;
         const relative = path.relative(this.dir, file),
           top = relative.split(path.sep)[0];
         const key =
@@ -654,9 +657,9 @@ export class ArtifactStore {
         }
       }
     };
-    walk(this.dir);
-    const tasks = this.tasks(),
-      reviewed = !!this.sql()
+    await walk(this.dir);
+    value.fileCount = fileCount;
+    const reviewed = !!this.sql()
         .prepare("SELECT value FROM app_meta WHERE key='legacy-reviewed'")
         .get();
     for (const o of this.objects().filter((o) => o.legacy && !o.approved)) {

@@ -287,7 +287,7 @@ export interface DesktopAPI {
   previewHistoryRetention(policy: import('./features').HistoryRetentionPolicy): Promise<import('./features').HistoryRetentionPreview>;
   applyHistoryRetention(token: string, confirmed: boolean): Promise<void>;
   snapshotAvailability(taskId: string): Promise<SnapshotAvailability>;
-  directoryInfo(): Promise<DirectoryInfo>;
+  directoryInfo(includeUsage?: boolean): Promise<DirectoryInfo>;
   inspectDirectory(path: string): Promise<DirectoryCheck>;
   migrateDirectory(path: string): Promise<MigrationProgress>;
   cancelMigration(): Promise<void>;

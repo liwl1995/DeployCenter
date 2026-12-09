@@ -121,6 +121,7 @@ export type DataUsage = {
   runtime?: number;
   installerBackups?: number;
   total: number;
+  fileCount?: number;
   legacy: { pending: boolean; bytes: number; successBytes: number; warnings: string[] };
 };
 export type CleanupResult = {

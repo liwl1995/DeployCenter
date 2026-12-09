@@ -11,6 +11,7 @@ import { SettingsGroup } from './SettingsGroup';
 import { staleLockMinutesRange } from './defaults';
 import type { Database } from './model';
 import type { DesktopAPI } from './platform';
+import type { DataUsage } from './features';
 import { pruneHistory } from './records';
 import { Demo, Field, Switch } from './ui';
 import { WorkspaceTabs } from './WorkspaceLayout';
@@ -72,6 +73,8 @@ export function SettingsWorkspace({
   const [preferenceError, setPreferenceError] = useState('');
   const [changelogOpen, setChangelogOpen] = useState(false);
   const [lockMinutesDraft, setLockMinutesDraft] = useState<string>();
+  const [visited, setVisited] = useState(() => new Set<SettingsSection>([section]));
+  const [dataUsage, setDataUsage] = useState<DataUsage | null>(null);
   useEffect(() => {
     if (!desktop) return;
     let current = true;
@@ -334,13 +337,14 @@ export function SettingsWorkspace({
       id: 'data',
       label: settingsLabels.data,
       description: '查看占用、管理数据位置及保留规则。清理与迁移均需明确确认。',
-      content: desktop ? (
+      content: desktop ? (section === 'data' || visited.has('data')) && (
         <div className="settings-sections">
           <DataSettings
             section="usage"
             usageRef={usageRef}
             api={desktop}
             policy={db.settings.artifactPolicy}
+            onUsage={setDataUsage}
             onPolicy={(policy) =>
               setDb((old) => ({
                 ...old,
@@ -352,6 +356,7 @@ export function SettingsWorkspace({
             api={desktop}
             beforeMigrate={() => desktop.save(db)}
             blocked={migrationBlock}
+            usage={dataUsage}
             onManage={scrollToUsage}
           />
           <DataSettings
@@ -379,7 +384,7 @@ export function SettingsWorkspace({
       id: 'about',
       label: settingsLabels.about,
       notification: updateAvailable ? '有可用的软件更新' : undefined,
-      content: (
+      content: (section === 'about' || visited.has('about')) && (
         <div className="settings-sections">
           <AppUpdateSettings api={desktop} version={version} active={busy} actions={<>
             {desktop && <>
@@ -414,7 +419,10 @@ export function SettingsWorkspace({
       value={section}
       onChange={(id) => {
         const next = sections.find((entry) => entry.id === id);
-        if (next) onSection(next.id);
+        if (next) {
+          setVisited((old) => old.has(next.id) ? old : new Set([...old, next.id]));
+          onSection(next.id);
+        }
       }}
       navigationTarget="settings-directory"
       sections={sections}

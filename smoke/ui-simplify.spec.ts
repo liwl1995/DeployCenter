@@ -2180,6 +2180,48 @@ test('历史与构建环境单行布局在三个尺寸和两种主题下紧凑�
   await boundaries();
 });
 
+test('进入设置通用页不扫描数据，数据页首次打开时只统计一次', async () => {
+  const page = await app.firstWindow();
+  await app.evaluate(({ ipcMain }, dataPath) => {
+    const calls: Array<[string, unknown?]> = [];
+    (globalThis as typeof globalThis & { dataSettingsCalls?: typeof calls }).dataSettingsCalls = calls;
+    ipcMain.removeHandler('deploy:data-usage');
+    ipcMain.handle('deploy:data-usage', () => {
+      calls.push(['usage']);
+      return {
+        database: 2048, logs: 0, artifacts: 0, temporary: 0, backups: 0, other: 0,
+        total: 2048, fileCount: 1, legacy: { pending: false, bytes: 0, successBytes: 0, warnings: [] },
+      };
+    });
+    ipcMain.removeHandler('deploy:data-directory');
+    ipcMain.handle('deploy:data-directory', (_event, includeUsage) => {
+      calls.push(['directory', includeUsage]);
+      return { path: dataPath, bytes: 0, files: 0 };
+    });
+  }, dir);
+  const calls = () => app.evaluate(() =>
+    (globalThis as typeof globalThis & { dataSettingsCalls?: Array<[string, unknown?]> }).dataSettingsCalls,
+  );
+  const settings = page.getByRole('button', { name: '设置', exact: true });
+  const general = page.getByRole('tab', { name: '通用', exact: true });
+  const data = page.getByRole('tab', { name: '数据与备份', exact: true });
+  await settings.click();
+  await expect(general).toHaveAttribute('aria-selected', 'true');
+  expect(await calls()).toEqual([]);
+  await data.click();
+  await expect(page.getByText(/当前占用 2\.0 KB/)).toBeVisible();
+  expect(await calls()).toEqual([['usage'], ['directory', false]]);
+  await general.click();
+  await data.click();
+  await expect(page.getByText(/当前占用 2\.0 KB/)).toBeVisible();
+  expect(await calls()).toHaveLength(2);
+  await general.click();
+  await page.getByRole('button', { name: '返回应用', exact: true }).click();
+  await settings.click();
+  await expect(general).toHaveAttribute('aria-selected', 'true');
+  expect(await calls()).toHaveLength(2);
+});
+
 test('设置外观支持两种主题、跟随系统和重新启动后的偏好恢复', async () => {
   test.setTimeout(120_000);
   const page = await app.firstWindow();

@@ -330,7 +330,7 @@ describe('1.2.0 临时文件和 1.1.0 升级', () => {
     f.store = new Storage(f.dir, crypto, () => now);
     fixtures[fixtures.length - 1].store = f.store;
     await f.store.maintainStartup();
-    const u = f.store.artifacts.usage();
+    const u = await f.store.artifacts.usage();
     expect(u.legacy.pending).toBe(true);
     expect(u.legacy.successBytes).toBe(2);
     expect(u.legacy.warnings.join()).toContain('元数据缺失');
@@ -351,7 +351,7 @@ describe('1.2.0 临时文件和 1.1.0 升级', () => {
     await f.store.artifacts.automatic();
     expect(fs.existsSync(badFile)).toBe(false);
     expect(fs.existsSync(intFile)).toBe(true);
-    const usage = f.store.artifacts.usage();
+    const usage = await f.store.artifacts.usage();
     expect(usage.total).toBe(
       usage.database + usage.logs + usage.artifacts + usage.temporary + usage.backups + usage.other,
     );
@@ -411,7 +411,7 @@ it('旧任务 JSON 损坏时保留原字符串、全部可能共享产物及相�
   expect(fs.existsSync(temp)).toBe(true);
   expect(store.hasUnreadableTasks()).toBe(true);
   expect(store.summaries()[0].uncertain).toBe(true);
-  expect(store.artifacts.usage().legacy.warnings.join()).toContain('元数据无法读取');
+  expect((await store.artifacts.usage()).legacy.warnings.join()).toContain('元数据无法读取');
   const plan = store.artifacts.preview('artifacts');
   expect(plan.files).toBe(0);
   await expect(store.artifacts.apply(plan.token, true)).rejects.toThrow('无法读取');
@@ -465,7 +465,7 @@ it('更新包、运行缓存和升级安装备份分别统计且计入总占用'
     await fsp.mkdir(path.join(f.dir, dir), { recursive: true });
     await fsp.writeFile(path.join(f.dir, dir, 'fixture'), Buffer.alloc(size));
   }
-  const usage = f.store.artifacts.usage();
+  const usage = await f.store.artifacts.usage();
   expect(usage.updates).toBe(11);
   expect(usage.runtime).toBe(13);
   expect(usage.installerBackups).toBe(17);

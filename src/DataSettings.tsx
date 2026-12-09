@@ -21,6 +21,7 @@ export function DataSettings({
   usageRef,
   policy,
   onPolicy,
+  onUsage,
 }: {
   api: DesktopAPI;
   section?: 'all' | 'usage' | 'retention';
@@ -28,6 +29,7 @@ export function DataSettings({
   usageRef?: Ref<HTMLDListElement>;
   policy?: ArtifactPolicy;
   onPolicy: (policy: ArtifactPolicy) => void;
+  onUsage?: (usage: DataUsage) => void;
 }) {
   const [usage, setUsage] = useState<DataUsage>();
   const [value, setValue] = useState({ ...defaults, ...policy });
@@ -35,7 +37,11 @@ export function DataSettings({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [result, setResult] = useState('');
-  const refresh = async () => setUsage(await api.dataUsage());
+  const refresh = async () => {
+    const value = await api.dataUsage();
+    setUsage(value);
+    onUsage?.(value);
+  };
   useEffect(() => {
     if (section !== 'retention') void refresh().catch((e) => setError(String(e)));
   }, [api, section]);

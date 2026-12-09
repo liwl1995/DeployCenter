@@ -977,7 +977,7 @@ async function boot() {
       encryptionAvailable: await safeStorage.isAsyncEncryptionAvailable(),
       pendingTrust: controller.trust.current(),
       dataNotice,
-      dataUsage: storage.artifacts.usage(),
+      dataUsage: await storage.artifacts.usage(),
       taskIssues: storage.taskIssues,
       dataLocation: directories.state(),
       darkTheme: nativeTheme.shouldUseDarkColors,
@@ -1843,7 +1843,7 @@ async function boot() {
       storage.applyHistoryRetention(text(value, 100), z.boolean().parse(confirmed));
       emit({ kind: 'database', database: storage.database() });
     });
-    handle('data-directory', () => directories.info());
+    handle('data-directory', (includeUsage) => directories.info(z.boolean().optional().parse(includeUsage)));
     handle('inspect-directory', (value) => directories.inspect(migrationDestination(text(value))));
     handle('migration-state', () => directories.progress);
     let migrationCancelled = false;

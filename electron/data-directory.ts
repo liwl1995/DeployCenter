@@ -313,8 +313,9 @@ export class DataDirectory {
     fs.writeFileSync(path.join(directory, ownerFile), ownerText, { encoding: 'utf8', mode: 0o600 });
     this.writeIni();
   }
-  async info(): Promise<DirectoryInfo> {
-    const entries = await inventory(this.pointer.active, false, this.managedLayout);
+  async info(includeUsage = true): Promise<DirectoryInfo> {
+    // 设置页从占用统计取得容量，目录信息只读取当前路径和迁移状态。
+    const entries = includeUsage ? await inventory(this.pointer.active, false, this.managedLayout) : [];
     return {
       path: this.pointer.active,
       bytes: entries.reduce((n, e) => n + e.size, 0),
