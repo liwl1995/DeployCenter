@@ -312,7 +312,7 @@ export function DockerComposeEditor({ name, files, read, locked, draft, onClose,
   };
   const edited = yaml !== initialYaml;
   return (
-    <Modal title={'Compose 配置 · ' + name} wide onClose={onClose} footer={<>
+    <Modal title={'Compose 配置 · ' + name} wide size="detail" onClose={onClose} footer={<>
       <Button variant="neutral" onClick={onClose}>关闭</Button>
       <Button variant="neutral" onClick={() => void validate()} disabled={(!revision && !canValidateGroup) || pending}>校验配置</Button>
       {!locked && !manifestOnly && <Button variant={edited ? 'default' : 'neutral'} onClick={() => onSave(value)} disabled={!edited || !yaml.trim() || !revision || pending}>保存配置</Button>}

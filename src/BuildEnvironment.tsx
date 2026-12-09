@@ -102,6 +102,7 @@ export function BuildEnvironment({
   };
   return (
     <>
+      <div className="service-workspace-scroll">
       <WorkspaceTabs
         label="构建环境分类"
         sections={[
@@ -156,9 +157,10 @@ export function BuildEnvironment({
           {error}
         </p>
       )}
-      <p className="note">
-        JAVA_HOME 和 PATH 仅作用于本次构建，不修改系统环境；版本检测不会执行项目构建。
-      </p>
+      </div>
+      <footer className="deployment-footer">
+        <p className="note">JAVA_HOME 和 PATH 仅作用于本次构建，不修改系统环境；版本检测不会执行项目构建。</p>
+      </footer>
     </>
   );
 }

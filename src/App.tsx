@@ -50,7 +50,7 @@ import { copyText } from './clipboard';
 import { createTask, startTask, tick, cancelTask, requestFailure } from './engine';
 import { recordTask, pruneHistory, canRollback as rollbackAllowed, historyLogs } from './records';
 import { CredentialSession } from './credentials';
-import { Badge, Card, Field, Modal, Demo, download, hasOpenModal } from './ui';
+import { Badge, Card, Field, Modal, Demo, PathInput, download, hasOpenModal } from './ui';
 import { ServiceForm, ServerForm, TargetForm } from './forms';
 import { IconPicker } from './IconPicker';
 import { EntityIcon as EntityIconView, type EntityIconKind } from './entity-icons';
@@ -260,6 +260,7 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
   }, [page, refreshSchedules]);
   const [deployNote, setDeployNote] = useState<string>();
   const [dialog, setDialog] = useState<Dialog>(null);
+  const [jdkPath, setJdkPath] = useState('');
   const [iconPicker, setIconPicker] = useState<{ kind: EntityIconKind; id: string } | null>(null);
   const iconPickerEntity = iconPicker
     ? iconPicker.kind === 'service'
@@ -297,6 +298,7 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
   const [serverChecks, setServerChecks] = useState<
     Record<string, { ok: boolean; time: string; identity: string }>
   >({});
+  const [checkingServer, setCheckingServer] = useState('');
   const [unfinished, setUnfinished] = useState(boot?.unfinished || []);
   const [observations, setObservations] = useState<
     { targetId: string; label: string; sessionId: string; active: boolean }[]
@@ -1036,6 +1038,23 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
       />
     </div>
   );
+  async function checkServer(server: Server, credential?: string) {
+    setCheckingServer(server.id);
+    let ok = false;
+    try {
+      await desktop!.testConnection(server.id, credential);
+      ok = true;
+      if (credential && server.credentialMode === 'windows') markCredentialSaved(server.id);
+      notify('success', '连接验证通过');
+    } catch (reason) {
+      notify('error', '连接验证失败', String(reason));
+    } finally {
+      setServerChecks((old) => ({ ...old, [server.id]: {
+        ok, time: new Date().toISOString(), identity: serverIdentity(server),
+      } }));
+      setCheckingServer('');
+    }
+  }
   const serverActions = (s: Server) => (
     <div className="entity-actions">
       <Button
@@ -1048,13 +1067,17 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
       </Button>
       <Button
         variant="default" size="compact"
+        disabled={!!checkingServer}
         onClick={() =>
           fixture
             ? notify('info', '原型模式', '正式版将展示主机指纹及认证结果。')
-            : setNativeDialog({ title: '测试连接 · ' + s.name, server: s })
+            : s.auth === 'alias' || (s.credentialMode === 'windows' && saved.includes(s.id) &&
+                !(serverChecks[s.id]?.identity === serverIdentity(s) && !serverChecks[s.id].ok))
+              ? void checkServer(s)
+              : setNativeDialog({ title: '测试连接 · ' + s.name, server: s })
         }
       >
-        测试连接
+        {checkingServer === s.id ? '正在验证…' : '测试连接'}
       </Button>
       <MoreMenu
         label={'更多服务器' + s.name + '操作'}
@@ -1426,7 +1449,7 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
             : page === 'schedules' ? <Button size="compact" onClick={() => { setServiceTab('deploy'); setPage('deploy'); }}>选择发布目标</Button> : undefined}
           />
         )}
-        <main ref={mainRef} className={page === 'task' || page === 'images' ? 'main-task' : page === 'deploy' || page === 'release-manifest' ? 'main-service' : 'main-page'}>
+        <main ref={mainRef} className={page === 'task' || page === 'images' ? 'main-task' : page === 'deploy' || page === 'release-manifest' || page === 'tools' ? 'main-service' : 'main-page'}>
           {!!taskIssues.length && (
             <div className="warning" role="alert">
               <strong>有任务元数据无法读取，原始数据与相关文件已保留</strong>
@@ -1848,7 +1871,7 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
               onChangeMaven={setDb}
               onNotify={notify}
               onCopy={(value) => void copy(value)}
-              onAdd={() => setDialog({ kind: 'jdk' })}
+              onAdd={() => { setJdkPath(''); setDialog({ kind: 'jdk' }); }}
               onDelete={(name) => setDialog({ kind: 'delete', entity: 'jdk', id: name })}
               deletionReason={(name) => entityRemovalReason('jdk', name)}
               onScan={desktop ? () =>
@@ -2135,8 +2158,9 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
         />
       )}
       {dialog?.kind === 'service' && (
-        <Modal title="服务与构建配置" onClose={() => setDialog(null)} wide>
+        <Modal title="服务与构建配置" onClose={() => setDialog(null)} wide size="form">
           <ServiceForm
+            inDialog
             initial={dialog.value}
             db={db}
             onClose={() => setDialog(null)}
@@ -2165,10 +2189,11 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
         </Modal>
       )}
       {dialog?.kind === 'server' && (
-        <Modal title="服务器配置" onClose={() => setDialog(null)} wide>
+        <Modal title="服务器配置" onClose={() => setDialog(null)} wide size="form">
           <ServerForm
             initial={dialog.value}
             db={db}
+            saved={saved}
             encryptionAvailable={boot?.encryptionAvailable}
             onTestResult={(server, result) =>
               setServerChecks((old) => ({
@@ -2186,7 +2211,7 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
         </Modal>
       )}
       {dialog?.kind === 'target' && (
-        <Modal title="部署目标配置" onClose={() => setDialog(null)} wide>
+        <Modal title="部署目标配置" onClose={() => setDialog(null)} wide size="form">
           <TargetForm
             initialTab={dialog.initialTab}
             initial={dialog.value}
@@ -2202,7 +2227,7 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
         </Modal>
       )}
       {dialog?.kind === 'picker' && (
-        <Modal title="选择服务" onClose={() => setDialog(null)}>
+        <Modal title="选择服务" onClose={() => setDialog(null)} size="picker">
           <ServicePicker
             db={db}
             onChoose={(id) => {
@@ -2380,8 +2405,8 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
             onSubmit={(e) => {
               e.preventDefault();
               const values = new FormData(e.currentTarget);
-              const name = String(values.get('name')).trim(),
-                path = String(values.get('path')).trim();
+              const name = String(values.get('name')).trim(), path = jdkPath.trim();
+              if (!name || !path) return;
               if (db.jdks.some((j) => j.name === name)) {
                 notify('warning', 'JDK 名称已存在');
                 return;
@@ -2394,7 +2419,8 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
               <input required name="name" placeholder="JDK 11" />
             </Field>
             <Field label="JDK 安装目录">
-              <input required name="path" placeholder="E:\dev\jdk\jdk11" />
+              <PathInput label="JDK 安装目录" kind="directory" required value={jdkPath} onChange={setJdkPath}
+                onError={(reason) => notify('error', '无法浏览 JDK 安装目录', String(reason))} />
             </Field>
             <p className="note">
               {fixture
@@ -2417,7 +2443,7 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
         }} />
       )}
       {nativeDialog && (
-        <Modal title={nativeDialog.title} wide onClose={() => {
+        <Modal title={nativeDialog.title} wide size={nativeDialog.diagnostic ? 'detail' : undefined} onClose={() => {
           if (nativeDialog.logSession) void desktop?.stopLogs(nativeDialog.logSession).catch(() => {});
           setNativeDialog(null);
         }}>
@@ -2498,28 +2524,8 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
                   setNativeDialog({ title: '检查陈旧任务锁', lock });
                 } else if (nativeDialog.server) {
                   const server = nativeDialog.server;
-                  try {
-                    const content = await desktop!.testConnection(server.id, values[server.id]);
-                    setServerChecks((old) => ({
-                      ...old,
-                      [server.id]: {
-                        ok: true,
-                        time: new Date().toISOString(),
-                        identity: serverIdentity(server),
-                      },
-                    }));
-                    setNativeDialog({ title: '连接结果', content });
-                  } catch (e) {
-                    setServerChecks((old) => ({
-                      ...old,
-                      [server.id]: {
-                        ok: false,
-                        time: new Date().toISOString(),
-                        identity: serverIdentity(server),
-                      },
-                    }));
-                    throw e;
-                  }
+                  setNativeDialog(null);
+                  await checkServer(server, values[server.id]);
                 } else {
                   const recovered = await desktop!.recover(nativeDialog.recover!.id, values);
                   setTask(recovered);

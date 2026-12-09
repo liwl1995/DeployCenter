@@ -254,6 +254,7 @@ export function Modal({
   onClose,
   wide = false,
   closeDisabled = false,
+  size,
 }: {
   title: string;
   children: ReactNode;
@@ -262,6 +263,7 @@ export function Modal({
   onClose: () => void;
   wide?: boolean;
   closeDisabled?: boolean;
+  size?: 'picker' | 'form' | 'detail';
 }) {
   const id = useId();
   const ref = useRef<HTMLDivElement>(null);
@@ -294,7 +296,7 @@ export function Modal({
       }
       const firstInGroup = new Set<string>();
       return nodes.filter((e) => {
-        if (e.closest('[hidden]')) return false;
+        if (e.closest('[hidden]') || e.matches('.entity-select-trigger')) return false;
         if (e instanceof HTMLInputElement && e.type === 'radio') {
           if (checkedGroups.has(e.name)) return e.checked;
           if (firstInGroup.has(e.name)) return false;
@@ -321,6 +323,7 @@ export function Modal({
     const key = (e: KeyboardEvent) => {
       if (!isTopModal(panel)) return;
       if (e.key === 'Escape') {
+        if (globalThis.CSS?.supports?.('selector(:open)') && panel.querySelector('.entity-select:open')) return;
         e.preventDefault();
         if (!cannotClose.current) close.current();
       }
@@ -349,7 +352,7 @@ export function Modal({
   return (
     <div className="overlay">
       <div
-        className={'modal ' + (wide ? 'modal-wide' : '')}
+        className={['modal', wide && 'modal-wide', size && 'modal-size-' + size].filter(Boolean).join(' ')}
         role="dialog"
         aria-modal="true"
         aria-labelledby={id}
@@ -470,6 +473,8 @@ export function PathInput({
   label,
   id,
   browseOnly = false,
+  defaultPath,
+  onPick,
   onError,
 }: {
   id?: string;
@@ -480,6 +485,8 @@ export function PathInput({
   required?: boolean;
   disabled?: boolean;
   browseOnly?: boolean;
+  defaultPath?: string;
+  onPick?: (path: string) => void;
   onError?: (error: unknown) => void;
 }) {
   return (
@@ -498,13 +505,13 @@ export function PathInput({
       />
       {desktop && (
         <Button
-          aria-label={browseOnly && label ? '浏览… ' + label : undefined}
+          aria-label={label ? '浏览… ' + label : undefined}
           type="button"
           variant="neutral" size="compact"
           disabled={disabled}
           onClick={() =>
-            void desktop!.choose(kind).then((path) => {
-              if (path) onChange(path);
+            void desktop!.choose(kind, defaultPath).then((path) => {
+              if (path) (onPick ?? onChange)(path);
             }).catch((error) => onError ? onError(error) : console.error(error))
           }
         >

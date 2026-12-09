@@ -453,6 +453,120 @@ test('界面收尾统一各主页面标题、卡片间距和正式环境标记',
   await expect(iconList).toBeHidden();
 });
 
+test('弹窗固定底栏、路径浏览、服务器提醒和带图标下拉', async ({}, info) => {
+  const page = await app.firstWindow();
+  await size(1000, 650);
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  const dialog = (name: string) => page.getByRole('dialog', { name, exact: true });
+  await app.evaluate(({ ipcMain, dialog }, root) => {
+    ipcMain.removeHandler('deploy:test-draft');
+    ipcMain.handle('deploy:test-draft', () => ({ ok: true, output: '夹具详情不应显示', time: new Date().toISOString() }));
+    ipcMain.removeHandler('deploy:test-connection');
+    ipcMain.handle('deploy:test-connection', () => { throw new Error('测试夹具无法连接'); });
+    dialog.showOpenDialog = async (parentOrOptions, requested?: Electron.OpenDialogOptions) => {
+      const options = requested ?? parentOrOptions as Electron.OpenDialogOptions;
+      const directory = options.properties?.includes('openDirectory');
+      const name = directory ? (options.defaultPath === root ? 'module' : 'jdk') : 'ssh-config';
+      return { canceled: false, filePaths: [root + '\\' + name] };
+    };
+  }, dir);
+
+  await button('搜索服务').click();
+  const picker = dialog('选择服务');
+  const search = picker.getByRole('textbox', { name: '搜索服务' });
+  const searchBox = await search.boundingBox();
+  const pickerBox = await picker.boundingBox();
+  await search.fill('找不到该服务');
+  await expect(picker.getByRole('status')).toContainText('没有匹配的服务');
+  expect(await search.boundingBox()).toEqual(searchBox);
+  expect(await picker.boundingBox()).toEqual(pickerBox);
+  await page.keyboard.press('Escape');
+
+  await button('服务器').click();
+  await button('测试连接').first().click();
+  await expect(page.locator('.toast')).toContainText('测试夹具无法连接');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await page.getByRole('button', { name: /^编辑服务器/ }).first().click();
+  const server = dialog('服务器配置');
+  const serverVerify = server.getByRole('button', { name: '验证', exact: true });
+  const serverBox = await server.boundingBox();
+  await serverVerify.click();
+  await expect(page.locator('.toast')).toContainText('连接验证通过');
+  await expect(server.getByText('夹具详情不应显示')).toHaveCount(0);
+  await server.getByRole('button', { name: '浏览… SSH 配置文件（可选）', exact: true }).click();
+  await expect(server.getByLabel('SSH 配置文件（可选）', { exact: true })).toHaveValue(dir + '\\ssh-config');
+  await server.getByLabel('认证方式', { exact: true }).selectOption('key');
+  expect(await server.boundingBox()).toEqual(serverBox);
+  const serverFooter = server.locator('.modal-actions');
+  const footerBox = await serverFooter.boundingBox();
+  const scrolled = await server.locator('.modal-form-scroll').evaluate((element) => {
+    element.scrollTop = element.scrollHeight;
+    return element.scrollTop;
+  });
+  expect(scrolled).toBeGreaterThan(0);
+  expect(await serverFooter.boundingBox()).toEqual(footerBox);
+  await server.getByRole('button', { name: '取消', exact: true }).click();
+
+  await button('服务管理').click();
+  await page.getByRole('button', { name: /更换服务.*图标/ }).first().click();
+  const iconGrid = page.getByRole('group', { name: '图标列表' });
+  const customIcon = iconGrid.getByRole('button').nth(1);
+  const svgClass = await customIcon.locator('svg').first().getAttribute('class');
+  await customIcon.click();
+  await page.keyboard.press('Escape');
+  await page.locator('.entity-list').getByRole('button', { name: '编辑', exact: true }).first().click();
+  const service = dialog('服务与构建配置');
+  await service.getByRole('button', { name: '浏览… 构建工作目录' }).click();
+  await expect(service.getByLabel('构建工作目录', { exact: true })).toHaveValue('module');
+  await service.getByRole('button', { name: '浏览… 产物目录' }).click();
+  await expect(service.getByLabel('产物目录', { exact: true })).toHaveValue('module');
+  await service.getByRole('button', { name: '取消', exact: true }).click();
+
+  await page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: '部署目标', exact: true }).click();
+  const filter = page.getByRole('combobox', { name: '筛选服务' });
+  await expect(filter).toHaveCSS('appearance', 'base-select');
+  await expect(filter.locator('.entity-select-trigger svg')).toHaveAttribute('class', svgClass!);
+  await button('添加部署目标').click();
+  const target = dialog('部署目标配置');
+  const choose = target.getByRole('combobox', { name: '关联服务', exact: true });
+  await choose.press('Space');
+  await expect.poll(() => choose.evaluate((element) => element.matches(':open'))).toBe(true);
+  await expect(choose.locator('option').first().locator('svg')).toBeVisible();
+  await page.screenshot({ path: info.outputPath('带图标的下拉.png') });
+  await page.keyboard.press('Escape');
+  await expect.poll(() => choose.evaluate((element) => element.matches(':open'))).toBe(false);
+  await expect(target).toBeVisible();
+  await choose.press('Space');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await expect(choose).toHaveValue('workspace-smoke-1');
+
+  const footer = target.locator('.modal-actions');
+  const box = await footer.boundingBox();
+  await target.getByRole('button', { name: '下一步' }).click();
+  await expect(target.getByRole('tab', { name: '运行方式' })).toHaveAttribute('aria-selected', 'true');
+  expect(await footer.boundingBox()).toEqual(box);
+  await target.getByRole('button', { name: '上一步' }).click();
+  expect(await footer.boundingBox()).toEqual(box);
+
+  await size(900, 600);
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.setZoomFactor(1.5));
+  await expect.poll(() => page.evaluate(() => window.devicePixelRatio)).toBeCloseTo(1.5);
+  await expect(target.getByRole('button', { name: '下一步' })).toBeInViewport({ ratio: 1 });
+  await target.getByRole('button', { name: '取消', exact: true }).click();
+  await button('构建环境').click();
+  const note = page.getByRole('main').locator('footer').getByText(/JAVA_HOME 和 PATH/);
+  const noteBox = await note.boundingBox();
+  await button('添加 JDK').click();
+  const jdk = dialog('添加 JDK');
+  await jdk.getByRole('button', { name: '浏览… JDK 安装目录' }).click();
+  await expect(jdk.getByLabel('JDK 安装目录', { exact: true })).toHaveValue(dir + '\\jdk');
+  await page.keyboard.press('Escape');
+  await page.getByRole('tab', { name: 'Maven 管理' }).press('Enter');
+  expect(await note.boundingBox()).toEqual(noteBox);
+  await boundaries();
+});
+
 test('历史默认优先记录，筛选弹层支持应用取消与日期嵌套弹窗', async () => {
   const page = await app.firstWindow();
   const config = (await page.evaluate(() => window.deployCenter!.load())).database;

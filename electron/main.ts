@@ -1140,14 +1140,17 @@ async function boot() {
       if (!task) throw new Error('任务记录不存在');
       return task;
     });
-    handle('choose', async (value) => {
-      const kind = z.enum(['directory', 'jar', 'key', 'maven', 'dockerfile', 'image-archive']).parse(value);
+    handle('choose', async (value, initial) => {
+      const kind = z.enum(['directory', 'jar', 'key', 'ssh-config', 'maven', 'dockerfile', 'image-archive']).parse(value);
+      const initialPath = z.string().max(32760).optional().parse(initial);
+      const defaultPath = initialPath && path.isAbsolute(initialPath) ? initialPath : undefined;
       const result = await dialog.showOpenDialog(
         win!,
         kind === 'directory'
-          ? { properties: ['openDirectory'] }
+          ? { properties: ['openDirectory'], defaultPath }
           : {
               properties: ['openFile'],
+              defaultPath,
               filters:
                 kind === 'jar'
                   ? [{ name: 'Java JAR', extensions: ['jar'] }]
@@ -1155,7 +1158,7 @@ async function boot() {
                     ? [{ name: 'Maven', extensions: ['cmd', 'bat', 'exe'] }]
                     : kind === 'image-archive'
                       ? [{ name: 'Docker 镜像包', extensions: ['tar', 'gz'] }]
-                      : [{ name: kind === 'dockerfile' ? 'Dockerfile' : 'SSH 私钥', extensions: ['*'] }],
+                      : [{ name: kind === 'dockerfile' ? 'Dockerfile' : kind === 'ssh-config' ? 'SSH 配置文件' : 'SSH 私钥', extensions: ['*'] }],
             },
       );
       if (result.canceled) return null;
@@ -1597,6 +1600,7 @@ async function boot() {
         pins: storage.pins(),
         trust: (request, key) => controller.trust.request(request, key),
       });
+      const redactor = new MemoryCredentials({ active: credential || '' });
       try {
         await transport.connect();
         const resolved = server.auth === 'alias' ? await resolveAlias(server.id) : undefined;
@@ -1609,8 +1613,11 @@ async function boot() {
         if (server.credentialMode === 'windows' && secret)
           await storage.saveCredential(server.id, secret);
         return output;
+      } catch (error) {
+        throw new Error(redactor.redact(String(error)));
       } finally {
         transport.close();
+        redactor.clear();
       }
     });
     handle('export-config', async () => {

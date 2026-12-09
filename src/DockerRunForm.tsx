@@ -95,7 +95,7 @@ export function DockerRunForm({ snapshot, seed, onClose, onPreview }: {
     <Button type="button" variant="ghost" size="icon-compact" aria-label={'移除' + label + ' ' + (index + 1)} onClick={() => remove(key, index)}><X size={15} /></Button>
   );
   return (
-    <Modal title="运行容器" wide onClose={onClose} footer={<>
+    <Modal title="运行容器" wide size="form" onClose={onClose} footer={<>
       <Button variant="neutral" onClick={onClose}>取消</Button>
       <Button type="submit" form={formId} disabled={importing || !images.length || !availableNetworks.length}>预览配置</Button>
     </>}>

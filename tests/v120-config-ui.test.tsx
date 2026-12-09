@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, within, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { DesktopAPI } from '../src/platform';
+import { ToastContext } from '../src/Toast';
 const bridge = vi.hoisted(() => ({
   sshAliases: vi.fn(),
   testDraft: vi.fn(),
@@ -9,6 +10,7 @@ const bridge = vi.hoisted(() => ({
   checkTool: vi.fn(),
   detectMavens: vi.fn(),
   toolInfo: vi.fn(),
+  choose: vi.fn(),
 }));
 vi.mock('../src/platform', async (original) => ({
   ...(await original<typeof import('../src/platform')>()),
@@ -84,23 +86,70 @@ it('服务器表单显示别名候选且标签关联输入；草稿测试不保�
     db = seed(),
     save = vi.fn(),
     tested = vi.fn(),
+    notify = vi.fn(),
     initial = { ...db.servers[0], auth: 'alias' as const };
   const { container } = render(
-    <ServerForm initial={initial} db={db} onSave={save} onClose={() => {}} onTestResult={tested} />,
+    <ToastContext.Provider value={notify}>
+      <ServerForm initial={initial} db={db} onSave={save} onClose={() => {}} onTestResult={tested} />
+    </ToastContext.Provider>,
   );
   await waitFor(() => expect(container.querySelectorAll('datalist option')).toHaveLength(2));
   expect(screen.getByLabelText('SSH 别名').tagName).toBe('INPUT');
   await user.selectOptions(screen.getByLabelText('认证方式'), 'password');
-  await user.click(screen.getByText('测试当前表单的连接（无需先保存）'));
-  await user.type(screen.getByLabelText('测试使用的密码'), 'not-for-storage');
-  await user.click(screen.getByRole('button', { name: '测试当前表单连接' }));
-  await screen.findByText('连接可用');
+  await user.type(screen.getByLabelText('IP 地址或域名'), '192.0.2.20');
+  await user.type(screen.getByLabelText('登录用户名'), 'fixture');
+  await user.click(screen.getByRole('button', { name: /^验证$/ }));
+  const prompt = within(screen.getByRole('dialog', { name: '验证服务器连接' }));
+  await user.type(prompt.getByLabelText(/密码$/), 'not-for-storage');
+  await user.click(prompt.getByRole('button', { name: /^验证$/ }));
+  await waitFor(() => expect(notify).toHaveBeenCalledWith('success', '连接验证通过'));
+  expect(screen.queryByText('连接可用')).toBeNull();
   expect(save).not.toHaveBeenCalled();
   expect(bridge.save).not.toHaveBeenCalled();
   expect(bridge.testDraft).toHaveBeenCalledOnce();
   expect(JSON.stringify(bridge.testDraft.mock.calls[0][0])).not.toContain('not-for-storage');
-  expect((screen.getByLabelText('测试使用的密码') as HTMLInputElement).value).toBe('');
+  expect(screen.queryByRole('dialog', { name: '验证服务器连接' })).toBeNull();
   expect(tested).toHaveBeenCalledOnce();
+});
+it('SSH 私钥验证先复用已保存口令，失败后可单独输入本次口令', async () => {
+  const user = userEvent.setup();
+  const db = seed();
+  const server = { ...db.servers[0], auth: 'key' as const, credentialMode: 'windows' as const,
+    host: '192.0.2.20', user: 'fixture', keyPath: 'E:\\ssh\\fixture' };
+  db.servers = [server];
+  const notify = vi.fn();
+  bridge.testDraft.mockRejectedValueOnce(new Error('私钥口令错误'));
+  render(<ToastContext.Provider value={notify}>
+    <ServerForm initial={server} db={db} saved={[server.id]} onSave={() => {}} onClose={() => {}} />
+  </ToastContext.Provider>);
+  const verify = screen.getByRole('button', { name: /^验证$/ });
+  await user.click(verify);
+  await waitFor(() => expect(notify).toHaveBeenCalledWith('error', '连接验证失败', expect.stringContaining('私钥口令错误')));
+  expect(bridge.testDraft).toHaveBeenLastCalledWith(server, undefined);
+  await user.click(verify);
+  const prompt = within(screen.getByRole('dialog', { name: '验证服务器连接' }));
+  await user.type(prompt.getByLabelText(/私钥口令$/), 'only-this-check');
+  await user.click(prompt.getByRole('button', { name: /^验证$/ }));
+  await waitFor(() => expect(notify).toHaveBeenLastCalledWith('success', '连接验证通过'));
+  expect(bridge.testDraft).toHaveBeenLastCalledWith(server, 'only-this-check');
+  expect(bridge.save).not.toHaveBeenCalled();
+});
+it('本机构建路径浏览以项目根目录开始，保留项目相对路径和手动编辑', async () => {
+  const user = userEvent.setup();
+  const db = seed();
+  const root = 'E:\\projects\\project';
+  render(<ServiceForm initial={{ ...db.services[0], root }} db={db} onSave={() => {}} onClose={() => {}} onNotify={() => {}} />);
+  bridge.choose.mockResolvedValueOnce('e:\\Projects\\project\\module');
+  await user.click(screen.getByRole('button', { name: '浏览… 构建工作目录' }));
+  expect(bridge.choose).toHaveBeenLastCalledWith('directory', root);
+  expect((screen.getByLabelText('构建工作目录') as HTMLInputElement).value).toBe('module');
+  bridge.choose.mockResolvedValueOnce(null);
+  await user.click(screen.getByRole('button', { name: '浏览… 构建工作目录' }));
+  expect((screen.getByLabelText('构建工作目录') as HTMLInputElement).value).toBe('module');
+  const output = screen.getByLabelText('产物目录') as HTMLInputElement;
+  await user.clear(output);
+  await user.type(output, 'target-not-yet-created');
+  expect(screen.getByText(/本地 JAR · .*target-not-yet-created/)).toBeTruthy();
 });
 it('本机 Maven 按需检测，PATH 扫描后通过提示反馈并收录新路径', async () => {
   const seedDb = seed(), api = bridge as unknown as DesktopAPI, user = userEvent.setup();

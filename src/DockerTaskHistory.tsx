@@ -3,6 +3,8 @@ import { Button } from './design/ui/button';
 import type { DockerJob } from './docker-management';
 import { canCancelImageUpload, imageSize, type ImageJob } from './images';
 import { VirtualLogs } from './LogViewer';
+import { EntitySelect } from './EntitySelect';
+import type { Server } from './model';
 import type { DesktopAPI } from './platform';
 import { Badge, Modal } from './ui';
 import { imageErrorMessage, type ImageJobHistory } from './use-image-jobs';
@@ -40,7 +42,7 @@ function VolumeTransferProgress({ transfer, running }: { transfer: NonNullable<D
   </div>;
 }
 
-export function DockerTaskHistory({ api, open, selectedKey, dockerJobs, dockerError, imageHistory, followLogs, onSelect, onClose }: {
+export function DockerTaskHistory({ api, open, selectedKey, dockerJobs, dockerError, imageHistory, followLogs, configuredServers, onSelect, onClose }: {
   api: DesktopAPI;
   open: boolean;
   selectedKey?: DockerTaskKey;
@@ -48,6 +50,7 @@ export function DockerTaskHistory({ api, open, selectedKey, dockerJobs, dockerEr
   dockerError?: string;
   imageHistory: ImageJobHistory;
   followLogs: boolean;
+  configuredServers: Server[];
   onSelect: (key?: DockerTaskKey) => void;
   onClose: () => void;
 }) {
@@ -63,7 +66,9 @@ export function DockerTaskHistory({ api, open, selectedKey, dockerJobs, dockerEr
       return;
     }
     if (selectedKey) {
-      back.current?.focus();
+      const scroll = back.current?.closest('.modal')?.querySelector('.modal-content');
+      if (scroll) scroll.scrollTop = 0;
+      back.current?.focus({ preventScroll: true });
       return;
     }
     const saved = origin.current;
@@ -112,7 +117,7 @@ export function DockerTaskHistory({ api, open, selectedKey, dockerJobs, dockerEr
     onClose();
   }
 
-  return <Modal title={active?.title || (selectedKey ? '任务详情' : '任务记录')} wide onClose={dismiss} footer={<>
+  return <Modal title={active?.title || (selectedKey ? '任务详情' : '任务记录')} wide size="detail" onClose={dismiss} footer={<>
     {selectedKey && <Button ref={back} variant="neutral" onClick={backToList}>返回任务记录</Button>}
     {cancel && active && <Button variant="neutral" disabled={cancelling === active.key || (active.kind !== 'docker' && active.job.cancelling)}
       onClick={() => {
@@ -150,10 +155,12 @@ export function DockerTaskHistory({ api, open, selectedKey, dockerJobs, dockerEr
           </select>
         </label>
         <label className="row">服务器
-          <select value={filters.server} onChange={(event) => setFilters({ ...filters, server: event.target.value })}>
-            <option value="">全部服务器</option>
-            {servers.map((server) => <option key={server}>{server}</option>)}
-          </select>
+          <EntitySelect kind="server" value={filters.server} empty={{ value: '', label: '全部服务器' }}
+            onValueChange={(value) => setFilters({ ...filters, server: value })}
+            options={servers.map((name) => {
+              const matches = configuredServers.filter((server) => server.name === name);
+              return { value: name, label: name, icon: matches.length === 1 ? matches[0].icon : undefined };
+            })} />
         </label>
         <label className="row">执行结果
           <select value={filters.status} onChange={(event) => setFilters({ ...filters, status: event.target.value })}>

@@ -18,7 +18,7 @@ import type { ImageBuild, ImageCheck, ImageEngine, ImageJob, ImageLogChunk, Imag
 import type { ReleaseRequest, ReleaseReview, ReleaseRun } from './serial-release';
 import type { DockerJob, DockerRead, DockerReadResult, DockerWrite } from './docker-management';
 
-export type PathKind = 'directory' | 'jar' | 'key' | 'maven' | 'dockerfile' | 'image-archive';
+export type PathKind = 'directory' | 'jar' | 'key' | 'ssh-config' | 'maven' | 'dockerfile' | 'image-archive';
 
 export type ServiceInfo = {
   artifact: Artifact;
@@ -203,7 +203,7 @@ export interface DesktopAPI {
   start(token: string, credentials: Record<string, string>, approval: Approval): Promise<Task>;
   cancel(taskId: string): Promise<void>;
   recover(taskId: string, credentials: Record<string, string>): Promise<Task>;
-  choose(kind: PathKind): Promise<string | null>;
+  choose(kind: PathKind, defaultPath?: string): Promise<string | null>;
   inspectJar(path: string): Promise<Artifact>;
   localDifferences(): Promise<Record<string, string>>;
   serviceInfo(serviceId: string, jarPath?: string): Promise<ServiceInfo>;

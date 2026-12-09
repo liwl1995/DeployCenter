@@ -1,6 +1,7 @@
 import { Plus } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { Button } from './design/ui/button';
+import { EntitySelect } from './EntitySelect';
 import { EntityDetail, EntityWorkspace } from './WorkspaceLayout';
 import { Badge, Field } from './ui';
 import { fmtTime, modeLabel, remoteJar, type Database, type Target } from './model';
@@ -50,13 +51,8 @@ export function TargetsWorkspace({
         filters={
           <div className="target-service-filter">
             <Field label="筛选服务">
-              <select value={serviceId} onChange={(e) => selectService(e.target.value)}>
-                {db.services.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name}
-                  </option>
-                ))}
-              </select>
+              <EntitySelect kind="service" value={serviceId} onValueChange={selectService}
+                options={db.services.map((s) => ({ value: s.id, label: s.name, icon: s.icon }))} />
             </Field>
           </div>
         }

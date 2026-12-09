@@ -1,10 +1,13 @@
 import { Button } from './design/ui/button';
-import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useContext, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { PageTabs } from './design/ui/page-tabs';
 import type { DiagnosticResult } from './features';
-import { fmtTime } from './model';
+import { localJar } from './model';
 import { ShieldCheck } from 'lucide-react';
-import { Field, Switch, Demo, PathInput } from './ui';
+import { Field, Switch, Demo, Modal, PathInput } from './ui';
+import { CredentialPrompt } from './DesktopViews';
+import { EntitySelect } from './EntitySelect';
+import { serverIdentity } from './ServersWorkspace';
 import {
   type Database,
   type Service,
@@ -18,7 +21,7 @@ import { desktop } from './platform';
 import { healthTiming } from './health-timing';
 import { prototype } from './defaults';
 import { mavenInstallations, mavenPathKey } from './maven';
-import type { Notify } from './Toast';
+import { ToastContext, type Notify } from './Toast';
 type SaveProps<T> = { initial: T; db: Database; onSave: (value: T) => void; onClose: () => void };
 const Submit = ({ onClose, children }: { onClose: () => void; children?: ReactNode }) => (
   <footer className="modal-actions">
@@ -31,7 +34,21 @@ const Submit = ({ onClose, children }: { onClose: () => void; children?: ReactNo
     </Button>
   </footer>
 );
-export function ServiceForm({ initial, db, onSave, onClose, onNotify }: SaveProps<Service> & { onNotify: Notify }) {
+function relativeProjectDirectory(root: string, directory: string) {
+  const normalize = (value: string) => value.replace(/\\/g, '/').replace(/\/+$/, '');
+  const project = normalize(root);
+  const selected = normalize(directory);
+  if (!project) return directory;
+  if (selected.toLowerCase() === project.toLowerCase()) return '.';
+  return selected.toLowerCase().startsWith(project.toLowerCase() + '/')
+    ? selected.slice(project.length + 1).replace(/\//g, '\\')
+    : directory;
+}
+
+export function ServiceForm({ initial, db, onSave, onClose, onNotify, inDialog = false }: SaveProps<Service> & {
+  onNotify: Notify;
+  inDialog?: boolean;
+}) {
   const [v, set] = useState(structuredClone(initial));
   const [probing, setProbing] = useState(false);
   const revision = useRef(0);
@@ -58,11 +75,13 @@ export function ServiceForm({ initial, db, onSave, onClose, onNotify }: SaveProp
   }
   return (
     <form
+      className={inDialog ? 'modal-form' : undefined}
       onSubmit={(e) => {
         e.preventDefault();
         onSave(v);
       }}
     >
+      <div className={inDialog ? 'modal-form-scroll' : undefined}>
       <div className="form-grid">
         <Field label="服务名称">
           <input required value={v.name} onChange={(e) => update('name', e.target.value)} />
@@ -83,7 +102,10 @@ export function ServiceForm({ initial, db, onSave, onClose, onNotify }: SaveProp
           />
         </Field>
         <Field label="构建工作目录" hint="相对路径以项目根目录解析">
-          <input required value={v.workDir} onChange={(e) => update('workDir', e.target.value)} />
+          <PathInput label="构建工作目录" kind="directory" required value={v.workDir} defaultPath={v.root}
+            onChange={(value) => update('workDir', value)}
+            onPick={(value) => update('workDir', relativeProjectDirectory(v.root, value))}
+            onError={(reason) => onNotify('error', '无法浏览构建工作目录', String(reason))} />
         </Field>
         <Field label="构建 JDK">
           <select value={v.jdk} onChange={(e) => update('jdk', e.target.value)}>
@@ -151,7 +173,10 @@ export function ServiceForm({ initial, db, onSave, onClose, onNotify }: SaveProp
           />
         </Field>
         <Field label="产物目录">
-          <input required value={v.jarDir} onChange={(e) => update('jarDir', e.target.value)} />
+          <PathInput label="产物目录" kind="directory" required value={v.jarDir} defaultPath={v.root}
+            onChange={(value) => update('jarDir', value)}
+            onPick={(value) => update('jarDir', relativeProjectDirectory(v.root, value))}
+            onError={(reason) => onNotify('error', '无法浏览产物目录', String(reason))} />
         </Field>
         <Field label="本地 JAR 文件名" hint="各部署目标可配置不同的远程文件名">
           <input
@@ -162,9 +187,11 @@ export function ServiceForm({ initial, db, onSave, onClose, onNotify }: SaveProp
           />
         </Field>
       </div>
+      {v.root && v.jarDir && v.jarName && <p className="note path">本地 JAR · {localJar(v)}</p>}
       <p className="note">
         <ShieldCheck size={16} /> JAVA_HOME 和 PATH 只作用于本次构建进程，不修改系统环境变量。
       </p>
+      </div>
       <Submit onClose={onClose}>
         {desktop && <Button type="button" variant="neutral" size="compact" disabled={probing}
           onClick={() => void verify()}>{probing ? '正在验证…' : '验证'}</Button>}
@@ -174,24 +201,32 @@ export function ServiceForm({ initial, db, onSave, onClose, onNotify }: SaveProp
 }
 export function ServerForm({
   initial,
+  db,
   onSave,
   onClose,
   encryptionAvailable = true,
+  saved = [],
   onTestResult,
 }: SaveProps<Server> & {
   encryptionAvailable?: boolean;
+  saved?: string[];
   onTestResult?: (server: Server, result: DiagnosticResult) => void;
 }) {
+  const notify = useContext(ToastContext);
   const [v, set] = useState(structuredClone(initial));
   const [candidate, setCandidate] = useState<{ hosts: string[]; warnings: string[] }>({
     hosts: [],
     warnings: [],
   });
-  const [testSecret, setTestSecret] = useState(''),
-    [testing, setTesting] = useState(false),
-    [testResult, setTestResult] = useState<DiagnosticResult>(),
-    [testError, setTestError] = useState('');
+  const [testing, setTesting] = useState(false);
+  const [prompt, setPrompt] = useState(false);
+  const [failedIdentity, setFailedIdentity] = useState('');
   const listId = useId();
+  const testRevision = useRef(0);
+  useEffect(() => () => { testRevision.current++; }, [v]);
+  const stored = db.servers.find((server) => server.id === v.id);
+  const canReuse = v.credentialMode === 'windows' && saved.includes(v.id) &&
+    !!stored && serverIdentity(stored) === serverIdentity(v);
   useEffect(() => {
     if (!desktop || v.auth !== 'alias') return;
     let alive = true;
@@ -208,16 +243,20 @@ export function ServerForm({
       alive = false;
     };
   }, [v.auth, v.sshConfigFile]);
-  const test = async () => {
+  const test = async (credential?: string) => {
+    const current = testRevision.current;
     setTesting(true);
-    setTestError('');
     try {
-      const result = await desktop!.testDraft(v, testSecret);
-      setTestResult(result);
-      setTestSecret('');
+      const result = await desktop!.testDraft(v, credential);
+      if (current !== testRevision.current) return;
       onTestResult?.(v, result);
+      setFailedIdentity('');
+      if (result.ok) notify('success', '连接验证通过');
+      else notify('error', '连接验证失败', 'SSH 已连接，服务器未通过只读检查，请核对远端环境。');
     } catch (e) {
-      setTestError(String(e));
+      if (current !== testRevision.current) return;
+      if (canReuse && !credential) setFailedIdentity(serverIdentity(v));
+      notify('error', '连接验证失败', String(e));
     } finally {
       setTesting(false);
     }
@@ -225,12 +264,15 @@ export function ServerForm({
   const update = (key: keyof Server, value: string | number) =>
     set((old) => ({ ...old, [key]: value }));
   return (
+    <>
     <form
+      className="modal-form"
       onSubmit={(e) => {
         e.preventDefault();
         onSave(v);
       }}
     >
+      <div className="modal-form-scroll">
       <div className="form-grid">
         <Field label="服务器名称" wide>
           <input required value={v.name} onChange={(e) => update('name', e.target.value)} />
@@ -271,9 +313,12 @@ export function ServerForm({
                 hint="留空使用当前 Windows 用户的默认 SSH 配置。"
                 wide
               >
-                <input
+                <PathInput
+                  label="SSH 配置文件（可选）"
+                  kind="ssh-config"
                   value={v.sshConfigFile || ''}
-                  onChange={(e) => update('sshConfigFile', e.target.value)}
+                  onChange={(value) => update('sshConfigFile', value)}
+                  onError={(reason) => notify('error', '无法浏览 SSH 配置文件', String(reason))}
                 />
               </Field>
             )}
@@ -337,45 +382,26 @@ export function ServerForm({
         <ShieldCheck size={16} /> 密码和密钥走 SSH 库，别名走系统
         OpenSSH。保存的口令不会进入导出文件。
       </p>
-      {desktop && (
-        <details className="mt">
-          <summary>测试当前表单的连接（无需先保存）</summary>
-          <p className="note">
-            只做连接和只读体检，不保存表单或本次口令；首次连接仍需要核对主机指纹。
-          </p>
-          {v.auth !== 'alias' && (
-            <Field
-              label={v.auth === 'password' ? '测试使用的密码' : '测试使用的私钥口令'}
-              hint="已有同身份的本机加密凭据可留空复用，未加密私钥也可留空。"
-            >
-              <input
-                type="password"
-                autoComplete="off"
-                value={testSecret}
-                onChange={(e) => setTestSecret(e.target.value)}
-              />
-            </Field>
-          )}
-          <Button type="button" variant="neutral" size="compact" disabled={testing} onClick={() => void test()}>
-            {testing ? '测试中…' : '测试当前表单连接'}
-          </Button>
-          {testError && (
-            <p role="alert" className="warning">
-              {testError}
-            </p>
-          )}
-          {testResult && (
-            <>
-              <p className="note">
-                {testResult.ok ? '测试通过' : '测试未通过'} · {fmtTime(testResult.time)}
-              </p>
-              <pre className="terminal">{testResult.output}</pre>
-            </>
-          )}
-        </details>
-      )}
-      <Submit onClose={onClose} />
+      </div>
+      <Submit onClose={onClose}>
+        {desktop && <Button type="button" variant="neutral" size="compact" disabled={testing} onClick={() => {
+          if (!v.name.trim() || (v.auth === 'alias' ? !v.alias.trim() : !v.host.trim() || !v.user.trim() ||
+            !Number.isInteger(v.port) || v.port < 1 || v.port > 65535 || (v.auth === 'key' && !v.keyPath.trim()))) {
+            notify('error', '连接验证失败', '请先填写当前认证方式所需的服务器配置。');
+            return;
+          }
+          if (v.auth === 'alias' || (canReuse && failedIdentity !== serverIdentity(v))) void test();
+          else setPrompt(true);
+        }}>{testing ? '正在验证…' : '验证'}</Button>}
+      </Submit>
     </form>
+    {prompt && <Modal title="验证服务器连接" onClose={() => setPrompt(false)}>
+      <CredentialPrompt servers={[v]} saved={[]} label="验证" temporary onSubmit={async (values) => {
+        setPrompt(false);
+        await test(values[v.id]);
+      }} />
+    </Modal>}
+    </>
   );
 }
 export function BackupFields({
@@ -440,10 +466,12 @@ export function TargetForm({ initial, db, onSave, onClose, initialTab }: SavePro
   const [tab, setTab] = useState<(typeof targetTabs)[number]>(initialTab ?? targetTabs[0]);
   const [error, setError] = useState('');
   const tabId = useId();
+  const formScroll = useRef<HTMLDivElement>(null);
   const logObservation = useRef<HTMLDetailsElement>(null);
   const step = targetTabs.indexOf(tab);
   const lastStep = step === targetTabs.length - 1;
   const showTab = (next: (typeof targetTabs)[number], message = '') => {
+    if (next !== tab || message) formScroll.current?.scrollTo?.(0, 0);
     setTab(next);
     setError(message);
     document.getElementById(tabId + '-' + next)?.focus();
@@ -519,15 +547,17 @@ export function TargetForm({ initial, db, onSave, onClose, initialTab }: SavePro
     onSave(v);
   };
   return (
-    <form noValidate onSubmit={submit}>
+    <form className="modal-form" noValidate onSubmit={submit}>
       <PageTabs
         aria-label="部署目标配置"
+        className="modal-form-tabs"
         items={targetTabs.map((value) => ({ value, label: value }))}
         value={tab}
         onValueChange={(value) => showTab(value)}
         idPrefix={tabId}
         controls={(value) => tabId + '-panel-' + value}
       />
+      <div className="modal-form-scroll" ref={formScroll}>
       {error && (
         <p className="warning" role="alert">
           {error}
@@ -535,25 +565,15 @@ export function TargetForm({ initial, db, onSave, onClose, initialTab }: SavePro
       )}
       <div className="form-grid" role="tabpanel" id={tabId + '-panel-基本信息'} aria-labelledby={tabId + '-基本信息'} hidden={tab !== '基本信息'}>
         <Field label="关联服务">
-          <select value={v.serviceId} onChange={(e) => update('serviceId', e.target.value)}>
-            {db.services.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.name}
-              </option>
-            ))}
-          </select>
+          <EntitySelect kind="service" value={v.serviceId} onValueChange={(value) => update('serviceId', value)}
+            options={db.services.map((s) => ({ value: s.id, label: s.name, icon: s.icon }))} />
         </Field>
         <Field label="环境名称">
           <input value={v.name} onChange={(e) => update('name', e.target.value)} />
         </Field>
         <Field label="关联服务器" hint="同一台服务器可被多个服务复用" wide>
-          <select value={v.serverId} onChange={(e) => update('serverId', e.target.value)}>
-            {db.servers.map((s) => (
-              <option key={s.id} value={s.id}>
-                {s.name}
-              </option>
-            ))}
-          </select>
+          <EntitySelect kind="server" value={v.serverId} onValueChange={(value) => update('serverId', value)}
+            options={db.servers.map((s) => ({ value: s.id, label: s.name, icon: s.icon }))} />
         </Field>
         <Field label="远程 JAR 目录">
           <input
@@ -840,6 +860,7 @@ export function TargetForm({ initial, db, onSave, onClose, initialTab }: SavePro
             />
           </Demo>
         )}
+      </div>
       </div>
       <footer className="modal-actions">
         <Button type="button" variant="neutral" size="compact" onClick={onClose}>

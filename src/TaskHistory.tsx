@@ -14,6 +14,7 @@ import { DateRangeFilter } from './DateRangeFilter';
 import { DeployStatsView } from './DeployStatsView';
 import { matchesHistoryScope, matchesHistoryTarget, type HistoryScope } from './deploy-stats';
 import { HashValue } from './DeployDetails';
+import { EntitySelect } from './EntitySelect';
 import { Search, SlidersHorizontal, X, ChevronDown } from 'lucide-react';
 type HistoryFilters = HistoryScope & {
   kind: string;
@@ -291,10 +292,16 @@ export function TaskHistory({
     ...historicalTargets.map((record) => [record.server.id, record.server.name] as const),
     ...rows.flatMap((row) => (row.targets || []).map((target) => [target.serverId, target.server] as const)),
   ]);
-  const environments = draft && new Set([
-    ...historicalTargets.map((record) => record.target.name),
-    ...rows.flatMap((row) => (row.targets || []).map((target) => target.name)),
-  ]);
+  const environments = new Map<string, Set<string>>();
+  if (draft) {
+    const historyTargets = [...historicalTargets.map((record) => record.target), ...rows.flatMap((row) => row.targets || [])];
+    for (const target of historyTargets) {
+      const ids = environments.get(target.name) ?? new Set<string>();
+      if (target.id) ids.add(target.id);
+      environments.set(target.name, ids);
+    }
+    for (const target of db.targets) environments.get(target.name)?.add(target.id);
+  }
   const controls = (
     <>
       <div className={`history-search-bar${statisticsActive ? ' history-stats-toolbar' : ''}`}>
@@ -387,42 +394,25 @@ export function TaskHistory({
             </Field>
             </>}
             <Field label="服务">
-              <select
-                value={draft.service}
-                onChange={(e) => changeDraft('service', e.target.value)}
-              >
-                <option value="all">全部服务</option>
-                {[...(services || [])].map(
-                  ([id, name]) => (
-                    <option key={id} value={id}>
-                      {name}
-                    </option>
-                  ),
-                )}
-              </select>
+              <EntitySelect kind="service" value={draft.service} empty={{ value: 'all', label: '全部服务' }}
+                onValueChange={(value) => changeDraft('service', value)}
+                options={[...(services || [])].map(([id, name]) => {
+                  const matches = db.services.filter((service) => service.name === name);
+                  return { value: id, label: name, icon: db.services.find((service) => service.id === id)?.icon ??
+                    (id === name && matches.length === 1 ? matches[0].icon : undefined) };
+                })} />
             </Field>
             <Field label="服务器">
-              <select value={draft.server} onChange={(e) => changeDraft('server', e.target.value)}>
-                <option value="all">全部服务器</option>
-                {[...(servers || [])].map(([id, name]) => (
-                  <option key={id} value={id}>
-                    {name}
-                  </option>
-                ))}
-              </select>
+              <EntitySelect kind="server" value={draft.server} empty={{ value: 'all', label: '全部服务器' }}
+                onValueChange={(value) => changeDraft('server', value)}
+                options={[...(servers || [])].map(([id, name]) => ({ value: id, label: name,
+                  icon: db.servers.find((server) => server.id === id)?.icon }))} />
             </Field>
             <Field label="环境">
-              <select
-                value={draft.environment}
-                onChange={(e) => changeDraft('environment', e.target.value)}
-              >
-                <option value="all">全部环境</option>
-                {[...(environments || [])].map(
-                  (name) => (
-                    <option key={name}>{name}</option>
-                  ),
-                )}
-              </select>
+              <EntitySelect kind="target" value={draft.environment} empty={{ value: 'all', label: '全部环境' }}
+                onValueChange={(value) => changeDraft('environment', value)}
+                options={[...environments].map(([name, ids]) => ({ value: name, label: name,
+                  icon: ids.size === 1 ? db.targets.find((target) => ids.has(target.id))?.icon : undefined }))} />
             </Field>
             <Field label="部署日期" wide>
               <DateRangeFilter

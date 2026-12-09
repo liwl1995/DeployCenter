@@ -247,8 +247,73 @@ export function DirectorySettings({
             if (!active && !busy) setWizard(false);
           }}
           wide
+          size="form"
+          footer={<>
+          {active ? (
+            <Button
+              variant="neutral" size="compact"
+              ref={cancelButton}
+              disabled={cancelling}
+              onClick={() => {
+                cancelRequested.current = true;
+                setCancelling(true);
+                void api.cancelMigration().catch((e) => {
+                  setError(String(e));
+                  setCancelling(false);
+                });
+              }}
+            >
+              {cancelling ? '正在取消，等待安全清理…' : '取消迁移，保留原目录'}
+            </Button>
+          ) : pending ? (
+            <>
+              <Button variant="neutral" size="compact" onClick={() => setWizard(false)}>
+                稍后重启
+              </Button>
+              <Button
+                variant="default" size="compact"
+                onClick={() => void action(() => api.restart())}
+              >
+                重启并使用新目录
+              </Button>
+            </>
+          ) : finished ? (
+            <>
+              <Button variant="neutral" size="compact" onClick={() => setWizard(false)}>
+                关闭
+              </Button>
+              <Button
+                variant="default" size="compact"
+                onClick={() => {
+                  setProgress(undefined);
+                  setCheck(undefined);
+                  setError('');
+                }}
+              >
+                重新选择目录
+              </Button>
+            </>
+          ) : (
+            <>
+              <Button variant="neutral" size="compact" disabled={busy} onClick={() => setWizard(false)}>
+                取消
+              </Button>
+              <Button
+                variant="default" size="compact"
+                disabled={busy || !!blocked || !parent || (!!check && !check.valid)}
+                onClick={() => void (check?.valid ? start() : propose())}
+              >
+                {busy ? '检查中…' : check?.valid ? '开始迁移' : '检查并准备迁移'}
+              </Button>
+              {check && (
+                <Button variant="link" size="compact" disabled={busy} onClick={() => setCheck(undefined)}>
+                  修改目录
+                </Button>
+              )}
+            </>
+          )}
+          </>}
         >
-          <div className="migration-wizard">
             <div className="migration-body">
               <ol className="migration-stages" aria-label="迁移阶段">
                 {['准备', '复制', '校验', '完成待重启'].map((text, i) => (
@@ -380,72 +445,6 @@ export function DirectorySettings({
                 </p>
               )}
             </div>
-            <footer className="wizard-actions">
-              {active ? (
-                <Button
-                  variant="neutral" size="compact"
-                  ref={cancelButton}
-                  disabled={cancelling}
-                  onClick={() => {
-                    cancelRequested.current = true;
-                    setCancelling(true);
-                    void api.cancelMigration().catch((e) => {
-                      setError(String(e));
-                      setCancelling(false);
-                    });
-                  }}
-                >
-                  {cancelling ? '正在取消，等待安全清理…' : '取消迁移，保留原目录'}
-                </Button>
-              ) : pending ? (
-                <>
-                  <Button variant="neutral" size="compact" onClick={() => setWizard(false)}>
-                    稍后重启
-                  </Button>
-                  <Button
-                    variant="default" size="compact"
-                    onClick={() => void action(() => api.restart())}
-                  >
-                    重启并使用新目录
-                  </Button>
-                </>
-              ) : finished ? (
-                <>
-                  <Button variant="neutral" size="compact" onClick={() => setWizard(false)}>
-                    关闭
-                  </Button>
-                  <Button
-                    variant="default" size="compact"
-                    onClick={() => {
-                      setProgress(undefined);
-                      setCheck(undefined);
-                      setError('');
-                    }}
-                  >
-                    重新选择目录
-                  </Button>
-                </>
-              ) : (
-                <>
-                  <Button variant="neutral" size="compact" disabled={busy} onClick={() => setWizard(false)}>
-                    取消
-                  </Button>
-                  <Button
-                    variant="default" size="compact"
-                    disabled={busy || !!blocked || !parent || (!!check && !check.valid)}
-                    onClick={() => void (check?.valid ? start() : propose())}
-                  >
-                    {busy ? '检查中…' : check?.valid ? '开始迁移' : '检查并准备迁移'}
-                  </Button>
-                  {check && (
-                    <Button variant="link" size="compact" disabled={busy} onClick={() => setCheck(undefined)}>
-                      修改目录
-                    </Button>
-                  )}
-                </>
-              )}
-            </footer>
-          </div>
         </Modal>
       )}
       {suggestion !== undefined && (

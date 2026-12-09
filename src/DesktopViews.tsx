@@ -88,11 +88,13 @@ export function CredentialPrompt({
   saved,
   onSubmit,
   label = '连接',
+  temporary = false,
 }: {
   servers: Server[];
   saved: string[];
   onSubmit: (values: Record<string, string>) => Promise<void>;
   label?: string;
+  temporary?: boolean;
 }) {
   const [values, setValues] = useState<Record<string, string>>({});
   const [error, setError] = useState(''),
@@ -122,7 +124,7 @@ export function CredentialPrompt({
                 ? '已保存本机加密凭据，留空复用'
                 : s.auth === 'key'
                   ? '未加密的私钥可留空'
-                  : '只在当前操作内存使用；选择本机保存时会使用 DPAPI 加密'
+                  : temporary ? '仅用于本次验证' : '只在当前操作内存使用；选择本机保存时会使用 DPAPI 加密'
             }
           >
             <input

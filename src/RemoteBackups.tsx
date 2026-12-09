@@ -86,7 +86,13 @@ export function RemoteBackups({
   };
   const chosen = plan?.entries.filter((e) => selected.includes(e.id)) || [];
   return (
-    <Modal title={target.name + ' · 远程备份管理'} onClose={close} wide>
+    <Modal title={target.name + ' · 远程备份管理'} onClose={close} wide size="detail" footer={<>
+      <Button variant="neutral" size="compact" disabled={busy} onClick={close}>返回</Button>
+      {plan && <Button variant="danger" size="compact" disabled={busy || !chosen.length || chosen.length > 100}
+        onClick={() => { setWord(''); setConfirm(true); }}>
+        预览清理 {chosen.length} 个文件 · {size(chosen.reduce((n, f) => n + f.size, 0))}
+      </Button>}
+    </>}>
       <p className="note">
         读取列表不会删除文件。只清理本工具真实任务创建、且可校验完整指纹的备份；最新备份和任务引用的备份受保护。
       </p>
@@ -160,16 +166,6 @@ export function RemoteBackups({
           {!plan.entries.length && (
             <p className="empty">暂无本工具确认创建的备份。导入历史不作为删除依据。</p>
           )}
-          <Button
-            variant="danger" size="compact" className="mt"
-            disabled={busy || !chosen.length || chosen.length > 100}
-            onClick={() => {
-              setWord('');
-              setConfirm(true);
-            }}
-          >
-            预览清理 {chosen.length} 个文件 · {size(chosen.reduce((n, f) => n + f.size, 0))}
-          </Button>
         </>
       )}
       {audits.length > 0 && (
@@ -206,11 +202,6 @@ export function RemoteBackups({
           ))}
         </div>
       )}
-      <div className="modal-actions">
-        <Button variant="neutral" size="compact" disabled={busy} onClick={close}>
-          返回
-        </Button>
-      </div>
       {confirm && plan && (
         <Modal
           title="确认清理远程备份"

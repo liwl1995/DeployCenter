@@ -5,6 +5,7 @@ import { Button } from './design/ui/button';
 import { PageTabs } from './design/ui/page-tabs';
 import { SegmentedControl } from './design/ui/segmented-control';
 import { BuildArtifactChoice } from './BuildArtifactChoice';
+import { EntitySelect } from './EntitySelect';
 import { CompactStatus, historyDay, type CompactTone } from './compact-list';
 import { imageIdValue } from './docker-management';
 import {
@@ -410,9 +411,8 @@ function BuildImageForm({
         <div className="form-grid">
           <div className="image-build-context wide">
             <Field label="服务">
-              <select value={service.id} onChange={(event) => selectService(event.target.value)}>
-                {services.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-              </select>
+              <EntitySelect kind="service" value={service.id} onValueChange={selectService}
+                options={services.map((item) => ({ value: item.id, label: item.name, icon: item.icon }))} />
             </Field>
             <div className="field">
               <span className="field-label">构建环境</span>
@@ -1155,21 +1155,15 @@ function ImportImageForm({
             </Field>
           )}
           <Field label="服务器">
-            <select
+            <EntitySelect kind="server"
               value={serverId}
-              onChange={(event) => {
-                setServerId(event.target.value);
+              onValueChange={(value) => {
+                setServerId(value);
                 setCredential('');
                 clearCheck();
               }}
-            >
-              <option value="">请选择</option>
-              {db.servers.map((entry) => (
-                <option key={entry.id} value={entry.id}>
-                  {entry.name}
-                </option>
-              ))}
-            </select>
+              empty={{ value: '', label: '请选择' }}
+              options={db.servers.map((entry) => ({ value: entry.id, label: entry.name, icon: entry.icon }))} />
           </Field>
           {server && server.auth !== 'alias' && !saved.includes(server.id) && (
             <div className="field wide">
@@ -1236,6 +1230,7 @@ function ImportImageForm({
       {opened && (
         <Modal
           wide
+          size="detail"
           title={
             opened === 'inspect'
               ? '镜像包信息'

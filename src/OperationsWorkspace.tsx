@@ -3,6 +3,7 @@ import { ArrowLeft, Play, RefreshCw, RotateCw, ScrollText, Square } from 'lucide
 import { Button } from './design/ui/button';
 import { Badge, Field, Modal } from './ui';
 import { CredentialPrompt } from './DesktopViews';
+import { EntitySelect } from './EntitySelect';
 import { VirtualLogs } from './LogViewer';
 import type { Server, Target } from './model';
 import { operationHealthSkipReason, operationLabels, operationResultLabels, operationStateLabels, type OperationPlan, type OperationRecord, type OperationStatus, type ServiceOperation } from './operations';
@@ -155,9 +156,9 @@ export function OperationsWorkspace({ api, targets, servers, target, saved, onTa
           grouped={false} />
       </section> : <>
         <div className="row operation-heading">
-          <label className="row">目标<select aria-label="运维目标" value={target.id} disabled={reading || pending} onChange={(event) => onTarget(event.target.value)}>
-            {targets.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-          </select></label>
+          <label className="row">目标<EntitySelect aria-label="运维目标" kind="target" value={target.id}
+            disabled={reading || pending} onValueChange={onTarget}
+            options={targets.map((item) => ({ value: item.id, label: item.name, icon: item.icon }))} /></label>
           <Badge kind={target.production ? 'prod' : ''}>{target.production ? '正式环境' : '非正式'}</Badge>
           <span className="note operation-push">{server.name} · {server.auth === 'alias' ? server.alias : server.host} · {target.mode === 'docker' ? 'Docker JAR' : '普通 JAR'}</span>
         </div>

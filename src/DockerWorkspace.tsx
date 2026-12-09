@@ -6,6 +6,7 @@ import { Button } from './design/ui/button';
 import { PageTabs } from './design/ui/page-tabs';
 import { DockerActionForm, DockerCleanup, DockerComposeDiff, DockerComposeEditor, DockerLogWorkspace, DockerReadModal, dockerError, type DockerComposeDraft, type TextField } from './DockerDialogs';
 import type { Notify } from './Toast';
+import { EntitySelect } from './EntitySelect';
 import { DockerPortSummary, DockerResourceDetails, shortDockerId } from './DockerResourceDetails';
 import { dockerConfirmation, dockerDefaultPortBinding, dockerLogServerKey, dockerTabs, imageIdValue, type DockerJob, type DockerLogRead, type DockerRead, type DockerRow, type DockerRun, type DockerSnapshot, type DockerTab, type DockerWrite } from './docker-management';
 import { MoreMenu, type MenuAction } from './EntityActions';
@@ -524,13 +525,11 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
     }}>
       <AppPageHeader className="desktop-page-header docker-header" title="容器管理" icon={<DockerIcon size={20} strokeWidth={1.5} />} truncateTitle
         titleExtra={page !== 'tools' && <div className="row docker-server">
-            <select aria-label="选择服务器" value={currentId || ''} disabled={working || !db.servers.length}
-              onChange={(event) => { close(); setLogs(undefined); onServer(event.target.value); }}>
-              <option value="">请选择服务器</option>
-              {db.servers.map((entry) => <option key={entry.id} value={entry.id}>
-                {entry.auth === 'alias' ? aliasAddresses[entry.id] || entry.alias : entry.host}
-              </option>)}
-            </select>
+            <EntitySelect kind="server" aria-label="选择服务器" value={currentId || ''} disabled={working || !db.servers.length}
+              onValueChange={(value) => { close(); setLogs(undefined); onServer(value); }}
+              empty={{ value: '', label: '请选择服务器' }}
+              options={db.servers.map((entry) => ({ value: entry.id, icon: entry.icon,
+                label: entry.auth === 'alias' ? aliasAddresses[entry.id] || entry.alias : entry.host }))} />
             {snapshot && <small className={'docker-state docker-server-status ' + (error ? 'docker-state-warn' : 'docker-state-good')} title={error ? '刷新失败 · ' + version : version}>
               <i /><span>Docker {snapshot.engine}</span>{snapshot.compose && <span className="docker-server-compose"> · Compose {snapshot.compose}</span>}
             </small>}
@@ -737,7 +736,7 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
         <Field label={server.auth === 'password' ? 'SSH 登录密码' : 'SSH 私钥口令'}><input type="password" autoComplete="off" value={credentials} onChange={(e) => setCredentials(e.target.value)} /></Field>
         <p className="note">{server.credentialMode === 'windows' ? '连接成功后通过 Windows 加密保存。' : '仅在当前容器管理页面使用。'}</p>
       </Modal>}
-      {dialog?.kind === 'run' && snapshot && <Suspense fallback={<Modal title="运行容器" wide onClose={close}>
+      {dialog?.kind === 'run' && snapshot && <Suspense fallback={<Modal title="运行容器" wide size="form" onClose={close}>
         <p className="note" role="status">正在加载容器配置…</p>
       </Modal>}>
         <DockerRunForm snapshot={snapshot} seed={dialog.seed} onClose={close}
@@ -808,7 +807,7 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
           '执行前会再次核对资源状态、引用关系和镜像标签。',
           { kind: 'cleanup', selectedKeys })} />}
       <DockerTaskHistory api={api} open={dialog?.kind === 'jobs'} selectedKey={dialog?.kind === 'jobs' ? dialog.key : undefined}
-        dockerJobs={jobs} dockerError={jobError} imageHistory={imageHistory} followLogs={followLogs}
+        dockerJobs={jobs} dockerError={jobError} imageHistory={imageHistory} followLogs={followLogs} configuredServers={db.servers}
         onSelect={(key) => open({ kind: 'jobs', key })} onClose={close} />
     </section>
   </>);

@@ -11,7 +11,7 @@ export function ServicePicker({ db, onChoose }: { db: Database; onChoose: (id: s
     [service.name, service.code, service.root].join(' ').toLowerCase().includes(keyword),
   );
   return (
-    <>
+    <div className="service-picker">
       <Field label="搜索服务">
         <input
           data-autofocus
@@ -20,7 +20,7 @@ export function ServicePicker({ db, onChoose }: { db: Database; onChoose: (id: s
           onChange={(e) => setQuery(e.target.value)}
         />
       </Field>
-      <div className="stack">
+      <div className="stack service-picker-results">
         {!results.length && <p className="empty" role="status">没有匹配的服务，请换个关键词。</p>}
         {results.map((s) => {
             const h = db.history.find((h) => h.service.id === s.id);
@@ -39,6 +39,6 @@ export function ServicePicker({ db, onChoose }: { db: Database; onChoose: (id: s
             );
           })}
       </div>
-    </>
+    </div>
   );
 }
