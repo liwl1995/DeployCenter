@@ -280,13 +280,13 @@ export function DataSettings({
             <Button variant="neutral" size="compact" disabled={busy} onClick={() => setPlan(undefined)}>
               取消
             </Button>
-            <Button
+            <Button busy={busy}
               data-autofocus
               variant="default" size="compact"
               disabled={busy}
               onClick={() => void apply()}
             >
-              {busy ? '处理中…' : '确认应用'}
+              确认应用
             </Button>
           </div>
         </Modal>

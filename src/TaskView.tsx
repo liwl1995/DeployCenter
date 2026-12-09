@@ -284,7 +284,7 @@ export function TaskView({
     }
   }
   const primary =
-    task.status === 'running'
+    active
       ? {
           label: task.preparation ? '取消准备' : task.dryRun ? '取消检查' : task.operation === 'rollback' ? '取消回滚' : '取消部署',
           action: onCancel,
@@ -297,7 +297,7 @@ export function TaskView({
             ? { label: '重新检查', action: onRecheck }
             : canRetry && failedTargets
               ? {
-                  label: retrying ? '检查重试条件…' : '重试失败目标',
+                  label: '重试失败目标',
                   action: () => void retry(true),
                 }
               : canRetry && task.status === 'failed'
@@ -357,7 +357,7 @@ export function TaskView({
             {backLabel}
           </Button>
           {primary && (
-            <Button variant="default" size="compact" disabled={retrying} onClick={primary.action}>
+            <Button variant="default" size="compact" busy={retrying || task.status === 'cancelling'} onClick={primary.action}>
               {primary.label}
             </Button>
           )}

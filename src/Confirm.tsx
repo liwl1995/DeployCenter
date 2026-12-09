@@ -89,6 +89,7 @@ export function Confirm({
         <Button
           data-confirm
           variant="default" size="compact"
+          aria-busy={starting}
           disabled={
             starting ||
             (production && (fixture ? word !== 'DEPLOY' : !confirmProduction(initial, names))) ||
@@ -134,7 +135,7 @@ export function Confirm({
           }}
         >
           {starting ? <Loader2 className="spin" size={17} /> : <Rocket size={17} />}
-          {starting ? '正在提交…' : schedule
+          {schedule
             ? changingTime ? '确认改期' : '确认计划'
             : initial.dryRun
               ? '开始试运行'

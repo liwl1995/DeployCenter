@@ -526,8 +526,8 @@ function OnlineLogPanel({
                 />
                 正则
               </label>
-              <Button size="compact" disabled={!log.active || !!working || !query.trim()}>
-                {working === 'search' ? '搜索中…' : '搜索'}
+              <Button busy={working === 'search'} size="compact" disabled={!log.active || !!working || !query.trim()}>
+                搜索
               </Button>
             </form>
           )}
@@ -601,8 +601,8 @@ function OnlineLogPanel({
           }}
           closeDisabled={log.busy}
           footer={
-            <Button disabled={log.busy} onClick={() => void connect(secret)}>
-              {log.busy ? '连接中…' : '连接'}
+            <Button busy={!!log.busy} onClick={() => void connect(secret)}>
+              连接
             </Button>
           }
         >

@@ -473,6 +473,7 @@ export function PathInput({
   label,
   id,
   browseOnly = false,
+  placeholder,
   defaultPath,
   onPick,
   onError,
@@ -485,6 +486,7 @@ export function PathInput({
   required?: boolean;
   disabled?: boolean;
   browseOnly?: boolean;
+  placeholder?: string;
   defaultPath?: string;
   onPick?: (path: string) => void;
   onError?: (error: unknown) => void;
@@ -500,7 +502,7 @@ export function PathInput({
         readOnly={browseOnly}
         className={browseOnly ? 'path-preview' : undefined}
         title={browseOnly && value ? value : undefined}
-        placeholder={browseOnly ? '尚未选择' : undefined}
+        placeholder={browseOnly ? '尚未选择' : placeholder}
         onChange={(e) => onChange(e.target.value)}
       />
       {desktop && (

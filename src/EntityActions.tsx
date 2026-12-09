@@ -220,7 +220,7 @@ export function DeleteEntity({
         >
           取消
         </Button>
-        <Button
+        <Button busy={busy}
           variant="neutral" size="compact"
           disabled={busy || !!reason || (hasHistory && value !== name)}
           onClick={() => {
@@ -231,7 +231,7 @@ export function DeleteEntity({
               .finally(() => setBusy(false));
           }}
         >
-          {busy ? '删除中…' : '删除配置'}
+          删除配置
         </Button>
       </footer>
     </Modal>

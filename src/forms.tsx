@@ -16,6 +16,7 @@ import {
   type Health,
   type Backup,
   remoteJar,
+  shellQuote,
 } from './model';
 import { desktop } from './platform';
 import { healthTiming } from './health-timing';
@@ -173,7 +174,7 @@ export function ServiceForm({ initial, db, onSave, onClose, onNotify, inDialog =
           />
         </Field>
         <Field label="产物目录">
-          <PathInput label="产物目录" kind="directory" required value={v.jarDir} defaultPath={v.root}
+          <PathInput label="产物目录" kind="directory" required value={v.jarDir} defaultPath={v.root} placeholder="例如 target"
             onChange={(value) => update('jarDir', value)}
             onPick={(value) => update('jarDir', relativeProjectDirectory(v.root, value))}
             onError={(reason) => onNotify('error', '无法浏览产物目录', String(reason))} />
@@ -183,6 +184,7 @@ export function ServiceForm({ initial, db, onSave, onClose, onNotify, inDialog =
             required
             pattern="[^/\\]+\.jar"
             value={v.jarName}
+            placeholder="例如 example-app.jar"
             onChange={(e) => update('jarName', e.target.value)}
           />
         </Field>
@@ -193,8 +195,8 @@ export function ServiceForm({ initial, db, onSave, onClose, onNotify, inDialog =
       </p>
       </div>
       <Submit onClose={onClose}>
-        {desktop && <Button type="button" variant="neutral" size="compact" disabled={probing}
-          onClick={() => void verify()}>{probing ? '正在验证…' : '验证'}</Button>}
+        {desktop && <Button type="button" variant="neutral" size="compact" busy={probing}
+          onClick={() => void verify()}>验证</Button>}
       </Submit>
     </form>
   );
@@ -275,7 +277,7 @@ export function ServerForm({
       <div className="modal-form-scroll">
       <div className="form-grid">
         <Field label="服务器名称" wide>
-          <input required value={v.name} onChange={(e) => update('name', e.target.value)} />
+          <input required value={v.name} onChange={(e) => update('name', e.target.value)} placeholder="例如 示例服务器" />
         </Field>
         <Field label="认证方式" wide>
           <select value={v.auth} onChange={(e) => update('auth', e.target.value)}>
@@ -294,6 +296,7 @@ export function ServerForm({
                 required
                 list={listId}
                 value={v.alias}
+                placeholder="例如 example-host"
                 onChange={(e) => update('alias', e.target.value)}
               />
             </Field>
@@ -326,7 +329,7 @@ export function ServerForm({
         ) : (
           <>
             <Field label="IP 地址或域名">
-              <input required value={v.host} onChange={(e) => update('host', e.target.value)} />
+              <input required value={v.host} onChange={(e) => update('host', e.target.value)} placeholder="例如 192.0.2.10" />
             </Field>
             <Field label="SSH 端口">
               <input
@@ -339,7 +342,7 @@ export function ServerForm({
               />
             </Field>
             <Field label="登录用户名" wide>
-              <input required value={v.user} onChange={(e) => update('user', e.target.value)} />
+              <input required value={v.user} onChange={(e) => update('user', e.target.value)} placeholder="例如 deploy-user" />
             </Field>
             {v.auth === 'key' && (
               <Field label="SSH 私钥路径" wide>
@@ -384,7 +387,7 @@ export function ServerForm({
       </p>
       </div>
       <Submit onClose={onClose}>
-        {desktop && <Button type="button" variant="neutral" size="compact" disabled={testing} onClick={() => {
+        {desktop && <Button type="button" variant="neutral" size="compact" busy={testing} onClick={() => {
           if (!v.name.trim() || (v.auth === 'alias' ? !v.alias.trim() : !v.host.trim() || !v.user.trim() ||
             !Number.isInteger(v.port) || v.port < 1 || v.port > 65535 || (v.auth === 'key' && !v.keyPath.trim()))) {
             notify('error', '连接验证失败', '请先填写当前认证方式所需的服务器配置。');
@@ -392,7 +395,7 @@ export function ServerForm({
           }
           if (v.auth === 'alias' || (canReuse && failedIdentity !== serverIdentity(v))) void test();
           else setPrompt(true);
-        }}>{testing ? '正在验证…' : '验证'}</Button>}
+        }}>验证</Button>}
       </Submit>
     </form>
     {prompt && <Modal title="验证服务器连接" onClose={() => setPrompt(false)}>
@@ -454,7 +457,24 @@ export function BackupFields({
   );
 }
 const targetTabs = ['基本信息', '运行方式', '健康检查', '备份与安全'] as const;
+const jarFileName = /^[^/\\\x00-\x1f\x7f]+\.jar$/;
+
+function CommandInput({ id, label, value, onChange, onGenerate }: {
+  id?: string;
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  onGenerate: () => void;
+}) {
+  return <div className="command-input">
+    <input id={id} value={value} onChange={(event) => onChange(event.target.value)} />
+    <Button type="button" variant="ghost" size="compact" aria-label={'生成' + label}
+      title="适用于支持直接执行 JAR 启停的服务" onClick={onGenerate}>生成</Button>
+  </div>;
+}
+
 export function TargetForm({ initial, db, onSave, onClose, initialTab }: SaveProps<Target> & { initialTab?: "健康检查" }) {
+  const notify = useContext(ToastContext);
   const [v, set] = useState(() => ({
     ...structuredClone(initial),
     health: {
@@ -482,6 +502,14 @@ export function TargetForm({ initial, db, onSave, onClose, initialTab }: SavePro
   };
   const update = <K extends keyof Target>(key: K, value: Target[K]) =>
     set((old) => ({ ...old, [key]: value }));
+  function generateCommand(action: 'stop' | 'start') {
+    if (!jarFileName.test(v.fileName) || v.fileName !== v.fileName.trim()) {
+      notify('warning', '请先填写有效的远程 JAR 文件名');
+      return;
+    }
+    const executable = './' + v.fileName;
+    update(action, (/^[a-zA-Z0-9._-]+$/.test(v.fileName) ? executable : shellQuote(executable)) + ' ' + action);
+  }
   const health = <K extends keyof Health>(key: K, value: Health[K]) =>
     update('health', { ...v.health, [key]: value });
   const submit = (e: FormEvent<HTMLFormElement>) => {
@@ -569,21 +597,22 @@ export function TargetForm({ initial, db, onSave, onClose, initialTab }: SavePro
             options={db.services.map((s) => ({ value: s.id, label: s.name, icon: s.icon }))} />
         </Field>
         <Field label="环境名称">
-          <input value={v.name} onChange={(e) => update('name', e.target.value)} />
+          <input value={v.name} onChange={(e) => update('name', e.target.value)} placeholder="例如 测试环境" />
         </Field>
         <Field label="关联服务器" hint="同一台服务器可被多个服务复用" wide>
           <EntitySelect kind="server" value={v.serverId} onValueChange={(value) => update('serverId', value)}
+            empty={v.serverId ? undefined : { value: '', label: '请选择服务器' }}
             options={db.servers.map((s) => ({ value: s.id, label: s.name, icon: s.icon }))} />
         </Field>
         <Field label="远程 JAR 目录">
           <input
             value={v.directory}
             onChange={(e) => update('directory', e.target.value)}
-            placeholder="/opt/services/app"
+            placeholder="例如 /opt/example-app"
           />
         </Field>
         <Field label="远程 JAR 文件名" hint="独立于本地文件名">
-          <input value={v.fileName} onChange={(e) => update('fileName', e.target.value)} />
+          <input value={v.fileName} onChange={(e) => update('fileName', e.target.value)} placeholder="例如 example-app.jar" />
         </Field>
         <div className="wide">
           <Switch
@@ -593,7 +622,7 @@ export function TargetForm({ initial, db, onSave, onClose, initialTab }: SavePro
             onChange={(x) => update('production', x)}
           />
         </div>
-        <p className="code wide">{remoteJar(v)}</p>
+        {v.directory && v.fileName && <p className="code wide">{remoteJar(v)}</p>}
       </div>
       <div role="tabpanel" id={tabId + '-panel-运行方式'} aria-labelledby={tabId + '-运行方式'} hidden={tab !== '运行方式'}>
         {desktop && (
@@ -647,10 +676,10 @@ export function TargetForm({ initial, db, onSave, onClose, initialTab }: SavePro
           <>
             <div className="form-grid">
               <Field label="停止命令" hint="在远程 JAR 目录执行" wide>
-                <input value={v.stop} onChange={(e) => update('stop', e.target.value)} />
+                <CommandInput label="停止命令" value={v.stop} onChange={(value) => update('stop', value)} onGenerate={() => generateCommand('stop')} />
               </Field>
               <Field label="启动命令" wide>
-                <input value={v.start} onChange={(e) => update('start', e.target.value)} />
+                <CommandInput label="启动命令" value={v.start} onChange={(value) => update('start', value)} onGenerate={() => generateCommand('start')} />
               </Field>
               <Field
                 label="替代重启命令"

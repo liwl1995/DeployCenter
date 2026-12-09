@@ -72,12 +72,12 @@ export function TrustDialog({ request, onClose }: { request: TrustRequest; onClo
         >
           拒绝连接
         </Button>
-        <Button
+        <Button busy={busy}
           variant="default" size="compact"
           disabled={busy || (request.changed && word !== 'TRUST')}
           onClick={() => void decide(true)}
         >
-          {busy ? '正在处理…' : request.changed ? '确认更新信任并继续' : '信任并继续'}
+          {request.changed ? '确认更新信任并继续' : '信任并继续'}
         </Button>
       </footer>
     </Modal>
@@ -144,8 +144,8 @@ export function CredentialPrompt({
         </p>
       )}
       <footer className="modal-actions">
-        <Button variant="default" size="compact" disabled={busy}>
-          {busy ? '处理中…' : label}
+        <Button busy={busy} variant="default" size="compact" disabled={busy}>
+          {label}
         </Button>
       </footer>
     </form>

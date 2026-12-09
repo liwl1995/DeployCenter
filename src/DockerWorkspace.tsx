@@ -772,7 +772,7 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
       {dialog?.kind === 'read' && <DockerReadModal title={dialog.title} request={dialog.request} read={read} onClose={close} />}
       {dialog?.kind === 'restore-compose' && <Modal title="恢复 Compose 登记" onClose={close} closeDisabled={working} footer={<>
         <Button variant="neutral" disabled={working} onClick={close}>取消</Button>
-        <Button disabled={working || busy} onClick={() => void restoreCompose()}>{working ? '正在恢复…' : '从备份恢复'}</Button>
+        <Button busy={working} disabled={working || busy} onClick={() => void restoreCompose()}>从备份恢复</Button>
       </>}>
         <p>恢复本机 Docker 管理中的 Compose 项目登记。损坏的原文件会留在数据目录，供排查使用。</p>
         {dialogError && <p className="warning" role="alert">{dialogError}</p>}

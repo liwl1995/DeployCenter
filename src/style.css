@@ -185,6 +185,26 @@ hr {
   min-height: var(--h-control);
   padding-inline: var(--space-3);
 }
+[data-button-busy] {
+  position: relative;
+}
+[data-button-busy]::after {
+  content: '';
+  position: absolute;
+  inset-inline: 20%;
+  inset-block-end: 2px;
+  height: 2px;
+  border-radius: var(--radius-pill);
+  background: currentColor;
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-button-busy]::after { animation: button-busy-pulse 1s ease-in-out infinite alternate; }
+}
+@keyframes button-busy-pulse {
+  from { opacity: 0.3; }
+  to { opacity: 1; }
+}
 .button-quiet {
   border-color: transparent;
   background: transparent;
@@ -1154,6 +1174,16 @@ p.code,
 }
 .path-input input {
   flex: 1;
+}
+.command-input { position: relative; min-width: 0; }
+.command-input > input { width: 100%; padding-inline-end: 64px; }
+.command-input > button {
+  position: absolute;
+  inset-inline-end: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+  height: 24px;
+  min-height: 0;
 }
 .path-input .path-preview {
   text-overflow: ellipsis;

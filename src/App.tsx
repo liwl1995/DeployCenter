@@ -825,23 +825,16 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
     setPage('deploy');
     notify('success', '已准备重试', '将复用本次任务产物。部署前请重新确认配置。');
   }
+  function openNewService() {
+    setDialog({ kind: 'service', value: { ...newService(), id: uid(), jarDir: '', jarName: '' } });
+  }
   function newTarget(): Target {
-    const example = newTargetTemplate(serviceId, db.servers[0]?.id || '');
     return {
-      ...example,
+      ...newTargetTemplate(serviceId, db.servers.length === 1 ? db.servers[0].id : ''),
       id: uid(),
-      serviceId,
-      serverId: db.servers[0]?.id || '',
-      name: '新环境',
-      directory: '/opt/services/' + service.code,
-      fileName: service.jarName,
-      mode: 'jar',
-      container: '',
-      containerJar: '',
-      chmod: true,
-      stop: `./${service.jarName} stop`,
-      start: `./${service.jarName} start`,
-      production: false,
+      fileName: '',
+      chmod: false,
+      createDirectory: true,
       version: '未部署',
       lastDeploy: '—',
       healthState: '未检测',
@@ -1068,6 +1061,7 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
       <Button
         variant="default" size="compact"
         disabled={!!checkingServer}
+        busy={checkingServer === s.id}
         onClick={() =>
           fixture
             ? notify('info', '原型模式', '正式版将展示主机指纹及认证结果。')
@@ -1077,7 +1071,7 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
               : setNativeDialog({ title: '测试连接 · ' + s.name, server: s })
         }
       >
-        {checkingServer === s.id ? '正在验证…' : '测试连接'}
+        测试连接
       </Button>
       <MoreMenu
         label={'更多服务器' + s.name + '操作'}
@@ -1539,7 +1533,7 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
           )}
           {page === 'deploy' && !db.services.length && (
             <EmptyServiceWorkspace
-              onAdd={() => setDialog({ kind: 'service', value: { ...newService(), id: uid() } })}
+              onAdd={openNewService}
               onImport={() => void importNative()}
             />
           )}
@@ -1836,7 +1830,7 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
               }
             />
           )}
-          {page === 'services' && <ServicesWorkspace db={db} taskRows={taskRows} onAdd={() => setDialog({ kind: 'service', value: { ...newService(), id: uid() } })} onPickIcon={(id) => pickIcon('service', id)} renderActions={serviceActions} />}
+          {page === 'services' && <ServicesWorkspace db={db} taskRows={taskRows} onAdd={openNewService} onPickIcon={(id) => pickIcon('service', id)} renderActions={serviceActions} />}
           {page === 'targets' && <TargetsWorkspace db={db} serviceId={serviceId} runtime={runtime} onService={selectService} onConfigure={setPage} onAdd={() => setDialog({ kind: 'target', value: newTarget() })} onPickIcon={(id) => pickIcon('target', id)} renderActions={targetActions} />}
           {page === 'servers' && (
             <ServersWorkspace

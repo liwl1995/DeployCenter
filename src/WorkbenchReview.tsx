@@ -121,11 +121,11 @@ export function WorkbenchReviewPanel({
             </p>
           )}
           <footer className="modal-actions">
-            <Button
+            <Button busy={busy}
               variant="default" size="compact"
               disabled={busy || !!error || typed !== review.target}
             >
-              {busy ? '正在处理…' : actionLabel[review.action]}
+              {actionLabel[review.action]}
             </Button>
           </footer>
         </form>

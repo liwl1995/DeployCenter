@@ -522,7 +522,10 @@ test('弹窗固定底栏、路径浏览、服务器提醒和带图标下拉', as
     ipcMain.removeHandler('deploy:test-draft');
     ipcMain.handle('deploy:test-draft', () => ({ ok: true, output: '夹具详情不应显示', time: new Date().toISOString() }));
     ipcMain.removeHandler('deploy:test-connection');
-    ipcMain.handle('deploy:test-connection', () => { throw new Error('测试夹具无法连接'); });
+    ipcMain.handle('deploy:test-connection', async () => {
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      throw new Error('测试夹具无法连接');
+    });
     dialog.showOpenDialog = async (parentOrOptions, requested?: Electron.OpenDialogOptions) => {
       const options = requested ?? parentOrOptions as Electron.OpenDialogOptions;
       const directory = options.properties?.includes('openDirectory');
@@ -543,12 +546,32 @@ test('弹窗固定底栏、路径浏览、服务器提醒和带图标下拉', as
   await page.keyboard.press('Escape');
 
   await button('服务器').click();
-  await button('测试连接').first().click();
+  const testConnection = button('测试连接').first();
+  const serverActionsLayout = () => testConnection.evaluate((control) =>
+    Array.from(control.parentElement!.children, (item) => {
+      const { x, y, width, height } = item.getBoundingClientRect();
+      return [x, y, width, height];
+    }),
+  );
+  const labelOffset = (button: typeof testConnection) => button.evaluate((control) => {
+    const range = document.createRange();
+    range.selectNodeContents(control);
+    const label = range.getBoundingClientRect();
+    const button = control.getBoundingClientRect();
+    return Math.abs(label.left + label.width / 2 - button.left - button.width / 2);
+  });
+  const beforeConnection = await serverActionsLayout();
+  expect(await labelOffset(testConnection)).toBeLessThanOrEqual(1);
+  await testConnection.click();
+  await expect(testConnection).toHaveAttribute('aria-busy', 'true');
+  expect(await serverActionsLayout()).toEqual(beforeConnection);
+  expect(await labelOffset(testConnection)).toBeLessThanOrEqual(1);
   await expect(page.locator('.toast')).toContainText('测试夹具无法连接');
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await page.getByRole('button', { name: /^编辑服务器/ }).first().click();
   const server = dialog('服务器配置');
   const serverVerify = server.getByRole('button', { name: '验证', exact: true });
+  expect(await labelOffset(serverVerify)).toBeLessThanOrEqual(1);
   const serverBox = await server.boundingBox();
   await serverVerify.click();
   await expect(page.locator('.toast')).toContainText('连接验证通过');
@@ -568,6 +591,14 @@ test('弹窗固定底栏、路径浏览、服务器提醒和带图标下拉', as
   await server.getByRole('button', { name: '取消', exact: true }).click();
 
   await button('服务管理').click();
+  await button('添加服务').click();
+  const newServiceDialog = dialog('服务与构建配置');
+  for (const [label, placeholder] of [['产物目录', '例如 target'], ['本地 JAR 文件名', '例如 example-app.jar']]) {
+    const field = newServiceDialog.getByLabel(label, { exact: true });
+    await expect(field).toHaveValue('');
+    await expect(field).toHaveAttribute('placeholder', placeholder);
+  }
+  await newServiceDialog.getByRole('button', { name: '取消', exact: true }).click();
   await page.getByRole('button', { name: /更换服务.*图标/ }).first().click();
   const iconGrid = page.getByRole('group', { name: '图标列表' });
   const customIcon = iconGrid.getByRole('button').nth(1);
@@ -588,6 +619,9 @@ test('弹窗固定底栏、路径浏览、服务器提醒和带图标下拉', as
   await expect(filter.locator('.entity-select-trigger svg')).toHaveAttribute('class', svgClass!);
   await button('添加部署目标').click();
   const target = dialog('部署目标配置');
+  for (const label of ['环境名称', '远程 JAR 目录', '远程 JAR 文件名', '关联服务器']) {
+    await expect(target.getByLabel(label, { exact: true })).toHaveValue('');
+  }
   const choose = target.getByRole('combobox', { name: '关联服务', exact: true });
   await choose.press('Space');
   await expect.poll(() => choose.evaluate((element) => element.matches(':open'))).toBe(true);
@@ -606,7 +640,24 @@ test('弹窗固定底栏、路径浏览、服务器提醒和带图标下拉', as
   await target.getByRole('button', { name: '下一步' }).click();
   await expect(target.getByRole('tab', { name: '运行方式' })).toHaveAttribute('aria-selected', 'true');
   expect(await footer.boundingBox()).toEqual(box);
+  await expect(target.getByRole('switch', { name: '替换后执行 chmod +x' })).not.toBeChecked();
+  await target.getByRole('button', { name: '生成启动命令' }).click();
+  await expect(page.locator('.toast')).toContainText('请先填写有效的远程 JAR 文件名');
+  await expect(target.getByLabel('启动命令', { exact: true })).toHaveValue('');
   await target.getByRole('button', { name: '上一步' }).click();
+  await target.getByLabel('远程 JAR 文件名', { exact: true }).fill('example app.jar');
+  await target.getByRole('button', { name: '下一步' }).click();
+  const stop = target.getByLabel('停止命令', { exact: true });
+  await stop.fill('systemctl stop example');
+  await target.getByRole('button', { name: '生成启动命令' }).click();
+  await expect(target.getByLabel('启动命令', { exact: true })).toHaveValue("'./example app.jar' start");
+  await expect(stop).toHaveValue('systemctl stop example');
+  await target.getByRole('button', { name: '生成停止命令' }).click();
+  await expect(stop).toHaveValue("'./example app.jar' stop");
+  await target.getByRole('button', { name: '下一步' }).click();
+  await target.getByRole('button', { name: '下一步' }).click();
+  await expect(target.getByRole('switch', { name: '允许创建不存在的远程目录' })).toBeChecked();
+  await target.getByRole('tab', { name: '基本信息' }).click();
   expect(await footer.boundingBox()).toEqual(box);
 
   await size(900, 600);

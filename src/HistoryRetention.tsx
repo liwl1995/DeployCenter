@@ -80,10 +80,10 @@ export function HistoryRetention({ api, db, disabled, onApplyLocal }: {
           returnFocus={limitInput.current ?? undefined}
           footer={<>
             <Button variant="neutral" onClick={() => setPlan(undefined)} disabled={busy}>返回</Button>
-            <Button disabled={busy || disabled} onClick={() => void run(async () => {
+            <Button busy={busy} disabled={busy || disabled} onClick={() => void run(async () => {
               if (api) await api.applyHistoryRetention(plan.token, true);
               else onApplyLocal(policy);
-            }, true)}>{busy ? '正在应用…' : '应用历史保留规则'}</Button>
+            }, true)}>应用历史保留规则</Button>
           </>}>
           <p>保留最近 {policy.historyLimit} 条目标记录{policy.historyDays ? '，最长 ' + policy.historyDays + ' 天' : ''}。</p>
           <p>预计移除 {plan.records} 条目标记录和 {plan.tasks} 个任务的记录，释放约 {storageSize(plan.logBytes)} 日志空间。</p>

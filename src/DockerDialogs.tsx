@@ -201,8 +201,8 @@ export function DockerLogWorkspace({ name, server, request, read, followLogs, on
               if (enabled && !pending) reload();
             }} />自动刷新</label>}
             <Button variant="neutral" size="compact" onClick={reload} disabled={pending || customDirty}><RefreshCw size={15} />刷新</Button>
-            <Button variant="neutral" size="compact" onClick={() => void exportLoaded()} disabled={!content || exporting || customDirty}
-              title="导出当前时间范围内已读取的日志，包含本机筛选隐藏的行"><Download size={15} />{exporting ? '正在导出…' : '导出已加载日志'}</Button>
+            <Button busy={exporting} variant="neutral" size="compact" onClick={() => void exportLoaded()} disabled={!content || exporting || customDirty}
+              title="导出当前时间范围内已读取的日志，包含本机筛选隐藏的行"><Download size={15} />导出已加载日志</Button>
           </div>
         </div>
         {custom && <form className="row wrap docker-log-range" aria-label="自定义日志时间" onSubmit={(event) => { event.preventDefault(); applyRange(); }}>

@@ -250,7 +250,7 @@ export function DirectorySettings({
           size="form"
           footer={<>
           {active ? (
-            <Button
+            <Button busy={cancelling}
               variant="neutral" size="compact"
               ref={cancelButton}
               disabled={cancelling}
@@ -263,7 +263,7 @@ export function DirectorySettings({
                 });
               }}
             >
-              {cancelling ? '正在取消，等待安全清理…' : '取消迁移，保留原目录'}
+              取消迁移，保留原目录
             </Button>
           ) : pending ? (
             <>
@@ -298,12 +298,12 @@ export function DirectorySettings({
               <Button variant="neutral" size="compact" disabled={busy} onClick={() => setWizard(false)}>
                 取消
               </Button>
-              <Button
+              <Button busy={busy}
                 variant="default" size="compact"
                 disabled={busy || !!blocked || !parent || (!!check && !check.valid)}
                 onClick={() => void (check?.valid ? start() : propose())}
               >
-                {busy ? '检查中…' : check?.valid ? '开始迁移' : '检查并准备迁移'}
+                {check?.valid ? '开始迁移' : '检查并准备迁移'}
               </Button>
               {check && (
                 <Button variant="link" size="compact" disabled={busy} onClick={() => setCheck(undefined)}>
@@ -315,6 +315,7 @@ export function DirectorySettings({
           </>}
         >
             <div className="migration-body">
+              {cancelling && <p className="note" role="status">正在取消，等待安全清理…</p>}
               <ol className="migration-stages" aria-label="迁移阶段">
                 {['准备', '复制', '校验', '完成待重启'].map((text, i) => (
                   <li

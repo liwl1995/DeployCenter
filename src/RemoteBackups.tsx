@@ -109,7 +109,7 @@ export function RemoteBackups({
           />
         </Field>
       )}
-      <Button
+      <Button busy={busy}
         variant="neutral" size="compact"
         disabled={busy}
         onClick={() =>
@@ -122,7 +122,7 @@ export function RemoteBackups({
           })
         }
       >
-        {busy ? '正在处理…' : '读取备份列表（只读）'}
+        读取备份列表（只读）
       </Button>
       {error && (
         <p role="alert" className="warning">
@@ -227,7 +227,7 @@ export function RemoteBackups({
             <Button variant="neutral" size="compact" disabled={busy} onClick={() => setConfirm(false)}>
               返回列表
             </Button>
-            <Button
+            <Button busy={busy}
               variant="danger" size="compact"
               disabled={busy || (plan.production && word !== plan.environment)}
               onClick={() =>
@@ -242,7 +242,7 @@ export function RemoteBackups({
                 })
               }
             >
-              {busy ? '清理中，请等待结果' : '确认清理'}
+              确认清理
             </Button>
           </div>
         </Modal>

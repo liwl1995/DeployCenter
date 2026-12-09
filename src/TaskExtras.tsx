@@ -101,8 +101,8 @@ export function DiagnosticPanel({
           />
         </Field>
       )}
-      <Button variant="default" size="compact" disabled={busy} onClick={() => void execute()}>
-        {busy ? '读取中…' : '执行只读诊断'}
+      <Button busy={busy} variant="default" size="compact" disabled={busy} onClick={() => void execute()}>
+        执行只读诊断
       </Button>
       {error && (
         <p className="warning" role="alert">

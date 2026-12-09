@@ -366,8 +366,7 @@ export function ReleaseManifest({ api, db, run, liveTask, showRun, setShowRun, d
             board.current?.scrollTo(0, 0);
           })}><Rocket size={15} />开始发布</Button>
         </>}
-        {step === 2 && run?.state === 'running' && <Button variant="danger" onClick={() => setModal('cancel')}>取消清单</Button>}
-        {step === 2 && run?.state === 'cancelling' && <Button variant="neutral" disabled>正在取消</Button>}
+        {step === 2 && active && <Button variant="danger" busy={run?.state === 'cancelling'} onClick={() => setModal('cancel')}>取消清单</Button>}
         {step === 2 && run?.state === 'paused' && <>
           <Button variant="danger" disabled={busy} onClick={() => setModal('end')}>结束清单</Button>
           {unresolved ? <Button disabled={busy} onClick={() => void action(() => api.checkRelease())}>刷新核实结果</Button>

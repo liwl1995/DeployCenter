@@ -448,8 +448,8 @@ function BuildImageForm({
                 </select>
               </Field>
             </div>
-            <Button type="button" variant="neutral" size="compact" disabled={!ready || checking} onClick={() => void checkEngine()}>
-              {checking ? '检测中…' : '检测环境'}
+            <Button busy={checking} type="button" variant="neutral" size="compact" disabled={!ready || checking} onClick={() => void checkEngine()}>
+              检测环境
             </Button>
           </div>
           {wslError && <div className="row wrap wide image-build-wsl-error" data-inactive={engine !== 'wsl'} inert={engine !== 'wsl'}>
@@ -554,9 +554,9 @@ function BuildImageForm({
         )}
       </div>
       <footer className="deployment-footer image-footer" role="group" aria-label="镜像构建操作">
-        <Button type="submit" disabled={!ready || checking || busy || starting}>
+        <Button busy={starting} type="submit" disabled={!ready || checking || busy || starting}>
           <Hammer size={16} />
-          {starting ? '正在启动…' : '构建并导出'}
+          构建并导出
         </Button>
       </footer>
     </form>
@@ -723,13 +723,13 @@ function ImagePackages({
                     <td>
                       <ImageUploadCancel job={job} onCancel={onCancelUpload} />
                       {job.kind === 'build' && job.status === 'running' && (
-                        <Button
+                        <Button busy={!!job.cancelling}
                           variant="neutral"
                           size="compact"
                           disabled={job.cancelling}
                           onClick={() => onCancelBuild(job.id)}
                         >
-                          {job.cancelling ? '正在取消…' : '取消构建'}
+                          取消构建
                         </Button>
                       )}
                       {job.kind === 'build' && job.status === 'success' && job.archive && (
@@ -807,8 +807,8 @@ function ImageUploadCancel({
 }) {
   if (!uploading(job)) return null;
   return (
-    <Button variant="neutral" size={size} disabled={job.cancelling} onClick={() => onCancel(job.id)}>
-      {job.cancelling ? '正在取消…' : '取消上传'}
+    <Button busy={!!job.cancelling} variant="neutral" size={size} onClick={() => onCancel(job.id)}>
+      取消上传
     </Button>
   );
 }
