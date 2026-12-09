@@ -65,7 +65,7 @@ it('快捷范围包含今天，跨月及闰年正确，自定义比较不使用�
   expect(withinDateRange('2024-03-02', { from: '2024-02-24', to: '2024-03-01' })).toBe(false);
   expect(withinDateRange('未知日期', { from: '2024-02-24', to: '2024-03-01' })).toBe(false);
 });
-it('自定义日期范围使用主题日历，倒置范围禁用，取消不更改筛选', async () => {
+it('自定义日期范围在同一个日历选择，支持跨月反向选择、同日和取消', async () => {
   const user = userEvent.setup(),
     change = vi.fn();
   const { container } = render(
@@ -76,16 +76,22 @@ it('自定义日期范围使用主题日历，倒置范围禁用，取消不更�
   expect(change).toHaveBeenLastCalledWith(recentDates(7));
   change.mockClear();
   await user.click(screen.getByRole('button', { name: '自定义' }));
-  await user.click(screen.getByRole('button', { name: '开始日期' }));
+  expect(screen.getByRole('button', { name: '2026-02-03' }).getAttribute('aria-pressed')).toBe('true');
   await user.click(screen.getByRole('button', { name: '2026-02-06' }));
   expect(screen.getByRole('button', { name: '应用日期范围' }).hasAttribute('disabled')).toBe(true);
-  expect(screen.getByRole('alert').textContent).toContain('不能晚于');
-  await user.click(screen.getByRole('button', { name: '结束日期' }));
-  await user.click(screen.getByRole('button', { name: '2026-02-08' }));
+  await user.click(screen.getByRole('button', { name: '上个月' }));
+  await user.click(screen.getByRole('button', { name: '2026-01-29' }));
+  expect(screen.getByRole('button', { name: '2026-01-30' }).getAttribute('aria-pressed')).toBe('true');
   await user.click(screen.getByRole('button', { name: '应用日期范围' }));
-  expect(change).toHaveBeenLastCalledWith({ from: '2026-02-06', to: '2026-02-08' });
+  expect(change).toHaveBeenLastCalledWith({ from: '2026-01-29', to: '2026-02-06' });
+  await user.click(screen.getByRole('button', { name: '自定义' }));
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: '2026-02-02' }));
+  await user.keyboard('{ArrowRight}{Enter}{Enter}');
+  await user.click(screen.getByRole('button', { name: '应用日期范围' }));
+  expect(change).toHaveBeenLastCalledWith({ from: '2026-02-03', to: '2026-02-03' });
   change.mockClear();
   await user.click(screen.getByRole('button', { name: '自定义' }));
+  await user.click(screen.getByRole('button', { name: '2026-02-08' }));
   await user.click(screen.getByRole('button', { name: '取消' }));
   expect(change).not.toHaveBeenCalled();
 });

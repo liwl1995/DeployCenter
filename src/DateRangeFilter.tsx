@@ -1,36 +1,52 @@
 import { Button } from './design/ui/button';
 import { useState } from 'react';
-import { Modal, Field } from './ui';
-import { DateFilter } from './DateFilter';
+import { Modal } from './ui';
+import { DateRangeCalendar } from './DateRangeCalendar';
 import { recentDates, type DateRange } from './date-range';
+import { SegmentedControl } from './design/ui/segmented-control';
+
+const statisticsPresets = [
+  { label: '近 7 天', value: 7 },
+  { label: '近 30 天', value: 30 },
+  { label: '近 90 天', value: 90 },
+];
+
 export function DateRangeFilter({
   value,
   onChange,
+  statistics = false,
 }: {
   id?: string;
   value: DateRange;
   onChange: (range: DateRange) => void;
+  statistics?: boolean;
 }) {
   const [open, setOpen] = useState(false),
     [draft, setDraft] = useState(value);
   const valid = !!draft.from && !!draft.to && draft.from <= draft.to;
+  const activePreset = statistics ? statisticsPresets.find(({ value: days }) => {
+    const range = recentDates(days);
+    return range.from === value.from && range.to === value.to;
+  })?.value : undefined;
   return (
     <div className="date-range-control" role="group" aria-label="部署日期">
       <div className="date-shortcuts">
-        {[
+        {statistics ? <SegmentedControl size="sm" aria-label="统计日期快捷范围" items={statisticsPresets}
+          value={activePreset ?? 0} onValueChange={(days) => onChange(recentDates(days))} /> : [
           { label: '全部日期', days: 0 },
           { label: '今天', days: 1 },
           { label: '近 7 天', days: 7 },
           { label: '近 30 天', days: 30 },
-        ].map(({ label, days }) => (
-          <Button
+        ].map(({ label, days }) => {
+          const range = days ? recentDates(days) : { from: '', to: '' };
+          return <Button
             key={label}
             variant="neutral" size="compact"
-            onClick={() => onChange(days ? recentDates(days) : { from: '', to: '' })}
+            onClick={() => onChange(range)}
           >
             {label}
-          </Button>
-        ))}
+          </Button>;
+        })}
         <Button
           variant="neutral" size="compact"
           onClick={() => {
@@ -38,31 +54,16 @@ export function DateRangeFilter({
             setOpen(true);
           }}
         >
-          自定义
+          {statistics ? '日期范围' : '自定义'}
         </Button>
       </div>
-      {(value.from || value.to) && (
+      {!statistics && (value.from || value.to) && (
         <p className="note" role="status">
           {value.from} 至 {value.to}
         </p>
       )}
       {open && (
-        <Modal title="自定义日期范围" onClose={() => setOpen(false)}>
-          <p className="note">包含开始与结束日期，格式 YYYY-MM-DD。</p>
-          <div className="form-grid">
-            <Field label="开始日期">
-              <DateFilter value={draft.from} onChange={(from) => setDraft({ ...draft, from })} />
-            </Field>
-            <Field label="结束日期">
-              <DateFilter value={draft.to} onChange={(to) => setDraft({ ...draft, to })} />
-            </Field>
-          </div>
-          {draft.from && draft.to && draft.from > draft.to && (
-            <p className="warning" role="alert">
-              开始日期不能晚于结束日期。
-            </p>
-          )}
-          <footer className="modal-actions">
+        <Modal title="自定义日期范围" onClose={() => setOpen(false)} footer={<>
             <Button variant="neutral" size="compact" onClick={() => setOpen(false)}>
               取消
             </Button>
@@ -76,7 +77,8 @@ export function DateRangeFilter({
             >
               应用日期范围
             </Button>
-          </footer>
+        </>}>
+          <DateRangeCalendar value={draft} onChange={setDraft} />
         </Modal>
       )}
     </div>

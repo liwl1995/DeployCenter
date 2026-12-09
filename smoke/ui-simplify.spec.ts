@@ -138,9 +138,14 @@ test.beforeEach(async ({}, info) => {
       task.status = 'partial';
       task.targets[0].status = i === 1 ? 'unverified' : 'success';
       task.targets[0].elapsed = 20;
+      for (const step of task.targets[0].steps) {
+        step.status = 'success';
+        step.elapsed = 2;
+      }
       task.targets[1].status = 'failed';
       task.targets[1].elapsed = 40;
       task.targets[1].error = '健康检查未通过';
+      task.targets[1].steps.find((step) => step.key === 'health')!.status = 'failed';
       store.complete(task, false);
     }
   }
@@ -668,10 +673,9 @@ test('历史默认优先记录，筛选弹层支持应用取消与日期嵌套�
     await modal.getByLabel('任务结果', { exact: true }).selectOption('failed');
     await modal.getByRole('button', { name: '自定义', exact: true }).click();
     const dates = page.getByRole('dialog', { name: '自定义日期范围', exact: true });
-    await dates.getByRole('button', { name: '开始日期', exact: true }).click();
     await expect(dates.getByRole('group', { name: '选择部署日期' })).toBeVisible();
     await page.keyboard.press('Escape');
-    await page.keyboard.press('Escape');
+    await expect(dates).toHaveCount(0);
     await expect(modal).toBeVisible();
     await expect(modal.getByRole('button', { name: '应用', exact: true })).toBeInViewport({
       ratio: 1,
@@ -916,7 +920,7 @@ test('部署历史全文搜索按服务和目标限定范围，保留超出片�
   await boundaries();
 });
 
-test('部署统计共享筛选，键盘可切换，在两种主题与高缩放下保持可用', async () => {
+test('部署统计筛选、热力图和表格可交互，两种主题与高缩放下保持可用', async () => {
   test.setTimeout(120_000);
   const page = await app.firstWindow();
   const openHistory = () => page.getByRole('navigation').getByRole('button', { name: '部署历史', exact: true }).click();
@@ -929,45 +933,86 @@ test('部署统计共享筛选，键盘可切换，在两种主题与高缩放�
   await records.focus();
   await page.keyboard.press('ArrowRight');
   await expect(stats).toBeFocused();
-  await expect(panel.getByText('3 / 6 个目标 · 含健康未验证')).toBeVisible();
-  await expect(panel.getByText('平均目标耗时')).toBeVisible();
-  await expect(panel.getByText('健康检查未通过')).toBeVisible();
-  await expect(panel.getByRole('img', { name: '成功率趋势' })).toBeVisible();
+  await expect(panel.getByText('50.0%', { exact: true })).toBeVisible();
+  await expect(panel.getByRole('heading', { name: '耗时构成' })).toBeVisible();
+  await expect(panel.getByText('3 个已部署目标', { exact: true })).toBeVisible();
+  const service = panel.getByRole('combobox', { name: '筛选统计服务' });
+  await expect(panel.getByRole('combobox')).toHaveCount(1);
+  await expect(service).toHaveValue('all');
+
+  const calendar = panel.locator('.deploy-stats-calendar');
+  const days = calendar.locator('button[data-day]');
+  await expect.poll(() => days.count()).toBeGreaterThan(90);
+  const visibleDays = await days.count();
+  await expect(calendar.locator('.deploy-stats-heat-legend')).toHaveCount(0);
+  const lastDay = calendar.locator('button[data-day]').last();
+  const popup = page.locator('.deploy-stats-day-tooltip:not([data-state="closed"])');
+  await lastDay.hover();
+  await expect(popup).toContainText('部署 2 次');
+  await expect(popup).toContainText('失败 1');
+  expect((await popup.locator(':scope > span').allTextContents()).slice(0, 5))
+    .toEqual(['部署 2 次', '成功 1', '健康未验证 0', '失败 1', '回滚 0']);
+  await panel.getByRole('heading', { name: /部署节奏/ }).hover();
+  await expect(popup).toHaveCount(0);
+  await page.keyboard.press('Tab');
+  const firstDay = calendar.locator('button[data-day]').first();
+  await firstDay.focus();
+  await page.keyboard.press('ArrowDown');
+  await expect(calendar.locator('button[data-day]').nth(1)).toBeFocused();
+  await expect(popup).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(popup).toHaveCount(0);
+  await panel.getByRole('button', { name: '失败次数' }).click();
+  await expect(calendar).toHaveAttribute('data-metric', 'failed');
+  await expect(lastDay).toHaveAttribute('data-level', '1');
+  await panel.getByRole('button', { name: '按原因' }).click();
+  await expect(panel.getByText('健康检查未通过', { exact: true })).toBeVisible();
+  await panel.getByRole('button', { name: '近 7 天' }).click();
+  const presets = panel.getByRole('group', { name: '统计日期快捷范围' });
+  await expect(presets.getByRole('button', { name: '近 7 天' })).toHaveAttribute('aria-pressed', 'true');
+  await expect(days).toHaveCount(visibleDays);
+  await panel.getByRole('button', { name: '日期范围' }).click();
+  const range = page.getByRole('dialog', { name: '自定义日期范围' });
+  await expect(range).toBeVisible();
+  const dateGrid = range.getByRole('group', { name: '选择部署日期' });
+  const datesLayout = await dateGrid.evaluate((element) => {
+    const dates = [...element.querySelectorAll('button')].slice(6, 14);
+    const rows = new Set(dates.map((button) => button.getBoundingClientRect().top));
+    const columns = new Set(dates.map((button) => button.getBoundingClientRect().left));
+    return { rows: rows.size, columns: columns.size };
+  });
+  expect(datesLayout).toEqual({ rows: 2, columns: 7 });
+  const startDay = dateGrid.locator('button[tabindex="0"]');
+  await expect(startDay).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(range.getByRole('button', { name: '应用日期范围' })).toBeDisabled();
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('Enter');
+  await expect(range.getByRole('button', { name: '应用日期范围' })).toBeEnabled();
+  await page.keyboard.press('Escape');
+  await expect(range).toHaveCount(0);
+  const table = panel.getByRole('table', { name: '按服务统计' });
+  await expect(panel.getByRole('heading', { name: '平均目标耗时' })).toBeVisible();
+  await table.getByRole('button', { name: '最长耗时' }).click();
+  await expect(table.getByRole('columnheader', { name: '最长耗时' })).toHaveAttribute('aria-sort', 'descending');
+  await table.getByRole('button', { name: '中文空格项目0', exact: true }).click();
+  await expect(service).toHaveValue('workspace-smoke');
+  await expect(panel.getByRole('table', { name: '按部署目标统计' })).toBeVisible();
+
+  await records.click();
   const trigger = page.getByRole('button', { name: '筛选部署历史', exact: true });
   const filter = page.getByRole('dialog', { name: '筛选部署历史', exact: true });
   await trigger.click();
-  await expect(filter.getByLabel('任务结果')).toHaveCount(0);
   await filter.getByLabel('环境', { exact: true }).selectOption('环境1');
-  await filter.getByRole('button', { name: '取消', exact: true }).click();
-  await expect(trigger).toBeFocused();
-  await expect(panel.getByText('3 / 6 个目标 · 含健康未验证')).toBeVisible();
-  await trigger.click();
-  await filter.getByLabel('环境', { exact: true }).selectOption('环境1');
-  await filter.getByRole('button', { name: '应用', exact: true }).click();
-  await expect(panel.getByText('0 / 3 个目标 · 含健康未验证')).toBeVisible();
-  await records.click();
-  await expect(page.getByRole('button', { name: '移除环境：环境1' })).toBeVisible();
-  await expect(page.locator('.history-task')).toHaveCount(3);
-  await stats.click();
-  await trigger.click();
-  await filter.getByRole('button', { name: '今天', exact: true }).click();
-  await filter.getByRole('button', { name: '应用', exact: true }).click();
-  await expect(panel.getByText('0 / 1 个目标 · 含健康未验证')).toBeVisible();
-  await page.getByRole('button', { name: '全部清除', exact: true }).click();
-  await panel.getByRole('button', { name: '筛选服务：中文空格项目0' }).click();
-  await expect(page.getByRole('button', { name: '移除服务：中文空格项目0' })).toBeVisible();
-  await trigger.click();
-  await filter.getByLabel('环境', { exact: true }).selectOption('环境1');
-  await filter.getByRole('button', { name: '应用', exact: true }).click();
-  await expect(panel.getByText('0 / 3 个目标 · 含健康未验证')).toBeVisible();
-  await trigger.click();
   await filter.getByLabel('服务器', { exact: true }).selectOption('offline');
   await filter.getByRole('button', { name: '应用', exact: true }).click();
-  await expect(panel.getByRole('heading', { name: '暂无可统计的部署记录' })).toBeVisible();
-  await records.click();
+  await expect(page.getByRole('button', { name: '移除环境：环境1' })).toBeVisible();
   await expect(page.locator('.history-task')).toHaveCount(0);
   await stats.click();
-  await page.getByRole('button', { name: '全部清除', exact: true }).click();
+  await expect(panel.getByText('50.0%', { exact: true })).toBeVisible();
+  await expect(service).toHaveValue('workspace-smoke');
+  await expect(presets.getByRole('button', { name: '近 7 天' })).toHaveAttribute('aria-pressed', 'true');
+  await panel.getByRole('button', { name: '重置', exact: true }).click();
 
   for (const theme of ['light', 'dark']) {
     await page.getByRole('button', { name: '设置', exact: true }).click();
@@ -978,7 +1023,7 @@ test('部署统计共享筛选，键盘可切换，在两种主题与高缩放�
     await page.getByRole('button', { name: '返回应用', exact: true }).click();
     await openHistory();
     await expect(stats).toHaveAttribute('aria-selected', 'true');
-    for (const [width, height, zoom] of [[900, 600, 1], [900, 600, 1.5], [1000, 620, 1.25], [1280, 800, 1], [1600, 900, 1]]) {
+    for (const [width, height, zoom] of [[900, 600, 1], [900, 600, 1.5], [1000, 650, 1], [1000, 620, 1.25], [1280, 800, 1], [1600, 900, 1]]) {
       await app.evaluate(({ BrowserWindow }, [w, h, factor]) => {
         const win = BrowserWindow.getAllWindows()[0];
         win.setContentSize(w, h);
@@ -987,16 +1032,22 @@ test('部署统计共享筛选，键盘可切换，在两种主题与高缩放�
       }, [width, height, zoom]);
       await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(Math.round(width / zoom));
       await boundaries();
-      await expect(trigger).toBeInViewport({ ratio: 1 });
-      const pointOffset = await panel.getByRole('img', { name: '成功率趋势' }).evaluate((chart) => {
-        const point = chart.parentElement!.querySelector('.deploy-stats-dot')!.getBoundingClientRect();
-        return point.top + point.height / 2 - chart.getBoundingClientRect().top;
-      });
-      expect(pointOffset).toBeCloseTo(60, 0);
-      await trigger.click();
-      await expect(filter.getByRole('button', { name: '应用', exact: true })).toBeInViewport({ ratio: 1 });
+      const custom = panel.getByRole('button', { name: '日期范围' });
+      await expect(custom).toBeInViewport({ ratio: 1 });
+      const cell = await firstDay.boundingBox();
+      expect(cell!.width).toBe(cell!.height);
+      expect(await firstDay.evaluate((day) => getComputedStyle(day).borderTopLeftRadius)).toBe('3px');
+      if (width === 1600) await expect(days).toHaveCount(366);
+      await custom.click();
+      await expect(range.getByRole('button', { name: '取消', exact: true })).toBeInViewport({ ratio: 1 });
+      if (width === 1000 && height === 650 && zoom === 1) {
+        await page.screenshot({
+          path: path.join(captures, '统计日期范围-' + theme + '.png'),
+          animations: 'disabled',
+        });
+      }
       await page.keyboard.press('Escape');
-      await expect(trigger).toBeFocused();
+      await expect(custom).toBeFocused();
       // 用 Electron 截取完整窗口，避免 Playwright 在页面缩放时只截取 CSS 视口大小。
       const png = await app.evaluate(async ({ BrowserWindow }) =>
         (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString('base64'),
@@ -1080,7 +1131,7 @@ test('日志优先任务页的八种状态与连续输出在三个尺寸下可�
         const buildFile = path.join(dir, 'logs', task.id, 'build.log');
         const entries = [
           { kind: 'command', text: '执行命令（本机）：mvnw.cmd clean package\n' },
-          { kind: 'output', text: '[INFO] Scanning for projects...\n[INFO] BUILD SUCCESS\n' },
+          { kind: 'output', text: '[INFO] Scanning for projects...\n[WARNING] 编译器警告\n[INFO] BUILD SUCCESS\n' },
         ];
         let offset = 0;
         const contexts = entries.map(({ kind, text }) => {
@@ -1179,9 +1230,24 @@ test('日志优先任务页的八种状态与连续输出在三个尺寸下可�
         await expect(passed.getByRole('img', { name: '已完成' })).toBeVisible();
         await taskPage.getByLabel('跟随最新').uncheck();
         await log.evaluate((el) => { el.scrollTop = 0; });
-        await log.getByRole('button', { name: '命令输出 · 2 行' }).click();
+        await log.getByRole('button', { name: '命令输出 · 3 行' }).click();
         await expect(log.locator('[data-maven-output] time')).toHaveCount(0);
-        await expect(log.locator('[data-maven-output]')).toHaveCount(2);
+        await expect(log.locator('[data-maven-output]')).toHaveCount(3);
+        const warning = log.locator('[data-maven-output][data-level="warning"]');
+        await expect(warning).toContainText('[WARNING] 编译器警告');
+        const highlight = await warning.evaluate((row) => {
+          const text = row.querySelector('.deploy-log-warning-text')!;
+          const line = row.getBoundingClientRect();
+          const fragment = text.getBoundingClientRect();
+          return {
+            rowBackground: getComputedStyle(row).backgroundColor,
+            textBackground: getComputedStyle(text).backgroundColor,
+            inset: fragment.left > line.left && fragment.right < line.right,
+          };
+        });
+        expect(highlight.rowBackground).toBe('rgba(0, 0, 0, 0)');
+        expect(highlight.textBackground).not.toBe(highlight.rowBackground);
+        expect(highlight.inset).toBe(true);
         const hierarchy = await log.evaluate((el) => {
           const stage = el.querySelector('[data-log-row="phase:0"] strong')!;
           const step = el.querySelector('[data-log-row="step:build"] strong')!;

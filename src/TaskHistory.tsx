@@ -11,6 +11,7 @@ import { Badge, Card, Field, Modal } from './ui';
 import { MoreMenu } from './EntityActions';
 import { CompactStatus, historyDay, historyState, shortReason } from './compact-list';
 import { DateRangeFilter } from './DateRangeFilter';
+import { recentDates } from './date-range';
 import { DeployStatsView } from './DeployStatsView';
 import { matchesHistoryScope, matchesHistoryTarget, type HistoryScope } from './deploy-stats';
 import { HashValue } from './DeployDetails';
@@ -29,6 +30,8 @@ const emptyScope: HistoryScope = {
 };
 const emptyFilters: HistoryFilters = { ...emptyScope, kind: 'all', status: 'all' };
 type HistoryTab = 'records' | 'stats';
+type StatisticsFilters = Pick<HistoryScope, 'service' | 'date'>;
+const defaultStatisticsFilters = (): StatisticsFilters => ({ service: 'all', date: recentDates(90) });
 const historyTabs = [
   { value: 'records', label: '部署记录' },
   { value: 'stats', label: '统计' },
@@ -43,6 +46,7 @@ export type HistoryViewState = {
   search?: SavedSearch;
   openedTask?: string;
   tab?: HistoryTab;
+  statisticsFilters?: StatisticsFilters;
 };
 
 export const releaseHistoryView = (releaseId: string): HistoryViewState => ({
@@ -82,6 +86,10 @@ export function TaskHistory({
     () => initial.current?.filters ?? emptyFilters,
   );
   const [draft, setDraft] = useState<HistoryFilters>();
+  const [statisticsFilters, setStatisticsFilters] = useState(
+    () => initial.current?.statisticsFilters ?? defaultStatisticsFilters(),
+  );
+  const statisticsScope = useMemo(() => ({ ...emptyScope, ...statisticsFilters }), [statisticsFilters]);
   const [tab, setTab] = useState<HistoryTab>(initial.current?.tab ?? 'records');
   const activeTab = showStatistics ? tab : 'records';
   const statisticsActive = activeTab === 'stats';
@@ -167,6 +175,7 @@ export function TaskHistory({
     search: savedSearch,
     openedTask: taskId,
     tab,
+    statisticsFilters,
   });
   useLayoutEffect(() => {
     onViewChange?.(viewState());
@@ -234,7 +243,7 @@ export function TaskHistory({
   );
   const chips: { key: keyof HistoryFilters; label: string }[] = [];
   if (releaseId) chips.push({ key: 'releaseId', label: '清单：' + releaseId.slice(0, 11) });
-  if (!statisticsActive && kind !== 'all')
+  if (kind !== 'all')
     chips.push({
       key: 'kind',
       label:
@@ -247,7 +256,7 @@ export function TaskHistory({
           unknown: '记录待恢复',
         }[kind] || kind),
     });
-  if (!statisticsActive && status !== 'all')
+  if (status !== 'all')
     chips.push({
       key: 'status',
       label:
@@ -281,13 +290,16 @@ export function TaskHistory({
       label: '日期：' + (date.from || '不限') + ' 至 ' + (date.to || '不限'),
     });
   const openFilters = () => setDraft({ ...filters, date: { ...date } });
-  const clearFilters = (current: HistoryFilters) =>
-    statisticsActive ? { ...current, ...emptyScope, releaseId: undefined } : emptyFilters;
   const historicalTargets = showStatistics ? db.history : [];
-  const services = draft && new Map([
+  const services = (draft || statisticsActive) && new Map([
     ...historicalTargets.map((record) => [record.service.id, record.service.name] as const),
     ...rows.map((row) => [row.serviceId || row.service, row.service] as const),
   ]);
+  const serviceOptions = [...(services || [])].map(([id, name]) => {
+    const matches = db.services.filter((service) => service.name === name);
+    return { value: id, label: name, icon: db.services.find((service) => service.id === id)?.icon ??
+      (id === name && matches.length === 1 ? matches[0].icon : undefined) };
+  });
   const servers = draft && new Map([
     ...historicalTargets.map((record) => [record.server.id, record.server.name] as const),
     ...rows.flatMap((row) => (row.targets || []).map((target) => [target.serverId, target.server] as const)),
@@ -304,8 +316,8 @@ export function TaskHistory({
   }
   const controls = (
     <>
-      <div className={`history-search-bar${statisticsActive ? ' history-stats-toolbar' : ''}`}>
-        {!statisticsActive && <label className="search-box">
+      <div className="history-search-bar">
+        <label className="search-box">
           <Search size={16} aria-hidden="true" />
           <Input
             aria-label="搜索完整历史"
@@ -314,7 +326,7 @@ export function TaskHistory({
             onChange={(event) => setQuery(event.target.value)}
             maxLength={200}
           />
-        </label>}
+        </label>
         <Button
           variant="neutral"
           size="compact"
@@ -339,7 +351,7 @@ export function TaskHistory({
               <X size={13} aria-hidden="true" />
             </button>
           ))}
-          <Button variant="link" size="compact" onClick={() => setFilters(clearFilters)}>
+          <Button variant="link" size="compact" onClick={() => setFilters(emptyFilters)}>
             全部清除
           </Button>
         </div>
@@ -350,7 +362,7 @@ export function TaskHistory({
           onClose={() => setDraft(undefined)}
           footer={
             <>
-              <Button variant="neutral" size="compact" onClick={() => setDraft((current) => current && clearFilters(current))}>
+              <Button variant="neutral" size="compact" onClick={() => setDraft(emptyFilters)}>
                 重置
               </Button>
               <Button variant="neutral" size="compact" onClick={() => setDraft(undefined)}>
@@ -371,7 +383,6 @@ export function TaskHistory({
           }
         >
           <div className="form-grid history-filter-form">
-            {!statisticsActive && <>
             <Field label="任务类型">
               <select value={draft.kind} onChange={(e) => changeDraft('kind', e.target.value)}>
                 <option value="all">全部类型</option>
@@ -392,15 +403,10 @@ export function TaskHistory({
                 <option value="interrupted">待核实</option>
               </select>
             </Field>
-            </>}
             <Field label="服务">
               <EntitySelect kind="service" value={draft.service} empty={{ value: 'all', label: '全部服务' }}
                 onValueChange={(value) => changeDraft('service', value)}
-                options={[...(services || [])].map(([id, name]) => {
-                  const matches = db.services.filter((service) => service.name === name);
-                  return { value: id, label: name, icon: db.services.find((service) => service.id === id)?.icon ??
-                    (id === name && matches.length === 1 ? matches[0].icon : undefined) };
-                })} />
+                options={serviceOptions} />
             </Field>
             <Field label="服务器">
               <EntitySelect kind="server" value={draft.server} empty={{ value: 'all', label: '全部服务器' }}
@@ -712,18 +718,19 @@ export function TaskHistory({
           aria-labelledby={`${tabId}-${value}`}
           hidden={activeTab !== value}
         >
-          {activeTab === value && <>
-            {controls}
-            {value === 'records' ? records : (
-              <DeployStatsView
-                history={releaseId ? db.history.filter((record) => record.releaseId === releaseId) : db.history}
-                tasks={releaseId ? rows.filter((row) => row.releaseId === releaseId) : rows}
-                scope={filters}
-                onAdjust={openFilters}
-                onService={(id) => setFilters((old) => old.service === id ? old : { ...old, service: id })}
-              />
-            )}
-          </>}
+          {activeTab === value && (value === 'records' ? <>{controls}{records}</> : <>
+            <div className="history-stats-toolbar">
+              <DateRangeFilter statistics value={statisticsFilters.date}
+                onChange={(value) => setStatisticsFilters((old) => ({ ...old, date: value }))} />
+              <EntitySelect kind="service" aria-label="筛选统计服务" value={statisticsFilters.service}
+                options={serviceOptions} empty={{ value: 'all', label: '全部服务' }}
+                onValueChange={(value) => setStatisticsFilters((old) => ({ ...old, service: value }))} />
+              <Button variant="neutral" size="compact" onClick={() => setStatisticsFilters(defaultStatisticsFilters())}>重置</Button>
+            </div>
+            <DeployStatsView history={db.history} tasks={rows} scope={statisticsScope}
+              onReset={() => setStatisticsFilters(defaultStatisticsFilters())}
+              onService={(id) => setStatisticsFilters((old) => ({ ...old, service: id }))} />
+          </>)}
         </div>
       ))}
     </>

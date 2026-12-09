@@ -123,15 +123,16 @@ export function DeploymentLogRowView({ row, collapsed, toggle, onCopy, trailing,
     : level === 'warning' ? 'warning'
     : isDeploymentSuccess(line) ? 'success' : undefined;
   const hash = line.text.match(/^(JAR 完整性校验通过，SHA-256：)([0-9a-f]{64})$/i);
-  return <div className={'deploy-log-row deploy-log-line ' + level + (line.id === located ? ' log-match' : '')}
-    data-log-row={row.id} data-log-line data-output={line.kind === 'output' || mavenOutput || undefined}
+  const content = hash ? <>{hash[1]}{hash[2].slice(0, 8)}…{hash[2].slice(-6)}
+    <button className="deploy-log-copy-hash" type="button" onClick={() => onCopy(hash[2])}>复制完整哈希</button>
+  </> : stripAnsi(line.text) || ' ';
+  return <div className={'deploy-log-row deploy-log-line' + (line.id === located ? ' log-match' : '')}
+    data-log-row={row.id} data-log-line data-level={level} data-output={line.kind === 'output' || mavenOutput || undefined}
     data-maven-output={mavenOutput || undefined} data-error-output={row.errorOutput || undefined}>
     {!mavenOutput && <Time value={line.time} />}
     {!mavenOutput && resultStatus && <State status={resultStatus} />}
     <span className="deploy-log-body log-text">
-      {hash ? <>{hash[1]}{hash[2].slice(0, 8)}…{hash[2].slice(-6)}
-        <button className="deploy-log-copy-hash" type="button" onClick={() => onCopy(hash[2])}>复制完整哈希</button>
-      </> : stripAnsi(line.text) || ' '}
+      {level === 'warning' ? <span className="deploy-log-warning-text">{content}</span> : content}
     </span>
   </div>;
 }

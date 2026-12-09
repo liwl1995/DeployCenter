@@ -1,6 +1,7 @@
 import { withinDateRange, type DateRange } from './date-range';
 import { fmtTime, type History } from './model';
 import type { TaskSummary } from './platform';
+import { deploymentStage, deploymentStages } from './step-names';
 
 export type HistoryScope = {
   service: string;
@@ -27,15 +28,19 @@ type Counts = {
   success: number;
   unverified: number;
   failed: number;
+  rollback: number;
   durationSum: number;
   durationCount: number;
+  longest: number | null;
 };
 const emptyCounts = (): Counts => ({
   success: 0,
   unverified: 0,
   failed: 0,
+  rollback: 0,
   durationSum: 0,
   durationCount: 0,
+  longest: null,
 });
 function summarize(counts: Counts) {
   const total = counts.success + counts.unverified + counts.failed;
@@ -45,7 +50,9 @@ function summarize(counts: Counts) {
     unverified: counts.unverified,
     failed: counts.failed,
     rate: total ? ((counts.success + counts.unverified) / total) * 100 : null,
+    rollback: counts.rollback,
     average: counts.durationCount ? counts.durationSum / counts.durationCount : null,
+    longest: counts.longest,
   };
 }
 type Measured = 'success' | 'unverified' | 'failed';
@@ -54,6 +61,7 @@ function add(counts: Counts, status: Measured, elapsed: number) {
   if (Number.isFinite(elapsed) && elapsed >= 0) {
     counts.durationSum += elapsed;
     counts.durationCount++;
+    counts.longest = Math.max(counts.longest ?? 0, elapsed);
   }
 }
 
@@ -75,43 +83,46 @@ function failureReason(record: History) {
 }
 
 const day = 86_400_000;
-const dateNumber = (date: string) => Date.parse(date + 'T00:00:00Z') / day;
-const dateKey = (number: number) => new Date(number * day).toISOString().slice(0, 10);
-function trend(days: Map<number, Counts>, range: DateRange) {
-  const observed = [...days.keys()].sort((a, b) => a - b);
-  if (!observed.length) return { bucketDays: 1, buckets: [] };
-  const from = range.from ? dateNumber(range.from) : observed[0];
-  const to = range.to ? dateNumber(range.to) : observed[observed.length - 1];
-  const span = to - from + 1;
-  // 宽日期范围仍保持刻度可读，空区间保留为缺口而非 0%。
-  const bucketDays = span <= 8 ? 1 : Math.ceil(span / 84) * 7;
-  const buckets = Array.from({ length: Math.ceil(span / bucketDays) }, () => emptyCounts());
-  for (const [date, values] of days) {
-    const bucket = buckets[Math.floor((date - from) / bucketDays)];
-    if (!bucket) continue;
-    bucket.success += values.success;
-    bucket.unverified += values.unverified;
-    bucket.failed += values.failed;
-    bucket.durationSum += values.durationSum;
-    bucket.durationCount += values.durationCount;
+export const statsDayNumber = (date: string) => Date.parse(date + 'T00:00:00Z') / day;
+export const statsDateKey = (number: number) => new Date(number * day).toISOString().slice(0, 10);
+export const maxCalendarDays = 366;
+
+const durationGroups = [
+  { label: '连接与预检', color: 'var(--direct-fill)', keys: ['connect', 'preflight', 'mount'] },
+  { label: '上传与校验', color: 'var(--chart-1)', keys: ['upload', 'verify', 'permissions'] },
+  { label: '备份', color: 'var(--warning)', keys: ['backup'] },
+  { label: '停止服务', color: 'var(--stack-fill)', keys: ['stop'] },
+  { label: '替换文件', color: 'var(--action-bg)', keys: ['replace', 'chmod'] },
+  { label: '启动服务', color: 'var(--route-fill)', keys: ['start'] },
+  { label: '部署后检查', color: 'var(--success)', keys: ['containerHash', 'stability', 'health'] },
+] as const satisfies readonly { label: string; color: string; keys: readonly string[] }[];
+const durationIndex = new Map<string, number>(
+  durationGroups.flatMap(({ keys }, index) => keys.map((key) => [key, index] as const)),
+);
+
+function stepDurations(record: History) {
+  const steps = record.steps;
+  const sample = durationGroups.map(() => 0);
+  let measured = false;
+  for (const step of steps) {
+    if (step.status === 'skipped') continue;
+    const index = durationIndex.get(step.key);
+    const elapsed = step.elapsed;
+    // 老记录缺少步骤耗时时排除整个样本，保持各分段使用同一批目标。
+    if (index === undefined || step.status !== 'success' || elapsed == null ||
+        !Number.isFinite(elapsed) || elapsed < 0 || (elapsed === 0 && step.startedAt == null))
+      return;
+    sample[index] += elapsed;
+    measured = true;
   }
-  return {
-    bucketDays,
-    buckets: buckets.map((counts, index) => {
-      const first = from + index * bucketDays;
-      return {
-        from: dateKey(first),
-        to: dateKey(Math.min(first + bucketDays - 1, to)),
-        ...summarize(counts),
-      };
-    }),
-  };
+  if (measured) return sample;
 }
 
 export function deployStats(
   history: readonly History[],
   tasks: readonly TaskSummary[],
   scope: HistoryScope,
+  calendarDate = scope.date,
 ) {
   const totals = emptyCounts();
   const excluded = {
@@ -123,48 +134,67 @@ export function deployStats(
     skipped: 0,
     buildFailed: 0,
   };
-  const byService = new Map<string, { name: string; time: string; counts: Counts }>();
-  const byDay = new Map<number, Counts>();
+  const groups = new Map<string, { name: string; time: string; counts: Counts }>();
+  const byDay = new Map<number, Pick<Counts, 'success' | 'unverified' | 'failed' | 'rollback'>>();
   const reasons = new Map<string, number>();
+  const stages = new Map<string, number>();
+  const durationTotals = durationGroups.map(() => 0);
+  let durationSamples = 0;
   const taskTargets = new Set<string>();
   for (const record of history) {
-    if (
-      !matchesHistoryScope(record.service.id, record.time, scope) ||
-      !matchesHistoryTarget(record.server.id, record.target.name, scope)
-    )
-      continue;
+    if ((scope.service !== 'all' && record.service.id !== scope.service) ||
+        !matchesHistoryTarget(record.server.id, record.target.name, scope)) continue;
+    const date = fmtTime(record.time).slice(0, 10);
+    const inStats = withinDateRange(date, scope.date);
+    const inCalendar = withinDateRange(date, calendarDate);
+    if (!inStats && !inCalendar) continue;
     const key = JSON.stringify([record.taskId, record.target.id]);
     if (taskTargets.has(key)) continue;
     taskTargets.add(key);
-    if (record.operation === 'rollback' || record.status === 'rolledback') {
-      excluded.rollback++;
-      continue;
-    }
+    const rollback = record.operation === 'rollback' || record.status === 'rolledback';
     const status = record.status;
-    if (status === 'unknown' || status === 'cancelled' || status === 'skipped') {
-      excluded[status]++;
+    if (!rollback && (status === 'unknown' || status === 'cancelled' || status === 'skipped')) {
+      if (inStats) excluded[status]++;
       continue;
     }
-    if (status !== 'success' && status !== 'unverified' && status !== 'failed') continue;
-    add(totals, status, record.elapsed);
-    let service = byService.get(record.service.id);
-    if (!service) {
-      service = { name: record.service.name, time: record.time, counts: emptyCounts() };
-      byService.set(record.service.id, service);
-    } else if (record.time > service.time) {
-      service.name = record.service.name;
-      service.time = record.time;
+    const outcome = rollback ? 'rollback' : status;
+    if (outcome !== 'rollback' && outcome !== 'success' && outcome !== 'unverified' && outcome !== 'failed') continue;
+    const dayNumber = inCalendar ? statsDayNumber(date) : NaN;
+    if (Number.isFinite(dayNumber)) {
+      const daily = byDay.get(dayNumber) || { success: 0, unverified: 0, failed: 0, rollback: 0 };
+      daily[outcome]++;
+      byDay.set(dayNumber, daily);
     }
-    add(service.counts, status, record.elapsed);
-    const date = dateNumber(fmtTime(record.time).slice(0, 10));
-    if (Number.isFinite(date)) {
-      const daily = byDay.get(date) || emptyCounts();
-      add(daily, status, record.elapsed);
-      byDay.set(date, daily);
+    if (!inStats) continue;
+    const { id, name } = scope.service === 'all' ? record.service : record.target;
+    let group = groups.get(id);
+    if (!group) {
+      group = { name, time: record.time, counts: emptyCounts() };
+      groups.set(id, group);
+    } else if (record.time > group.time) {
+      group.name = name;
+      group.time = record.time;
     }
-    if (status === 'failed') {
+    if (outcome === 'rollback') {
+      excluded.rollback++;
+      totals.rollback++;
+      group.counts.rollback++;
+      continue;
+    }
+    add(totals, outcome, record.elapsed);
+    add(group.counts, outcome, record.elapsed);
+    if (outcome === 'failed') {
       const reason = failureReason(record);
       reasons.set(reason, (reasons.get(reason) || 0) + 1);
+      const step = record.steps.find((item) => item.status === 'failed');
+      const stage = step && durationIndex.has(step.key) ? deploymentStages[deploymentStage(step.key)] : '未记录阶段';
+      stages.set(stage, (stages.get(stage) || 0) + 1);
+    } else {
+      const sample = stepDurations(record);
+      if (sample) {
+        durationSamples++;
+        sample.forEach((value, index) => durationTotals[index] += value);
+      }
     }
   }
   // 试运行与构建失败没有目标历史。取消、跳过和未核实的目标可能只存在于任务摘要。
@@ -202,13 +232,19 @@ export function deployStats(
   }
   return {
     ...summarize(totals),
-    ...trend(byDay, scope.date),
+    byDay,
     excluded,
-    services: [...byService]
+    groups: [...groups]
       .map(([id, { name, counts }]) => ({ id, name, ...summarize(counts) }))
       .sort((a, b) => b.total - a.total || a.name.localeCompare(b.name, 'zh-CN')),
     failures: [...reasons]
       .map(([reason, count]) => ({ reason, count }))
       .sort((a, b) => b.count - a.count || a.reason.localeCompare(b.reason, 'zh-CN')),
+    stages: [...stages].map(([stage, count]) => ({ reason: stage, count }))
+      .sort((a, b) => b.count - a.count || a.reason.localeCompare(b.reason, 'zh-CN')),
+    durationSamples,
+    duration: durationGroups.map(({ label, color }, index) => ({
+      label, color, average: durationSamples ? durationTotals[index] / durationSamples : 0,
+    })),
   };
 }
