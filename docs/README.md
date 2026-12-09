@@ -5,8 +5,13 @@
 ## 使用与开发
 
 - [本机数据与空间管理](data-storage.md) 说明产物保留、数据目录迁移、更新缓存和旧版兼容。
-- [界面设计规范](ui-design.md) 说明样式变量和控件约定。
 - [Linux / Docker 手工验收清单](linux-docker-acceptance.md) 提供专用测试环境中的执行步骤。
+
+## 项目规则
+
+- [界面设计规范](rules/ui-design.md) 说明样式变量和控件约定。
+- 发布维护者使用 `docs/rules/RELEASE-PROCESS.md` 中的操作手册。该手册沿用本机文件的 Git 忽略规则。
+- 本地需求文档放在 `requirements/specs/`，原型及配套素材放在 `requirements/prototypes/`。这两个目录位于 Git 忽略的 `requirements/` 内。
 
 ## 版本历史
 
