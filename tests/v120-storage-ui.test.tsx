@@ -45,6 +45,7 @@ it('分类展示数据占用，手动清理先显示释放空间、影响和受�
     user = userEvent.setup();
   render(<DataSettings api={client} onPolicy={() => {}} section="usage" />);
   expect(await screen.findByText('数据目录总占用')).toBeTruthy();
+  expect(client.dataUsage).toHaveBeenCalledWith({ refresh: false });
   expect(screen.getByText('应用与缓存')).toBeTruthy();
   await user.click(screen.getByText('占用明细'));
   expect(screen.getByText('数据库').closest('details')?.open).toBe(true);
@@ -53,6 +54,7 @@ it('分类展示数据占用，手动清理先显示释放空间、影响和受�
   expect(screen.queryByText('旧版安装包构建文件')).toBeNull();
   const start = async () => {
     await user.click(screen.getByRole('button', { name: '清理' }));
+    expect(client.dataUsage).toHaveBeenCalledWith({ includeCleanup: true });
     const picker = screen.getByRole('dialog', { name: '选择清理类型' });
     expect(within(picker).getByRole('button', { name: '预览清理' }).hasAttribute('disabled')).toBe(true);
     expect(within(picker).queryByRole('radio', { name: /任务临时文件/ })).toBeNull();
@@ -118,7 +120,7 @@ it('旧版首次提示默认保留，必须先预览、再明确确认才能清�
   const client = api(),
     onClose = vi.fn(),
     user = userEvent.setup();
-  render(<LegacyArtifactReview api={client} usage={usage} onClose={onClose} />);
+  render(<LegacyArtifactReview api={client} usage={usage.legacy} onClose={onClose} />);
   expect(screen.getByRole('dialog').textContent).toContain('未经确认不会删除');
   expect(client.applyCleanup).not.toHaveBeenCalled();
   await user.click(screen.getByRole('button', { name: '查看建议清理范围' }));

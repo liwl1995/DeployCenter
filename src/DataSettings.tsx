@@ -63,12 +63,14 @@ export function DataSettings({
   const previewSummary = useRef<HTMLParagraphElement>(null);
   const [busy, setBusy] = useState(false);
   const [loadingUsage, setLoadingUsage] = useState(false);
+  const [loadingCleanup, setLoadingCleanup] = useState(false);
+  const [cleanupEstimates, setCleanupEstimates] = useState<DataUsage['cleanupEstimates']>();
   const [error, setError] = useState('');
   const [result, setResult] = useState('');
-  const refresh = async () => {
+  const refresh = async (force = false) => {
     setLoadingUsage(true);
     try {
-      const value = await api.dataUsage();
+      const value = await api.dataUsage({ refresh: force });
       setUsage(value);
       onUsage?.(value);
     } finally {
@@ -88,6 +90,21 @@ export function DataSettings({
     setChoosingCleanup(false);
     setCleanupKind(undefined);
     setError('');
+  };
+  const openCleanup = async () => {
+    setError('');
+    setCleanupKind(undefined);
+    setChoosingCleanup(true);
+    setLoadingCleanup(true);
+    setCleanupEstimates(undefined);
+    try {
+      const value = await api.dataUsage({ includeCleanup: true });
+      setCleanupEstimates(value.cleanupEstimates);
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setLoadingCleanup(false);
+    }
   };
   const preview = async (kind: CleanupKind) => {
     setBusy(true);
@@ -126,7 +143,7 @@ export function DataSettings({
     }
   };
   const availableCleanup = cleanupActions.flatMap<{ kind: CleanupKind; label: string; summary: string }>(([kind, label]) => {
-    const estimate = usage?.cleanupEstimates?.[kind];
+    const estimate = cleanupEstimates?.[kind];
     if (!estimate || (!estimate.files && !estimate.directories)) return [];
     const summary = estimate.bytes > 0
       ? '预计释放 ' + storageSize(estimate.bytes)
@@ -164,17 +181,13 @@ export function DataSettings({
             disabled={busy || loadingUsage}
             onClick={() => {
               setError('');
-              void refresh().catch((e) => setError(String(e)));
+              void refresh(true).catch((e) => setError(String(e)));
             }}
           >
             刷新
           </Button>
-          <Button variant="neutral" size="compact" disabled={!usage || busy || loadingUsage}
-            onClick={() => {
-              setError('');
-              setCleanupKind(undefined);
-              setChoosingCleanup(true);
-            }}>
+          <Button variant="neutral" size="compact" disabled={!usage || busy || loadingUsage || loadingCleanup}
+            onClick={() => void openCleanup()}>
             清理
           </Button>
           </div>
@@ -191,6 +204,8 @@ export function DataSettings({
             <div className="storage-overview-total">
               <span>数据目录总占用</span>
               <strong>{storageSize(usage.total)}</strong>
+              {loadingUsage ? <small className="note" role="status">正在更新…</small>
+                : usage.measuredAt && <small className="note">统计于 {new Date(usage.measuredAt).toLocaleString()}</small>}
             </div>
             {groups.length > 0 && (
               <div className="storage-overview-bar" aria-hidden="true">
@@ -337,7 +352,7 @@ export function DataSettings({
                 {plan.kind === 'policy' ? '确认应用' : '确认清理'}
               </Button>
             ) : (
-              <Button busy={busy} variant="default" size="compact" disabled={busy || !selectedCleanup}
+              <Button busy={busy} variant="default" size="compact" disabled={busy || loadingCleanup || !selectedCleanup}
                 onClick={() => selectedCleanup && void preview(selectedCleanup.kind)}>
                 预览清理
               </Button>
@@ -370,7 +385,8 @@ export function DataSettings({
               {w}
             </p>
           ))}
-          </> : availableCleanup.length ? (
+          </> : loadingCleanup ? <p className="muted" role="status">正在检查可清理项目…</p>
+            : availableCleanup.length ? (
             <div className="storage-cleanup-list" role="radiogroup" aria-label="清理类型">
               {availableCleanup.map(({ kind, label, summary }) => (
                 <label key={kind}>
@@ -396,7 +412,7 @@ export function LegacyArtifactReview({
   onClose,
 }: {
   api: DesktopAPI;
-  usage: DataUsage;
+  usage: DataUsage['legacy'];
   onClose: () => void;
 }) {
   const [plan, setPlan] = useState<CleanupPlan>();
@@ -410,13 +426,13 @@ export function LegacyArtifactReview({
       }}
     >
       <p>
-        已识别旧版产物 {storageSize(usage.legacy.bytes)}，其中成功任务占{' '}
-        {storageSize(usage.legacy.successBytes)}。建议清理成功任务的产物，减少数据目录占用。
+        已识别旧版产物 {storageSize(usage.bytes)}，其中成功任务占{' '}
+        {storageSize(usage.successBytes)}。建议清理成功任务的产物，减少数据目录占用。
       </p>
       <p>
         失败、中断或无法确认来源的内容会保留。历史信息和远程备份不受影响；未经确认不会删除旧产物。
       </p>
-      {usage.legacy.warnings.map((w, i) => (
+      {usage.warnings.map((w, i) => (
         <p className="note" key={i}>
           {w}
         </p>

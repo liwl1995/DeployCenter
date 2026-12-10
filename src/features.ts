@@ -127,6 +127,7 @@ export type DataUsage = {
   imageFiles?: number;
   oldBuilds?: number;
   cleanupEstimates?: Partial<Record<CleanupKind, CleanupEstimate>>;
+  measuredAt?: number;
   total: number;
   fileCount?: number;
   legacy: { pending: boolean; bytes: number; successBytes: number; warnings: string[] };

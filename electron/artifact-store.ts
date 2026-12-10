@@ -619,7 +619,7 @@ export class ArtifactStore {
     const plan = this.preview('policy');
     if (plan.files) await this.apply(plan.token, true);
   }
-  async usage(): Promise<DataUsage> {
+  async usage(scope: 'all' | 'artifacts' = 'all'): Promise<DataUsage> {
     const value: DataUsage = {
       database: 0,
       logs: 0,
@@ -637,6 +637,8 @@ export class ArtifactStore {
       fileCount: 0,
       legacy: { pending: false, bytes: 0, successBytes: 0, warnings: [] },
     };
+    if (scope === 'artifacts' && this.sql()
+      .prepare("SELECT value FROM app_meta WHERE key='legacy-reviewed'").get()) return value;
     const tasks = this.tasks();
     if (this.unreadable.size)
       value.legacy.warnings.push(
@@ -645,77 +647,81 @@ export class ArtifactStore {
     const known = new Set(this.objects().map((o) => o.path));
     const countedLinks = new Set<string>();
     let fileCount = 0;
-    const walk = async (dir: string) => {
+    const walk = async (dir: string, onlyNames?: string[]) => {
       let names: string[];
       try {
-        names = await fs.promises.readdir(dir);
+        names = onlyNames ?? await fs.promises.readdir(dir);
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
         throw error;
       }
-      for (const name of names) {
-        const file = path.join(dir, name);
-        let stat: fs.Stats;
-        try {
-          stat = await fs.promises.lstat(file);
-        } catch (error) {
-          if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue;
-          throw error;
-        }
-        if (stat.isSymbolicLink()) {
-          value.legacy.warnings.push(
-            '已保留链接，未统计其指向内容：' + path.relative(this.dir, file),
-          );
-          continue;
-        }
-        if (stat.isDirectory()) {
-          await walk(file);
-          continue;
-        }
-        if (!stat.isFile()) continue;
-        fileCount++;
-        if (stat.nlink > 1 && stat.ino) {
-          const identity = stat.dev + ':' + stat.ino;
-          if (countedLinks.has(identity)) continue;
-          countedLinks.add(identity);
-        }
-        const relative = path.relative(this.dir, file),
-          [top, sub] = relative.split(path.sep);
-        const key =
-          top === 'Updates'
-            ? 'updates'
-            : top === 'Runtime'
-              ? 'runtime'
-              : top === 'installer-backups'
-                ? 'installerBackups'
-                : top === 'logs'
-                  ? 'logs'
-                  : top === 'artifacts'
-                    ? 'artifacts'
-                    : top === 'tmp'
-                      ? sub === 'system' ? 'runtimeTemporary' : 'temporary'
-                      : top === 'images' ? 'imageFiles'
-                      : top === 'release' ? 'oldBuilds'
-                      : top === 'backups' || (top === 'Control' && sub === 'legacy-startup-backup')
-                        ? 'backups'
-                        : /^deploy-center\.sqlite(?:-wal|-shm)?$/.test(relative)
-                          ? 'database'
-                          : 'other';
-        value[key] = (value[key] || 0) + stat.size;
-        value.total += stat.size;
-        if (top === 'artifacts' && !known.has(file)) {
-          value.legacy.bytes += stat.size;
-          value.legacy.warnings.push('产物元数据缺失或目录异常，已保留：' + relative);
+      // 小批量读取元数据，避免逐文件等待，也给 Electron 的其他磁盘任务留出余量。
+      for (let index = 0; index < names.length; index += 8) {
+        const items = await Promise.all(names.slice(index, index + 8).map(async (name) => {
+          const file = path.join(dir, name);
+          const stat = await fs.promises.lstat(file).catch((error) => {
+            if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+            throw error;
+          });
+          return { file, stat };
+        }));
+        for (const { file, stat } of items) {
+          if (!stat) continue;
+          if (stat.isSymbolicLink()) {
+            value.legacy.warnings.push(
+              '已保留链接，未统计其指向内容：' + path.relative(this.dir, file),
+            );
+            continue;
+          }
+          if (stat.isDirectory()) {
+            await walk(file);
+            continue;
+          }
+          if (!stat.isFile()) continue;
+          fileCount++;
+          if (stat.nlink > 1 && stat.ino) {
+            const identity = stat.dev + ':' + stat.ino;
+            if (countedLinks.has(identity)) continue;
+            countedLinks.add(identity);
+          }
+          const relative = path.relative(this.dir, file),
+            [top, sub] = relative.split(path.sep);
+          const key =
+            top === 'Updates'
+              ? 'updates'
+              : top === 'Runtime'
+                ? 'runtime'
+                : top === 'installer-backups'
+                  ? 'installerBackups'
+                  : top === 'logs'
+                    ? 'logs'
+                    : top === 'artifacts'
+                      ? 'artifacts'
+                      : top === 'tmp'
+                        ? sub === 'system' ? 'runtimeTemporary' : 'temporary'
+                        : top === 'images' ? 'imageFiles'
+                        : top === 'release' ? 'oldBuilds'
+                        : top === 'backups' || (top === 'Control' && sub === 'legacy-startup-backup')
+                          ? 'backups'
+                          : /^deploy-center\.sqlite(?:-wal|-shm)?$/.test(relative)
+                            ? 'database'
+                            : 'other';
+          value[key] = (value[key] || 0) + stat.size;
+          value.total += stat.size;
+          if (top === 'artifacts' && !known.has(file)) {
+            value.legacy.bytes += stat.size;
+            value.legacy.warnings.push('产物元数据缺失或目录异常，已保留：' + relative);
+          }
         }
       }
     };
-    await walk(this.dir);
+    await walk(this.dir, scope === 'artifacts' ? ['artifacts'] : undefined);
     value.fileCount = fileCount;
     const reviewed = !!this.sql()
         .prepare("SELECT value FROM app_meta WHERE key='legacy-reviewed'")
         .get();
     for (const o of this.objects().filter((o) => o.legacy && !o.approved)) {
-      value.legacy.bytes += fs.existsSync(o.path) ? o.size : 0;
+      value.legacy.bytes += await fs.promises.access(o.path).then(() => o.size, () => 0);
       const refs = this.refs(o.path, tasks);
       if (refs.length && refs.every(succeeded)) value.legacy.successBytes += o.size;
     }

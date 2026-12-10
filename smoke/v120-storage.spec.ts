@@ -99,6 +99,8 @@ test('1.2.0 空间策略实际 IPC、三个宽度无横向溢出', async () => {
 });
 test('存储清理只预览并移除已完成的升级备份', async () => {
   const page = await app.firstWindow();
+  const readUsage = () => page.evaluate(() => window.deployCenter!.dataUsage());
+  const original = await readUsage();
   const backup = path.join(source, 'installer-backups');
   const completed = path.join(backup, 'completed-123');
   const retained = path.join(backup, '456');
@@ -106,7 +108,9 @@ test('存储清理只预览并移除已完成的升级备份', async () => {
     await fs.mkdir(directory, { recursive: true });
     await fs.writeFile(path.join(directory, 'test.exe'), Buffer.alloc(1024));
   }
+  expect(await readUsage()).toMatchObject({ measuredAt: original.measuredAt, total: original.total });
   await page.getByRole('button', { name: '刷新', exact: true }).click();
+  await expect.poll(async () => (await readUsage()).installerBackups).toBe(2048);
   await expect(page.getByText('数据目录总占用')).toBeVisible();
   await expect(page.getByText('旧版安装包构建文件', { exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: '清理', exact: true }).click();

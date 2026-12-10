@@ -148,7 +148,7 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
   const [db, setDb] = useState<Database>(loaded.database);
   const [recovery, setRecovery] = useState(loaded.recovery);
   const [taskIssues, setTaskIssues] = useState(boot?.taskIssues || []);
-  const [legacyReview, setLegacyReview] = useState(!!boot?.dataUsage?.legacy.pending);
+  const [legacyReview, setLegacyReview] = useState(!!boot?.legacyArtifacts?.pending);
   const credentials = useRef(new CredentialSession());
   const [dockerServer, setDockerServer] = useState('');
   const [failureOverride, setFailureOverride] = useState<
@@ -2135,10 +2135,10 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
           </div>
         </Modal>
       )}
-      {desktop && legacyReview && boot?.dataUsage && (
+      {desktop && legacyReview && boot?.legacyArtifacts && (
         <LegacyArtifactReview
           api={desktop}
-          usage={boot.dataUsage}
+          usage={boot.legacyArtifacts}
           onClose={() => setLegacyReview(false)}
         />
       )}

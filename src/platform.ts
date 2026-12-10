@@ -97,7 +97,7 @@ export type Startup = {
   encryptionAvailable: boolean;
   pendingTrust?: TrustRequest;
   dataNotice?: string;
-  dataUsage?: DataUsage;
+  legacyArtifacts?: DataUsage['legacy'];
   taskIssues?: { id: string; message: string }[];
   dataLocation?: { previous?: string; pending?: string; previousKept?: boolean };
 };
@@ -278,7 +278,7 @@ export interface DesktopAPI {
   listTasks(): Promise<TaskSummary[]>;
   readTask(id: string): Promise<Task>;
   openDataDir(): Promise<void>;
-  dataUsage(): Promise<DataUsage>;
+  dataUsage(options?: { refresh?: boolean; includeCleanup?: boolean }): Promise<DataUsage>;
   previewCleanup(
     kind: CleanupKind,
     policy?: import('./model').ArtifactPolicy,

@@ -34,6 +34,7 @@ import { checkForUpdateOnStartup } from './background-updates';
 import type { DesktopPreferences } from '../src/desktop-preferences';
 import { cleanCompletedInstallerBackups, dataPaths, DirectoryLocator } from './data-paths';
 import { StorageCleanup, storageCleanupKinds } from './storage-cleanup';
+import { StorageUsageCache } from './storage-usage-cache';
 import { plainPath } from './managed-path';
 import { prepareDataHome, recoverDataHome, testLocator } from './data-home';
 import { singleInstance } from './single-instance';
@@ -435,6 +436,11 @@ async function boot() {
     const storageCleanup = new StorageCleanup(dataDir, imageJobs, () =>
       migrating || pendingRestart || !!updater?.isInstalling() || imageJobs.busy() || storage.artifacts.isBusy(),
     );
+    const storageUsage = new StorageUsageCache(async () => ({
+      ...await storage.artifacts.usage(),
+      measuredAt: Date.now(),
+    }));
+    const legacyUsage = new StorageUsageCache(async () => (await storage.artifacts.usage('artifacts')).legacy);
     const approvedImagePaths = new Map<string, Set<string>>();
     let operations: ServiceOperations;
     let dockerManagement: DockerManagement;
@@ -995,7 +1001,7 @@ async function boot() {
       encryptionAvailable: await safeStorage.isAsyncEncryptionAvailable(),
       pendingTrust: controller.trust.current(),
       dataNotice,
-      dataUsage: await storage.artifacts.usage(),
+      legacyArtifacts: await legacyUsage.read(),
       taskIssues: storage.taskIssues,
       dataLocation: directories.state(),
       darkTheme: nativeTheme.shouldUseDarkColors,
@@ -1833,13 +1839,16 @@ async function boot() {
         buttons: ['确定'],
       }),
     );
-    handle('data-usage', async () => {
-      const [usage, estimates] = await Promise.all([storage.artifacts.usage(), storageCleanup.estimates()]);
+    handle('data-usage', async (input) => {
+      const options = z.object({ refresh: z.boolean().optional(), includeCleanup: z.boolean().optional() }).optional().parse(input);
+      const usage = await storageUsage.read(options?.refresh);
+      if (!options?.includeCleanup) return usage;
+      const estimates = await storageCleanup.estimates();
       return {
         ...usage,
         cleanupEstimates: {
           ...estimates,
-          artifacts: usage.artifacts > 0 ? storage.artifacts.cleanupEstimate('artifacts') : undefined,
+          artifacts: storage.artifacts.cleanupEstimate('artifacts'),
           temporary: storage.artifacts.cleanupEstimate('temporary'),
         },
       };
@@ -1860,8 +1869,13 @@ async function boot() {
       if (storageCleanup.busy()) throw new Error('正在清理本机文件，请稍后重试');
       const key = text(token, 100), approved = z.boolean().parse(confirmed);
       const storageResult = await storageCleanup.apply(key, approved);
-      if (storageResult) return storageResult;
+      if (storageResult) {
+        storageUsage.invalidate();
+        return storageResult;
+      }
       const result = await storage.artifacts.apply(key, approved);
+      storageUsage.invalidate();
+      legacyUsage.invalidate();
       if (result.policy) storage.applyArtifactPolicy(result.policy);
       emit({ kind: 'database', database: storage.database() });
       return result;
