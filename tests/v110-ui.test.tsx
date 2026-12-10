@@ -3,7 +3,7 @@ import { cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Field, Modal } from '../src/ui';
 import { TargetForm } from '../src/forms';
-import { seed } from '../src/model';
+import { seed, validDatabase } from '../src/model';
 import App from '../src/App';
 afterEach(() => {
   cleanup();
@@ -50,6 +50,29 @@ it('健康检查可保存启动等待和分钟级窗口，原配置编辑时使�
   await user.click(screen.getByRole('button', { name: '保存配置' }));
   expect(onSave).toHaveBeenCalledOnce();
   expect(onSave.mock.calls[0][0].health).toMatchObject({ startDelay: 30, maxWait: 600 });
+});
+it('旧的全局探测设置不影响新目标，已有目标保留自己的配置', async () => {
+  const db = seed();
+  const legacy = { ...db, settings: { ...db.settings, healthProbeDefaults: { timeout: 25, interval: 8 } } };
+  expect(validDatabase(legacy)).toBe(true);
+  localStorage.setItem('deploy-center-v2', JSON.stringify(legacy));
+  const user = userEvent.setup();
+  render(<App />);
+  await user.click(screen.getByRole('button', { name: '设置' }));
+  await user.click(screen.getByRole('tab', { name: '部署与构建' }));
+  expect(screen.queryByLabelText('默认探测超时（秒）')).toBeNull();
+  expect(screen.queryByLabelText('默认探测间隔（秒）')).toBeNull();
+  const saved = JSON.parse(localStorage.getItem('deploy-center-v2')!);
+  expect(saved.targets.map(({ health }: { health: unknown }) => health)).toEqual(db.targets.map(({ health }) => health));
+  await user.click(screen.getByRole('button', { name: '返回应用' }));
+  await user.click(screen.getByRole('button', { name: '添加部署目标' }));
+  const dialog = within(screen.getByRole('dialog'));
+  await user.click(dialog.getByRole('tab', { name: '健康检查' }));
+  expect(dialog.getByLabelText('检查方式')).toHaveProperty('value', 'none');
+  await user.selectOptions(dialog.getByLabelText('检查方式'), 'http');
+  expect(dialog.getByLabelText('单次超时（秒）')).toHaveProperty('value', '10');
+  expect(dialog.getByLabelText('重试间隔（秒）')).toHaveProperty('value', '5');
+  expect(dialog.getByLabelText('最长等待窗口（秒）')).toHaveProperty('value', '300');
 });
 it('任务页与历史详情都有可用的返回入口', async () => {
   localStorage.clear();

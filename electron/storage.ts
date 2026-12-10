@@ -143,6 +143,18 @@ export class Storage {
     for (const task of this.allTasks().reverse()) this.remoteBackups.register(task, true);
   }
   async maintainStartup() {
+    // 启动时只有已保存的规则生效。配置待恢复或记录无法读取时，先保留历史供核实。
+    if (!this.recovery && !this.taskIssues.length) {
+      const policy = this.currentHistoryRetention();
+      if (Number.isInteger(policy.historyDays) && policy.historyDays >= 0 && policy.historyDays <= 3650) {
+        try {
+          const selection = this.retentionSelection(policy);
+          if (selection.records.length || selection.tasks.length) this.applyRetention(selection);
+        } catch (error) {
+          this.maintenanceWarnings.push('启动时无法清理部署历史：' + String(error));
+        }
+      }
+    }
     this.maintenanceWarnings.push(...(await this.artifacts.cleanTemporary(true)));
     await this.artifacts.automatic();
   }
@@ -486,6 +498,9 @@ export class Storage {
         this.deleteCredential(id);
     }
   }
+  private currentHistoryRetention(): HistoryRetentionPolicy {
+    return { historyLimit: this.state.settings.historyLimit, historyDays: this.state.settings.historyDays ?? 0 };
+  }
   private retentionSelection(policy: HistoryRetentionPolicy) {
     const cutoff = policy.historyDays
       ? Date.now() - policy.historyDays * 86400000
@@ -513,20 +528,18 @@ export class Storage {
       .all() as { id: string; json: string; updated: number; active: number }[];
     const tasks: Task[] = [];
     rows.forEach((row, index) => {
-      let task: Task;
-      try {
-        task = parseTaskRecord(row.json, row.id);
-      } catch {
-        return;
-      }
       if (
         row.active ||
         referenced.has(row.id) ||
-        task.status === 'interrupted' ||
         (index < policy.historyLimit && row.updated >= cutoff)
       )
         return;
-      tasks.push(task);
+      try {
+        const task = parseTaskRecord(row.json, row.id);
+        if (task.status !== 'interrupted') tasks.push(task);
+      } catch {
+        // 无法核对来源的任务不参与清理。
+      }
     });
     return { next, records, tasks };
   }
@@ -584,10 +597,7 @@ export class Storage {
     return result;
   }
   private applyRetention(
-    selection = this.retentionSelection({
-      historyLimit: this.state.settings.historyLimit,
-      historyDays: this.state.settings.historyDays ?? 0,
-    }),
+    selection = this.retentionSelection(this.currentHistoryRetention()),
     files = selection.tasks.flatMap((task) => this.retentionLogs(task)),
   ) {
     const previous = this.state;

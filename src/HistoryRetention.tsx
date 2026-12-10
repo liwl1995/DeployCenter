@@ -76,7 +76,7 @@ export function HistoryRetention({ api, db, disabled, onApplyLocal, onApplied }:
   };
   return (
     <section className="retention-card">
-      <header><h3>部署历史</h3><p className="note">设置部署记录和本机完整日志的保留范围。</p></header>
+      <header><h3>部署历史</h3><p className="note">已应用的规则在启动和任务结束时用于清理本机部署记录及日志。</p></header>
       <form className="stack" onSubmit={(event) => {
         event.preventDefault();
         if (!valid || !changed || disabled || busy) return;

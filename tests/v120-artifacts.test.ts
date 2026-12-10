@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
@@ -287,6 +287,49 @@ describe('1.2.0 保留策略和安全清理', () => {
   });
 });
 describe('1.2.0 临时文件和 1.1.0 升级', () => {
+  it('启动按已应用的规则清理过期历史与日志，保留待核实和计划引用的任务', async () => {
+    const { store, dir } = await fixture();
+    const day = 86_400_000;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now);
+    try {
+      const expired = task(store, 'expired-history', 'success');
+      store.complete(expired);
+      store.appendLog(expired.id, '过期记录\n');
+      const interrupted = task(store, 'waiting-for-review', 'interrupted');
+      const prepared = task(store, 'schedule-preparation');
+      for (const protectedTask of [interrupted, prepared]) {
+        store.saveTask(protectedTask);
+        store.appendLog(protectedTask.id, '用于后续处理\n');
+      }
+      store.saveSchedule({ id: 'fixture-plan', state: 'waiting', createdAt: now, scheduledAt: now + 10 * day,
+        reason: '', preparationId: prepared.id, task: prepared,
+        approval: { productionWord: '', allowWeak: false, protectCurrent: true }, configuration: '', pins: '' });
+
+      now += 3 * day;
+      const recent = task(store, 'recent-history', 'success');
+      store.complete(recent);
+      const plan = store.previewHistoryRetention({ historyLimit: 100, historyDays: 7 });
+      const lastApplied = store.applyHistoryRetention(plan.token, true);
+      expect(lastApplied.records).toBe(0);
+      await store.settle();
+      store.close();
+
+      now += 5 * day;
+      const restarted = new Storage(dir, crypto, () => now);
+      fixtures[fixtures.length - 1].store = restarted;
+      await restarted.maintainStartup();
+      expect(restarted.database().history.map((row) => row.taskId)).toEqual([recent.id]);
+      expect(restarted.task(expired.id)).toBeUndefined();
+      expect(fs.existsSync(path.join(dir, 'logs', expired.id, 'build.log'))).toBe(false);
+      for (const protectedTask of [interrupted, prepared]) {
+        expect(restarted.task(protectedTask.id)).toBeDefined();
+        expect(fs.existsSync(restarted.logPath(protectedTask.id))).toBe(true);
+      }
+      expect(restarted.retentionApplications().history).toEqual(lastApplied);
+    } finally {
+      clock.mockRestore();
+    }
+  });
   it('启动仅清理超过 24 小时的临时文件，保护运行和中断任务', async () => {
     const { store, dir } = await fixture();
     const make = async (id: string, old: boolean) => {
