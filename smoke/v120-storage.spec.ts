@@ -106,18 +106,23 @@ test('存储清理只预览并移除已完成的升级备份', async () => {
     await fs.mkdir(directory, { recursive: true });
     await fs.writeFile(path.join(directory, 'test.exe'), Buffer.alloc(1024));
   }
-  await page.getByRole('button', { name: '刷新占用', exact: true }).click();
+  await page.getByRole('button', { name: '刷新', exact: true }).click();
   await expect(page.getByText('数据目录总占用')).toBeVisible();
   await expect(page.getByText('旧版安装包构建文件', { exact: true })).toHaveCount(0);
-  await page.getByRole('button', { name: '清理已完成升级的备份', exact: true }).click();
+  await page.getByRole('button', { name: '清理', exact: true }).click();
   const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('button', { name: '预览清理' })).toBeDisabled();
+  await dialog.getByRole('radio', { name: /已完成升级的备份/ }).check();
+  await dialog.getByRole('button', { name: '预览清理' }).click();
   await expect(dialog).toContainText('将删除 1 个文件');
   await expect(dialog).toContainText('1.0 KB');
   await expect(fs.stat(completed)).resolves.toBeDefined();
-  await dialog.getByRole('button', { name: '确认应用', exact: true }).click();
+  await dialog.getByRole('button', { name: '确认清理', exact: true }).click();
   await expect(page.getByText(/已清理 1 个文件/)).toBeVisible();
-  await expect(page.getByText('暂无可清理项目')).toBeVisible();
+  await page.getByText('占用明细', { exact: true }).click();
   await expect(page.getByText('升级安装备份', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: '清理', exact: true }).click();
+  await expect(dialog.getByText('暂无可清理项目')).toBeVisible();
   await expect(fs.stat(completed)).rejects.toMatchObject({ code: 'ENOENT' });
   await expect(fs.stat(retained)).resolves.toBeDefined();
 });

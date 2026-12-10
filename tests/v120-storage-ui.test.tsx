@@ -45,34 +45,49 @@ it('分类展示数据占用，手动清理先显示释放空间、影响和受�
     user = userEvent.setup();
   render(<DataSettings api={client} onPolicy={() => {}} section="usage" />);
   expect(await screen.findByText('数据目录总占用')).toBeTruthy();
-  expect(screen.getByText('数据库')).toBeTruthy();
-  expect(screen.getAllByText('部署 JAR 快照')).toHaveLength(2);
+  expect(screen.getByText('应用与缓存')).toBeTruthy();
+  await user.click(screen.getByText('占用明细'));
+  expect(screen.getByText('数据库').closest('details')?.open).toBe(true);
+  expect(screen.getByText('部署 JAR 快照')).toBeTruthy();
   expect(screen.queryByText('其他文件')).toBeNull();
   expect(screen.queryByText('旧版安装包构建文件')).toBeNull();
-  expect(screen.queryByRole('button', { name: '清理任务临时文件' })).toBeNull();
-  await user.click(screen.getByRole('button', { name: '清理部署 JAR 快照' }));
+  const start = async () => {
+    await user.click(screen.getByRole('button', { name: '清理' }));
+    const picker = screen.getByRole('dialog', { name: '选择清理类型' });
+    expect(within(picker).getByRole('button', { name: '预览清理' }).hasAttribute('disabled')).toBe(true);
+    expect(within(picker).queryByRole('radio', { name: /任务临时文件/ })).toBeNull();
+    await user.click(within(picker).getByRole('radio', { name: /部署 JAR 快照/ }));
+    await user.click(within(picker).getByRole('button', { name: '预览清理' }));
+  };
+  await start();
   const dialog = screen.getByRole('dialog');
   expect(dialog.textContent).toContain('512.0 KB');
   expect(dialog.textContent).toContain('DC-old');
   expect(dialog.textContent).toContain('重新构建');
   expect(dialog.textContent).toContain('不会删除');
   expect(client.applyCleanup).not.toHaveBeenCalled();
-  await user.click(within(dialog).getByRole('button', { name: '取消' }));
+  await user.click(within(dialog).getByRole('button', { name: '返回选择' }));
+  expect((within(screen.getByRole('dialog')).getByRole('radio', { name: /部署 JAR 快照/ }) as HTMLInputElement).checked).toBe(true);
+  await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: '取消' }));
   expect(screen.queryByRole('dialog')).toBeNull();
-  await user.click(screen.getByRole('button', { name: '清理部署 JAR 快照' }));
-  await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: '确认应用' }));
+  await start();
+  await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: '确认清理' }));
   await waitFor(() => expect(client.applyCleanup).toHaveBeenCalledWith('fixture', true));
 });
 it('有占用但无可清理对象时，只展示占用和一条空状态', async () => {
   const client = api();
+  const user = userEvent.setup();
   vi.mocked(client.dataUsage).mockResolvedValue({
     ...usage,
+    legacy: { ...usage.legacy, pending: false },
     cleanupEstimates: { artifacts: { bytes: 0, files: 0 } },
   });
   render(<DataSettings api={client} onPolicy={() => {}} section="usage" />);
-  expect(await screen.findByText('暂无可清理项目')).toBeTruthy();
-  expect(screen.getByText('部署 JAR 快照')).toBeTruthy();
-  expect(screen.queryByRole('button', { name: '清理部署 JAR 快照' })).toBeNull();
+  expect(await screen.findByText('部署与日志')).toBeTruthy();
+  await user.click(screen.getByRole('button', { name: '清理' }));
+  const picker = screen.getByRole('dialog');
+  expect(within(picker).getByText('暂无可清理项目')).toBeTruthy();
+  expect(within(picker).getByRole('button', { name: '预览清理' }).hasAttribute('disabled')).toBe(true);
 });
 it('策略选择不直接改配置；预览确认后才保存，保留天数可配置', async () => {
   const client = api(),

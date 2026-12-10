@@ -66,7 +66,7 @@ export function SettingsWorkspace({
   onExport: () => void;
   onTutorial: () => void;
 }) {
-  const usageRef = useRef<HTMLDListElement>(null);
+  const usageRef = useRef<HTMLDivElement>(null);
   const rememberWindowRef = useRef<HTMLInputElement>(null);
   const [canResetWindowSize, setCanResetWindowSize] = useState(false);
   const [saving, setSaving] = useState(false);

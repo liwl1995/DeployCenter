@@ -1,5 +1,5 @@
 import { Button } from './design/ui/button';
-import { useEffect, useState, type ReactNode, type Ref } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode, type Ref } from 'react';
 import type { ArtifactPolicy } from './model';
 import type { CleanupKind, CleanupPlan, DataUsage } from './features';
 import type { DesktopAPI } from './platform';
@@ -14,6 +14,13 @@ export const storageSize = (bytes: number) =>
       ? (bytes / 1024 ** 2).toFixed(1) + ' MB'
       : (bytes / 1024 ** 3).toFixed(2) + ' GB';
 const defaults: ArtifactPolicy = { mode: 'success', maxCount: 5, maxGB: 1, failedDays: 7 };
+const storageGroups = [
+  { key: 'deployment', label: '部署与日志', details: [['logs', '完整日志'], ['artifacts', '部署 JAR 快照']] },
+  { key: 'runtime', label: '应用与缓存', details: [['database', '数据库'], ['runtime', '运行缓存'], ['temporary', '任务临时文件'], ['runtimeTemporary', '运行时临时文件']] },
+  { key: 'backups', label: '备份', details: [['backups', '迁移与数据库备份'], ['installerBackups', '升级安装备份']] },
+  { key: 'packages', label: '镜像与安装包', details: [['updates', '更新安装包'], ['imageFiles', '镜像包与任务记录'], ['oldBuilds', '旧版安装包构建文件']] },
+  { key: 'other', label: '其他', details: [['other', '其他文件']] },
+] as const;
 const cleanupActions = [
   ['artifacts', '部署 JAR 快照'],
   ['temporary', '任务临时文件'],
@@ -41,7 +48,7 @@ export function DataSettings({
   api: DesktopAPI;
   section?: 'all' | 'usage' | 'retention';
   historyFields?: ReactNode;
-  usageRef?: Ref<HTMLDListElement>;
+  usageRef?: Ref<HTMLDivElement>;
   policy?: ArtifactPolicy;
   onPolicy: (policy: ArtifactPolicy) => void;
   onUsage?: (usage: DataUsage) => void;
@@ -49,6 +56,11 @@ export function DataSettings({
   const [usage, setUsage] = useState<DataUsage>();
   const [value, setValue] = useState({ ...defaults, ...policy });
   const [plan, setPlan] = useState<CleanupPlan>();
+  const [choosingCleanup, setChoosingCleanup] = useState(false);
+  const [cleanupKind, setCleanupKind] = useState<CleanupKind>();
+  const cleanupGroup = useId();
+  const cleanupChoice = useRef<HTMLInputElement>(null);
+  const previewSummary = useRef<HTMLParagraphElement>(null);
   const [busy, setBusy] = useState(false);
   const [loadingUsage, setLoadingUsage] = useState(false);
   const [error, setError] = useState('');
@@ -67,6 +79,16 @@ export function DataSettings({
     if (section !== 'retention') void refresh().catch((e) => setError(String(e)));
   }, [api, section]);
   useEffect(() => setValue({ ...defaults, ...policy }), [policy]);
+  useEffect(() => {
+    if (plan) previewSummary.current?.focus();
+    else if (choosingCleanup && cleanupKind) cleanupChoice.current?.focus();
+  }, [plan, choosingCleanup]);
+  const closeCleanup = () => {
+    setPlan(undefined);
+    setChoosingCleanup(false);
+    setCleanupKind(undefined);
+    setError('');
+  };
   const preview = async (kind: CleanupKind) => {
     setBusy(true);
     setError('');
@@ -86,7 +108,7 @@ export function DataSettings({
     try {
       const r = await api.applyCleanup(plan.token, true);
       if (r.policy) onPolicy(r.policy);
-      setPlan(undefined);
+      closeCleanup();
       setResult(
         '已清理 ' +
           r.files +
@@ -103,10 +125,27 @@ export function DataSettings({
       setBusy(false);
     }
   };
-  const availableCleanup = cleanupActions.flatMap(([kind, label]) => {
+  const availableCleanup = cleanupActions.flatMap<{ kind: CleanupKind; label: string; summary: string }>(([kind, label]) => {
     const estimate = usage?.cleanupEstimates?.[kind];
-    return estimate && (estimate.files || estimate.directories) ? [{ kind, label, estimate }] : [];
+    if (!estimate || (!estimate.files && !estimate.directories)) return [];
+    const summary = estimate.bytes > 0
+      ? '预计释放 ' + storageSize(estimate.bytes)
+      : estimate.files > 0 ? estimate.files + ' 个文件' : estimate.directories + ' 个空目录';
+    return [{ kind, label, summary }];
   });
+  if (usage?.legacy.pending && usage.legacy.bytes > 0)
+    availableCleanup.push({
+      kind: 'legacy-success',
+      label: '旧版成功任务快照',
+      summary: usage.legacy.successBytes > 0
+        ? '预计释放 ' + storageSize(usage.legacy.successBytes)
+        : '核对保留范围',
+    });
+  const groups = usage ? storageGroups.map(({ key, label, details }) => {
+    const items = details.map(([field, name]) => ({ name, bytes: usage[field] ?? 0 })).filter(({ bytes }) => bytes > 0);
+    return { key, label, items, bytes: items.reduce((total, item) => total + item.bytes, 0) };
+  }).filter(({ bytes }) => bytes > 0) : [];
+  const selectedCleanup = availableCleanup.find(({ kind }) => kind === cleanupKind);
   return (
     <SettingsGroup
       title={
@@ -119,6 +158,7 @@ export function DataSettings({
       panelClassName="settings-panel-content"
       action={
         section !== 'retention' && (
+          <div className="row">
           <Button
             variant="link" size="compact"
             disabled={busy || loadingUsage}
@@ -127,8 +167,17 @@ export function DataSettings({
               void refresh().catch((e) => setError(String(e)));
             }}
           >
-            刷新占用
+            刷新
           </Button>
+          <Button variant="neutral" size="compact" disabled={!usage || busy || loadingUsage}
+            onClick={() => {
+              setError('');
+              setCleanupKind(undefined);
+              setChoosingCleanup(true);
+            }}>
+            清理
+          </Button>
+          </div>
         )
       }
     >
@@ -138,33 +187,41 @@ export function DataSettings({
       {section !== 'retention' && !usage && loadingUsage && <p className="muted" role="status">正在统计占用…</p>}
       {section !== 'retention' && usage && (
         <>
-          <dl className="storage-usage" ref={usageRef}>
-            <div className="storage-usage-total">
-              <dt>数据目录总占用</dt>
-              <dd>{storageSize(usage.total)}</dd>
+          <div className="storage-overview" ref={usageRef}>
+            <div className="storage-overview-total">
+              <span>数据目录总占用</span>
+              <strong>{storageSize(usage.total)}</strong>
             </div>
-            {(
-              [
-                ['数据库', usage.database],
-                ['完整日志', usage.logs],
-                ['部署 JAR 快照', usage.artifacts],
-                ['任务临时文件', usage.temporary],
-                ['运行时临时文件', usage.runtimeTemporary || 0],
-                ['迁移与数据库备份', usage.backups],
-                ['更新安装包', usage.updates || 0],
-                ['运行缓存', usage.runtime || 0],
-                ['升级安装备份', usage.installerBackups || 0],
-                ['镜像包与任务记录', usage.imageFiles || 0],
-                ['旧版安装包构建文件', usage.oldBuilds || 0],
-                ['其他文件', usage.other],
-              ] as const
-            ).filter(([, bytes]) => bytes > 0).map(([label, bytes]) => (
-              <div key={label}>
-                <dt>{label}</dt>
-                <dd>{storageSize(bytes)}</dd>
+            {groups.length > 0 && (
+              <div className="storage-overview-bar" aria-hidden="true">
+                {groups.map(({ key, label, bytes }) => (
+                  <span key={key} data-storage={key} style={{ flexGrow: bytes }}
+                    title={label + ' · ' + storageSize(bytes)} />
+                ))}
               </div>
-            ))}
-          </dl>
+            )}
+            {groups.length > 0 && <dl className="storage-overview-legend">
+              {groups.map(({ key, label, bytes }) => (
+                <div key={key} data-storage={key}>
+                  <dt>{label}</dt>
+                  <dd>{storageSize(bytes)}</dd>
+                </div>
+              ))}
+            </dl>}
+          </div>
+          {groups.length > 0 && (
+            <details className="storage-details">
+              <summary>占用明细</summary>
+              <dl className="storage-usage">
+                {groups.flatMap(({ items }) => items).map(({ name, bytes }) => (
+                  <div key={name}>
+                    <dt>{name}</dt>
+                    <dd>{storageSize(bytes)}</dd>
+                  </div>
+                ))}
+              </dl>
+            </details>
+          )}
           {usage.legacy.pending && (
             <div className="notice" role="status">
               <strong>发现旧版产物，需要你确认后清理</strong>
@@ -173,13 +230,6 @@ export function DataSettings({
                 {storageSize(usage.legacy.successBytes)}
                 。建议先清理成功任务的产物；失败和中断任务默认保留。
               </p>
-              <Button
-                variant="neutral" size="compact"
-                disabled={busy}
-                onClick={() => void preview('legacy-success')}
-              >
-                查看旧版成功产物清理范围
-              </Button>
             </div>
           )}
           {!!usage.legacy.warnings.length && (
@@ -256,32 +306,7 @@ export function DataSettings({
           </div>
         </section>
       )}
-      {section !== 'retention' && usage && (
-        <div className="maintenance-area">
-          {availableCleanup.length ? (
-            <>
-              <h3>可清理项目</h3>
-              <ul className="storage-cleanup-list">
-                {availableCleanup.map(({ kind, label, estimate }) => (
-                  <li key={kind}>
-                    <span>{label}</span>
-                    <span className="note">
-                      {estimate.bytes > 0
-                        ? '可释放 ' + storageSize(estimate.bytes)
-                        : estimate.files > 0 ? estimate.files + ' 个文件' : estimate.directories + ' 个空目录'}
-                    </span>
-                    <Button variant="neutral" size="compact" disabled={busy || loadingUsage} aria-label={'清理' + label}
-                      onClick={() => void preview(kind)}>
-                      预览
-                    </Button>
-                  </li>
-                ))}
-              </ul>
-            </>
-          ) : <p className="note">暂无可清理项目</p>}
-        </div>
-      )}
-      {error && (
+      {error && !choosingCleanup && !plan && (
         <p className="warning" role="alert">
           {error}
         </p>
@@ -291,14 +316,37 @@ export function DataSettings({
           {result}
         </p>
       )}
-      {plan && (
+      {(choosingCleanup || plan) && (
         <Modal
-          title={plan.kind === 'policy' ? '确认应用产物保留策略' : '确认清理本机文件'}
-          onClose={() => {
-            if (!busy) setPlan(undefined);
-          }}
+          title={!plan ? '选择清理类型' : plan.kind === 'policy' ? '确认应用产物保留策略' : '确认清理本机文件'}
+          closeDisabled={busy}
+          onClose={closeCleanup}
+          footer={<>
+            <Button variant="neutral" size="compact" disabled={busy} onClick={() => {
+              if (choosingCleanup && plan) {
+                setPlan(undefined);
+                setError('');
+              } else closeCleanup();
+            }}>
+              {choosingCleanup && plan ? '返回选择' : '取消'}
+            </Button>
+            {plan ? (
+              <Button busy={busy} variant="default" size="compact"
+                disabled={busy || (plan.kind !== 'policy' && plan.kind !== 'legacy-success' && !plan.files && !plan.directories)}
+                onClick={() => void apply()}>
+                {plan.kind === 'policy' ? '确认应用' : '确认清理'}
+              </Button>
+            ) : (
+              <Button busy={busy} variant="default" size="compact" disabled={busy || !selectedCleanup}
+                onClick={() => selectedCleanup && void preview(selectedCleanup.kind)}>
+                预览清理
+              </Button>
+            )}
+          </>}
         >
-          <p>
+          {plan ? <>
+          <p ref={previewSummary} tabIndex={-1}>
+            {selectedCleanup && <><strong>{selectedCleanup.label}</strong><br /></>}
             将删除 {plan.files} 个文件{!!plan.directories && `和 ${plan.directories} 个目录`}，预计释放 <strong>{storageSize(plan.bytes)}</strong>。
             {plan.protected > 0 &&
               '有 ' + plan.protected + ' 项正在受任务或保留期限保护，不会删除。'}
@@ -322,19 +370,20 @@ export function DataSettings({
               {w}
             </p>
           ))}
-          <div className="row end mt">
-            <Button variant="neutral" size="compact" disabled={busy} onClick={() => setPlan(undefined)}>
-              取消
-            </Button>
-            <Button busy={busy}
-              data-autofocus
-              variant="default" size="compact"
-              disabled={busy || (plan.kind !== 'policy' && plan.kind !== 'legacy-success' && !plan.files && !plan.directories)}
-              onClick={() => void apply()}
-            >
-              确认应用
-            </Button>
-          </div>
+          </> : availableCleanup.length ? (
+            <div className="storage-cleanup-list" role="radiogroup" aria-label="清理类型">
+              {availableCleanup.map(({ kind, label, summary }) => (
+                <label key={kind}>
+                  <input type="radio" name={cleanupGroup} value={kind} checked={kind === cleanupKind}
+                    ref={kind === cleanupKind ? cleanupChoice : undefined}
+                    disabled={busy} onChange={() => setCleanupKind(kind)} />
+                  <span>{label}</span>
+                  <small className="note">{summary}</small>
+                </label>
+              ))}
+            </div>
+          ) : <p className="muted">暂无可清理项目</p>}
+          {error && <p className="warning" role="alert">{error}</p>}
         </Modal>
       )}
     </SettingsGroup>
