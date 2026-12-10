@@ -13,6 +13,7 @@ export type MigrationProgress = {
   source?: string;
   target?: string;
 };
+export type DirectoryNotice = 'migration' | 'switch';
 export type DirectoryInfo = {
   path: string;
   bytes: number;
@@ -22,6 +23,8 @@ export type DirectoryInfo = {
   pending?: string;
   pendingSwitch?: string;
   switchedFrom?: string;
+  migrationNoticeDismissed?: boolean;
+  switchNoticeDismissed?: boolean;
   notice?: string;
   previousKept?: boolean;
 };
@@ -121,6 +124,10 @@ export type HistoryRetentionApplied = Omit<HistoryRetentionPreview, 'token'> & {
 export type ArtifactRetentionApplied = Pick<CleanupResult, 'files' | 'bytes'> & {
   appliedAt: number;
   policy: import('./model').ArtifactPolicy;
+};
+export type ArtifactRetentionEstimate = Pick<CleanupPlan, 'files' | 'bytes' | 'protected'> & {
+  totalFiles: number;
+  totalBytes: number;
 };
 export type RetentionApplications = {
   history?: HistoryRetentionApplied;

@@ -123,6 +123,7 @@ const api: DesktopAPI = {
   migrationState: () => invoke('migration-state'),
   restart: () => invoke('restart'),
   keepOldData: () => invoke('keep-old-data'),
+  dismissDirectoryNotice: (notice) => invoke('dismiss-directory-notice', notice),
   removeOldData: (path) => invoke('remove-old-data', path),
   help: () => invoke('help'),
   about: () => invoke('about'),

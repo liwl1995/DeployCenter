@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
+import { X } from 'lucide-react';
 import type { DesktopAPI } from './platform';
-import type { DataUsage, DirectoryCheck, DirectoryInfo, ExistingDirectoryCheck, MigrationProgress } from './features';
+import type { DataUsage, DirectoryCheck, DirectoryInfo, DirectoryNotice, ExistingDirectoryCheck, MigrationProgress } from './features';
 import { Button } from './design/ui/button';
 import { Field, Modal } from './ui';
 import { SettingsGroup } from './SettingsGroup';
@@ -119,6 +120,8 @@ export function DirectorySettings({ api, blocked, beforeMigrate, usage, currentC
     setError('');
   };
   const inspect = async (value: string, intent: Mode) => {
+    setCheck(undefined);
+    setExisting(undefined);
     if (intent === 'migrate') setCheck(await api.inspectDirectory(value.trim()));
     else setExisting(await api.inspectExistingDirectory(value.trim()));
   };
@@ -200,6 +203,16 @@ export function DirectorySettings({ api, blocked, beforeMigrate, usage, currentC
       setError('');
     }
   };
+  const dismissNotice = (notice: DirectoryNotice) => void action(async () => {
+    await api.dismissDirectoryNotice(notice);
+    setInfo((current) => current && { ...current,
+      [notice === 'migration' ? 'migrationNoticeDismissed' : 'switchNoticeDismissed']: true });
+    currentDirectory.current?.focus({ preventScroll: true });
+  });
+  const dismissButton = (notice: DirectoryNotice, label: string) => (
+    <Button size="icon-compact" variant="ghost" type="button" aria-label={label} title={label}
+      disabled={busy} onClick={() => dismissNotice(notice)}><X size={15} /></Button>
+  );
   const pct = progress ? migrationPercent(progress) : 0;
   return (
     <>
@@ -221,9 +234,12 @@ export function DirectorySettings({ api, blocked, beforeMigrate, usage, currentC
             </Button>
           </div>
         )}
-        {info?.previous && info.previous !== info.switchedFrom && !pending && (
+        {info?.previous && info.previous !== info.switchedFrom && !info.migrationNoticeDismissed && !pending && (
           <div className="notice mt">
-            <strong>原数据副本仍保留</strong><p className="path">{info.previous}</p>
+            <div className="directory-notice-heading">
+              <strong>原数据副本仍保留</strong>{dismissButton('migration', '关闭旧副本提醒')}
+            </div>
+            <p className="path">{info.previous}</p>
             <p className="note">核对新目录里的配置、历史和凭据后，可以清理已核对的旧文件。</p>
             <div className="row">
               {!info.previousKept && <Button variant="neutral" size="compact" disabled={busy}
@@ -234,9 +250,12 @@ export function DirectorySettings({ api, blocked, beforeMigrate, usage, currentC
             </div>
           </div>
         )}
-        {info?.switchedFrom && !pending && (
+        {info?.switchedFrom && !info.switchNoticeDismissed && !pending && (
           <div className="notice mt">
-            <strong>上一个数据目录</strong><p className="path">{info.switchedFrom}</p>
+            <div className="directory-notice-heading">
+              <strong>上一个数据目录</strong>{dismissButton('switch', '关闭上一个数据目录提醒')}
+            </div>
+            <p className="path">{info.switchedFrom}</p>
             <Button variant="link" size="compact" disabled={busy || !!blocked} onClick={() => enterSwitch(info.switchedFrom!)}>
               切回此目录…
             </Button>
@@ -367,15 +386,18 @@ export function DirectorySettings({ api, blocked, beforeMigrate, usage, currentC
                   </div>
                 )}
                 {busy && <p role="status" className="note">正在检查目录…</p>}
-                {check && (
+                {check?.valid && (
                   <div role="status">
-                    <strong className={check.valid ? 'directory-check-good' : 'warning'}>{check.valid ? '目录检查通过' : '目录不可用'}</strong>
-                    {check.valid && <p className="note">可用 {storageSize(check.available)} · 预计需要 {storageSize(check.required)}</p>}
-                    {check.errors.map((item) => <p className="warning" key={item}>{item}</p>)}
-                    {!check.valid && check.hasExistingDatabase && <Button variant="link" size="compact" disabled={!!blocked || busy}
-                      onClick={() => enterSwitch(check.path)}>改为使用该目录</Button>}
+                    <strong className="directory-check-good">目录检查通过</strong>
+                    <p className="note">可用 {storageSize(check.available)} · 预计需要 {storageSize(check.required)}</p>
                   </div>
                 )}
+                {check && !check.valid && <div className="warning directory-check-warning" role="status">
+                  <strong>目录不可用</strong>
+                  {check.errors.map((item) => <p key={item}>{item}</p>)}
+                  {check.hasExistingDatabase && <Button variant="link" size="compact" disabled={!!blocked || busy}
+                    onClick={() => enterSwitch(check.path)}>改为使用该目录</Button>}
+                </div>}
                 {existing && <p role="status" className="directory-check-good">已识别数据目录，数据库检查通过</p>}
               </>
             )}

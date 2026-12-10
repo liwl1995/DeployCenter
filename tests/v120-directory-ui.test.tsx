@@ -47,6 +47,7 @@ const api = () =>
       target: 'E:\\新数据',
     }),
     keepOldData: vi.fn().mockResolvedValue(undefined),
+    dismissDirectoryNotice: vi.fn().mockResolvedValue(undefined),
     removeOldData: vi.fn().mockResolvedValue(undefined),
     restart: vi.fn().mockResolvedValue(undefined),
   }) as unknown as DesktopAPI;
@@ -109,4 +110,47 @@ it('旧副本默认保留，删除必须输入完整路径', async () => {
   await user.click(d.getByRole('button', { name: '删除已核对的旧副本' }));
   await waitFor(() => expect(client.removeOldData).toHaveBeenCalledWith('E:\\原数据'));
   await screen.findByText(/已清理迁移清单中的文件。未核对内容保留在/);
+});
+
+it.each([
+  { kind: 'migration', field: 'previous', dismissed: 'migrationNoticeDismissed', title: '原数据副本仍保留', button: '关闭旧副本提醒' },
+  { kind: 'switch', field: 'switchedFrom', dismissed: 'switchNoticeDismissed', title: '上一个数据目录', button: '关闭上一个数据目录提醒' },
+] as const)('关闭 $title 后重开设置仍隐藏', async ({ kind, field, dismissed, title, button }) => {
+  const client = api(), user = userEvent.setup();
+  const location = { path: 'E:\\新数据', bytes: 0, files: 0, [field]: 'E:\\原数据' };
+  vi.mocked(client.directoryInfo).mockResolvedValue(location);
+  vi.mocked(client.dismissDirectoryNotice).mockImplementation(async () => {
+    vi.mocked(client.directoryInfo).mockResolvedValue({ ...location, [dismissed]: true });
+  });
+  const view = render(<DirectorySettings api={client} />);
+  await user.click(await screen.findByRole('button', { name: button }));
+  expect(client.dismissDirectoryNotice).toHaveBeenCalledWith(kind);
+  expect(client.removeOldData).not.toHaveBeenCalled();
+  expect(screen.queryByText(title)).toBeNull();
+  view.unmount();
+  render(<DirectorySettings api={client} />);
+  await screen.findByDisplayValue(location.path);
+  expect(screen.queryByText(title)).toBeNull();
+});
+
+it('迁移目标非空时在同一条提示显示原因并提供切换入口', async () => {
+  const client = api(), user = userEvent.setup();
+  const destination = 'F:\\已有目录';
+  const reason = '目标目录非空，禁止覆盖或合并。';
+  vi.mocked(client.inspectDirectory).mockResolvedValue({ path: destination, valid: false,
+    errors: [reason], available: 0, required: 1024, empty: false, writable: true, hasExistingDatabase: true });
+  render(<DirectorySettings api={client} />);
+  await screen.findByDisplayValue('E:\\原数据');
+  await user.click(screen.getByRole('button', { name: '更换数据目录' }));
+  await user.click(screen.getByRole('button', { name: '下一步' }));
+  await user.type(screen.getByLabelText('选择上级目录'), 'F:\\');
+  await user.click(screen.getByRole('button', { name: '检查目录' }));
+  const status = await screen.findByRole('status');
+  expect(status.classList.contains('warning')).toBe(true);
+  expect(status.querySelectorAll('.warning')).toHaveLength(0);
+  expect(within(status).getByText('目录不可用')).toBeTruthy();
+  expect(within(status).getByText(reason)).toBeTruthy();
+  await user.click(within(status).getByRole('button', { name: '改为使用该目录' }));
+  await screen.findByText('已识别数据目录，数据库检查通过');
+  expect(client.inspectExistingDirectory).toHaveBeenCalledWith(destination);
 });

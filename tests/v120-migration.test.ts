@@ -62,6 +62,11 @@ it('切换已有数据时保留两套数据库，并在启用后只显示返回�
   expect(await next.locate()).toMatchObject({ directory: f.target, activated: true });
   expect((await next.locate()).activated).toBe(false);
   expect(await next.info(false)).toMatchObject({ switchedFrom: f.source, previous: undefined });
+  next.dismissNotice('switch');
+  const relaunched = new DataDirectory(path.join(f.target, 'Control'), f.target, [], true);
+  await relaunched.locate();
+  expect(await relaunched.info(false)).toMatchObject({ switchedFrom: f.source, switchNoticeDismissed: true });
+  expect(await fs.readFile(currentFile)).toEqual(currentBefore);
   await expect(next.removePrevious(f.source)).rejects.toThrow('旧目录确认或迁移记录不匹配');
 });
 
@@ -140,6 +145,10 @@ describe('1.2.0 数据目录迁移（隔离真实文件与 SQLite）', () => {
     expect(await fs.readFile(path.join(f.target, 'tmp', '临时文件'), 'utf8')).toBe('temp');
     expect(await fs.readdir(path.join(f.target, '空目录', '子目录'))).toEqual([]);
     expect((await next.info()).previous).toBe(f.source);
+    next.dismissNotice('migration');
+    const relaunched = new DataDirectory(f.settings, f.source);
+    await relaunched.locate();
+    expect(await relaunched.info(false)).toMatchObject({ previous: f.source, migrationNoticeDismissed: true });
     expect(await fs.stat(f.source)).toBeTruthy();
   });
   it('取消清理本次复制副本，原数据可继续写入', async () => {

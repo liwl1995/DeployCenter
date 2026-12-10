@@ -4,7 +4,7 @@ import type { ArtifactPolicy } from './model';
 import type { ArtifactRetentionApplied, CleanupKind, CleanupPlan, DataUsage } from './features';
 import type { DesktopAPI } from './platform';
 import { SettingsGroup } from './SettingsGroup';
-import { Field, Modal } from './ui';
+import { Modal } from './ui';
 import { RetentionFooter, retentionAppliedTime, useRetentionEstimate } from './retention-view';
 
 export const storageSize = (bytes: number) =>
@@ -15,9 +15,9 @@ export const storageSize = (bytes: number) =>
       : (bytes / 1024 ** 3).toFixed(2) + ' GB';
 const defaults: ArtifactPolicy = { mode: 'success', maxCount: 5, maxGB: 1, failedDays: 7 };
 const artifactModes = [
-  ['success', '任务成功后删除本机副本', '本机占用最少。重试成功任务时需重新构建或选择 JAR。'],
-  ['count', '保留最近的 JAR', '相同内容的 JAR 计为一份。'],
-  ['size', '按总占用上限保留', '优先清理较早、未受保护的快照。'],
+  ['success', '任务成功后删除本机副本', '成功后自动清理本机副本，最省空间。相关任务不能再「用原产物重试」，回滚仍使用服务器备份。'],
+  ['count', '保留最近', '按内容去重，只留最新的若干份，便于在本机回看和快速重新部署。'],
+  ['size', '总占用不超过', '超出上限时从最旧的副本开始清理。受保护的副本可能使占用超过上限。'],
 ] as const;
 const storageGroups = [
   { key: 'deployment', label: '部署与日志', details: [['logs', '完整日志'], ['artifacts', '部署 JAR 快照']] },
@@ -81,13 +81,14 @@ export function DataSettings({
   const [result, setResult] = useState('');
   const currentPolicy = { ...defaults, ...policy };
   const dirtyPolicy = value.mode !== currentPolicy.mode || value.failedDays !== currentPolicy.failedDays ||
-    (value.mode === 'count' && value.maxCount !== currentPolicy.maxCount) ||
-    (value.mode === 'size' && value.maxGB !== currentPolicy.maxGB);
+    value.maxCount !== currentPolicy.maxCount || value.maxGB !== currentPolicy.maxGB;
   const validPolicy = Number.isInteger(value.failedDays) && value.failedDays >= 1 && value.failedDays <= 3650 &&
     Number.isInteger(value.maxCount) && value.maxCount >= 1 && value.maxCount <= 10000 && value.maxGB > 0 && value.maxGB <= 1024;
   const estimatePolicy = useCallback(() => api.estimateArtifactRetention(value), [api, value, retentionRevision]);
   const artifactEstimate = useRetentionEstimate(section !== 'usage' && validPolicy && !disabled
     ? estimatePolicy : undefined);
+  const snapshotEstimate = artifactEstimate?.value;
+  const snapshotProtection = snapshotEstimate?.protected ? `（其中 ${snapshotEstimate.protected} 份受保护）` : '';
   const refresh = async (force = false) => {
     setLoadingUsage(true);
     try {
@@ -291,53 +292,56 @@ export function DataSettings({
       {section !== 'usage' && (
         <div className="retention-policy">
           {historyFields}
-          <section className="retention-card">
-          <header><h3>产物快照（JAR）</h3><p className="note">保留部署所用的本机 JAR，供任务重试。</p></header>
+          <section className="retention-card artifact-retention-card">
+          <header><h3>产物快照（JAR）</h3><p className="note">部署使用的本机 JAR 副本，用于任务重试和历史回看。清理范围仅限本机。</p></header>
           <div className="retention-options" role="radiogroup" aria-label="产物保留方式">
-            {artifactModes.map(([mode, label, detail]) => <div key={mode}><label>
-              <input type="radio" name={artifactGroup} checked={value.mode === mode} disabled={busy}
-                onChange={() => setValue((current) => ({ ...current, mode,
-                  maxCount: mode === 'count' ? current.maxCount : currentPolicy.maxCount,
-                  maxGB: mode === 'size' ? current.maxGB : currentPolicy.maxGB }))} />
-              <span><strong>{label}</strong><small className="note">{detail}</small></span>
-            </label>
-            {mode === 'count' && value.mode === mode && (
-              <Field label="保留不同 JAR 的数量">
-                <input
-                  type="number"
-                  min="1"
-                  max="10000"
-                  value={value.maxCount}
-                  onChange={(e) => setValue({ ...value, maxCount: Number(e.target.value) })}
-                />
-              </Field>
-            )}
-            {mode === 'size' && value.mode === mode && (
-              <Field label="产物占用上限（GB）">
-                <input
-                  type="number"
-                  min="0.01"
-                  max="1024"
-                  step="0.1"
-                  value={value.maxGB}
-                  onChange={(e) => setValue({ ...value, maxGB: Number(e.target.value) })}
-                />
-              </Field>
-            )}
-            </div>)}
+            {artifactModes.map(([mode, label, detail]) => {
+              const optionId = `${artifactGroup}-${mode}`;
+              const chooseMode = () => setValue((current) => current.mode === mode ? current : { ...current, mode });
+              return <div key={mode} data-selected={value.mode === mode} onClick={(event) => {
+                if (!busy && !(event.target as HTMLElement).closest('label, input, .retention-unit')) chooseMode();
+              }}>
+                <input id={optionId} type="radio" name={artifactGroup} checked={value.mode === mode}
+                  disabled={busy} onChange={chooseMode} />
+                <div className="retention-option-content">
+                  <div className="retention-option-line">
+                    <label htmlFor={optionId}>{label}</label>
+                    {mode === 'success' && <span className="retention-default">默认</span>}
+                    {mode === 'count' && <span className="retention-unit">
+                      <input type="number" aria-label="保留不同 JAR 的数量" min="1" max="10000"
+                        value={value.maxCount || ''} readOnly={busy}
+                        onChange={(e) => setValue({ ...value, maxCount: Number(e.target.value) })} />
+                      <span>个不同内容的 JAR</span>
+                    </span>}
+                    {mode === 'size' && <span className="retention-unit">
+                      <input type="number" aria-label="产物占用上限（GB）" min="0.01" max="1024" step="0.1"
+                        value={value.maxGB || ''} readOnly={busy}
+                        onChange={(e) => setValue({ ...value, maxGB: Number(e.target.value) })} />
+                      <span>GB</span>
+                    </span>}
+                  </div>
+                  <p className="note retention-option-detail">{detail}</p>
+                </div>
+              </div>;
+            })}
           </div>
-            <Field label="失败或取消任务的快照保留天数">
-              <input
-                type="number"
-                min="1"
-                max="3650"
-                value={value.failedDays}
-                onChange={(e) => setValue({ ...value, failedDays: Number(e.target.value) })}
-              />
-            </Field>
+          <div className="retention-shared-field">
+            <label htmlFor={`${artifactGroup}-failed`}>失败、取消或中断</label>
+            <span className="retention-unit">
+              <input id={`${artifactGroup}-failed`} type="number" min="1" max="3650" value={value.failedDays || ''}
+                aria-describedby={`${artifactGroup}-failed-hint`} readOnly={busy}
+                onChange={(e) => setValue({ ...value, failedDays: Number(e.target.value) })} />
+              <span>天后清理</span>
+            </span>
+            <p id={`${artifactGroup}-failed-hint`} className="note">
+              三种方式都适用。应用时清理一次，任务结束或启动时按规则清理。中断待核实的快照始终保留。
+            </p>
+          </div>
           <RetentionFooter dirty={dirtyPolicy} estimate={!validPolicy ? '请输入有效的保留范围。'
             : disabled ? '任务结束后可试算。' : artifactEstimate?.failed ? '打开预览可检查清理范围。'
-              : artifactEstimate?.value ? `预计清理 ${artifactEstimate.value.files} 份快照，释放约 ${storageSize(artifactEstimate.value.bytes)}。` : '正在试算…'}
+              : !snapshotEstimate ? '正在试算…'
+                : snapshotEstimate.files ? `预计清理 ${snapshotEstimate.files} 份快照，释放约 ${storageSize(snapshotEstimate.bytes)}。保留 ${snapshotEstimate.totalFiles - snapshotEstimate.files} 份${snapshotProtection}。`
+                  : `按当前设置无需清理。已登记 ${snapshotEstimate.totalFiles} 份快照，共 ${storageSize(snapshotEstimate.totalBytes)}${snapshotProtection}。`}
             applied={artifactApplied && <>最近应用 {retentionAppliedTime(artifactApplied.appliedAt)} · {artifactApplied.policy.mode === 'count'
               ? `最多 ${artifactApplied.policy.maxCount} 份` : artifactApplied.policy.mode === 'size'
                 ? `上限 ${artifactApplied.policy.maxGB} GB` : '成功后删除'} · 失败或取消保留 {artifactApplied.policy.failedDays} 天 · 已清理 {artifactApplied.files} 份，释放 {storageSize(artifactApplied.bytes)}</>}

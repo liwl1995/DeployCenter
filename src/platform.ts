@@ -288,7 +288,7 @@ export interface DesktopAPI {
   applyCleanup(token: string, confirmed: boolean): Promise<CleanupResult>;
   previewHistoryRetention(policy: import('./features').HistoryRetentionPolicy): Promise<import('./features').HistoryRetentionPreview>;
   estimateHistoryRetention(policy: import('./features').HistoryRetentionPolicy): Promise<Omit<import('./features').HistoryRetentionPreview, 'token'>>;
-  estimateArtifactRetention(policy: import('./model').ArtifactPolicy): Promise<import('./features').CleanupEstimate>;
+  estimateArtifactRetention(policy: import('./model').ArtifactPolicy): Promise<import('./features').ArtifactRetentionEstimate>;
   retentionApplications(): Promise<import('./features').RetentionApplications>;
   applyHistoryRetention(token: string, confirmed: boolean): Promise<import('./features').HistoryRetentionApplied>;
   snapshotAvailability(taskId: string): Promise<SnapshotAvailability>;
@@ -301,6 +301,7 @@ export interface DesktopAPI {
   migrationState(): Promise<MigrationProgress>;
   restart(): Promise<void>;
   keepOldData(): Promise<void>;
+  dismissDirectoryNotice(notice: import('./features').DirectoryNotice): Promise<void>;
   removeOldData(path: string): Promise<boolean>;
   help(): Promise<void>;
   about(): Promise<void>;

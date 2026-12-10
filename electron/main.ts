@@ -1911,8 +1911,8 @@ async function boot() {
       const policy = z.object({ mode: z.enum(['success', 'count', 'size']),
         maxCount: z.number().int().min(1).max(10000), maxGB: z.number().positive().max(1024),
         failedDays: z.number().int().min(1).max(3650) }).parse(value);
-      const { files, bytes } = storage.artifacts.preview('policy', policy, false);
-      return { files, bytes };
+      const { files, bytes, protected: protectedFiles, totalFiles, totalBytes } = storage.artifacts.preview('policy', policy, false);
+      return { files, bytes, protected: protectedFiles, totalFiles, totalBytes };
     });
     handle('preview-history-retention', (value) => {
       if (controller.active()) throw new Error('请等待当前任务结束后再预览清理');
@@ -2023,6 +2023,7 @@ async function boot() {
       app.quit();
     });
     handle('keep-old-data', () => directories.keepPrevious());
+    handle('dismiss-directory-notice', (notice) => directories.dismissNotice(z.enum(['migration', 'switch']).parse(notice)));
     handle('remove-old-data', async (value) => {
       if (controller.active() || storage.unfinished().length)
         throw new Error('任务未处理完，不能清理旧目录');

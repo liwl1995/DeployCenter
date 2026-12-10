@@ -37,7 +37,7 @@ const api = () =>
   ({
     dataUsage: vi.fn().mockResolvedValue(usage),
     previewCleanup: vi.fn().mockResolvedValue(plan),
-    estimateArtifactRetention: vi.fn().mockResolvedValue({ bytes: 0, files: 0 }),
+    estimateArtifactRetention: vi.fn().mockResolvedValue({ bytes: 0, files: 0, protected: 2, totalFiles: 3, totalBytes: 1024 }),
     applyCleanup: vi.fn().mockResolvedValue({ files: 1, bytes: 524288, warnings: [] }),
   }) as unknown as DesktopAPI;
 afterEach(cleanup);
@@ -101,15 +101,18 @@ it('策略选择不直接改配置；预览确认后才保存，保留天数可�
   vi.mocked(client.applyCleanup).mockResolvedValue({ bytes: 0, files: 0, warnings: [], policy });
   render(<DataSettings api={client} onPolicy={onPolicy} />);
   const choices = within(screen.getByRole('radiogroup', { name: '产物保留方式' }));
-  await user.click(choices.getByRole('radio', { name: /按总占用上限/ }));
+  expect(choices.getByLabelText('产物占用上限（GB）')).toBeTruthy();
+  expect(choices.getByLabelText('保留不同 JAR 的数量')).toBeTruthy();
+  await user.click(choices.getByRole('radio', { name: '总占用不超过' }));
   expect(screen.getByLabelText('产物占用上限（GB）')).toBeTruthy();
-  const keepCount = choices.getByRole('radio', { name: /保留最近的 JAR/ }) as HTMLInputElement;
+  const keepCount = choices.getByRole('radio', { name: '保留最近' }) as HTMLInputElement;
   await user.click(keepCount);
   expect(keepCount.checked).toBe(true);
   await user.clear(screen.getByLabelText('保留不同 JAR 的数量'));
   await user.type(screen.getByLabelText('保留不同 JAR 的数量'), '3');
-  await user.clear(screen.getByLabelText('失败或取消任务的快照保留天数'));
-  await user.type(screen.getByLabelText('失败或取消任务的快照保留天数'), '10');
+  await user.clear(screen.getByLabelText('失败、取消或中断'));
+  await user.type(screen.getByLabelText('失败、取消或中断'), '10');
+  expect(await screen.findByText(/已登记 3 份快照.*2 份受保护/)).toBeTruthy();
   expect(onPolicy).not.toHaveBeenCalled();
   await user.click(screen.getByRole('button', { name: '预览并应用' }));
   expect(client.previewCleanup).toHaveBeenCalledWith('policy', policy);

@@ -30,6 +30,8 @@ const pointerSchema = z.object({
   pendingSwitch: z.object({ path: z.string(), proof: z.string().regex(/^[a-f0-9]{64}$/) }).optional(),
   switchedFrom: z.string().optional(),
   switchNotice: z.boolean().optional(),
+  migrationNoticeDismissed: z.boolean().optional(),
+  switchNoticeDismissed: z.boolean().optional(),
 });
 const journalSchema = z.object({
   id: z.string().uuid(),
@@ -51,7 +53,7 @@ type Pointer = z.infer<typeof pointerSchema>;
 type Journal = z.infer<typeof journalSchema>;
 type Entry = { relative: string; size: number; hash?: string };
 export type { MigrationProgress, DirectoryInfo, DirectoryCheck } from '../src/features';
-import type { MigrationProgress, DirectoryInfo, DirectoryCheck, ExistingDirectoryCheck } from '../src/features';
+import type { MigrationProgress, DirectoryInfo, DirectoryNotice, DirectoryCheck, ExistingDirectoryCheck } from '../src/features';
 
 function atomic(file: string, value: unknown) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -338,6 +340,8 @@ export class DataDirectory {
       pending: this.pointer.pending,
       pendingSwitch: this.pointer.pendingSwitch?.path,
       switchedFrom: this.pointer.switchedFrom,
+      migrationNoticeDismissed: this.pointer.migrationNoticeDismissed,
+      switchNoticeDismissed: this.pointer.switchNoticeDismissed,
       previousKept: this.pointer.previousKept,
     };
   }
@@ -480,7 +484,7 @@ export class DataDirectory {
     if (needsRehome) recover(checked.path);
     const target = new DataDirectory(path.join(checked.path, 'Control'), this.defaultDir, [], true, checked.path);
     const targetPointer = !needsRehome && location ? location : target.pointer;
-    target.savePointer({ ...targetPointer, switchedFrom: source, switchNotice: true });
+    target.savePointer({ ...targetPointer, switchedFrom: source, switchNotice: true, switchNoticeDismissed: undefined });
     try {
       commit(checked.path);
     } catch (error) {
@@ -495,6 +499,13 @@ export class DataDirectory {
   keepPrevious() {
     if (this.cleaningPrevious) throw new Error('正在清理旧数据副本');
     this.savePointer({ ...this.pointer, previousKept: true });
+  }
+  /** 只记录提示的关闭状态，保留原目录和迁移清单。 */
+  dismissNotice(notice: DirectoryNotice) {
+    if (notice === 'migration' && this.pointer.previous)
+      this.savePointer({ ...this.pointer, migrationNoticeDismissed: true });
+    if (notice === 'switch' && this.pointer.switchedFrom)
+      this.savePointer({ ...this.pointer, switchNoticeDismissed: true });
   }
   cancel() {
     this.controller?.abort();

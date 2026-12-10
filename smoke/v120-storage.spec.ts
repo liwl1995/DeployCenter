@@ -67,7 +67,7 @@ test.afterEach(async () => {
   if (root && root.startsWith(path.resolve('.test-data') + path.sep))
     await fs.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 150 });
 });
-test('保留规则分别应用并跨重启显示结果，最小窗口无横向溢出', async () => {
+test('保留规则分别应用并跨重启显示结果，最小窗口无横向溢出', async ({}, testInfo) => {
   let page = await app.firstWindow();
   await expect(page.getByRole('heading', { name: '存储占用与清理' })).toBeVisible();
   for (const [width, height] of [[900, 600], [1000, 650]]) {
@@ -87,6 +87,19 @@ test('保留规则分别应用并跨重启显示结果，最小窗口无横向�
   let cards = page.getByRole('region', { name: '保留规则', exact: true });
   const history = cards.locator('.retention-card').filter({ has: page.getByRole('heading', { name: '部署历史', exact: true }) });
   const artifact = cards.locator('.retention-card').filter({ has: page.getByRole('heading', { name: '产物快照（JAR）', exact: true }) });
+  const sizeMode = artifact.getByRole('radio', { name: '总占用不超过' });
+  await sizeMode.check();
+  await expect(artifact.getByLabel('保留不同 JAR 的数量')).toBeVisible();
+  await expect(artifact.getByLabel('产物占用上限（GB）')).toBeVisible();
+  expect(await artifact.evaluate((card) => {
+    const selected = card.querySelector('[data-selected="true"]')!;
+    const label = selected.querySelector('label')!.getBoundingClientRect();
+    const input = selected.querySelector('input[type=number]')!.getBoundingClientRect();
+    return input.left >= label.right && input.top < label.bottom && input.bottom > label.top;
+  })).toBe(true);
+  await expect(artifact.getByText(/按当前设置无需清理/)).toBeVisible();
+  await artifact.screenshot({ path: testInfo.outputPath('产物快照.png') });
+  await artifact.getByRole('button', { name: '还原', exact: true }).click();
   await history.getByLabel('保留时间', { exact: true }).selectOption('custom');
   await history.getByLabel('自定义保留天数').fill('45');
   await history.getByRole('button', { name: '还原' }).click();
@@ -103,9 +116,9 @@ test('保留规则分别应用并跨重启显示结果，最小窗口无横向�
   await expect(history.getByText(/最近应用/)).toContainText('30 天');
   await expect(artifact.getByText(/最近应用/)).toHaveCount(0);
   await page.getByRole('radiogroup', { name: '产物保留方式' })
-    .getByRole('radio', { name: /保留最近的 JAR/ }).check();
+    .getByRole('radio', { name: '保留最近', exact: true }).check();
   await page.getByLabel('保留不同 JAR 的数量').fill('2');
-  await expect(artifact.getByText(/预计清理 0 份快照/)).toBeVisible();
+  await expect(artifact.getByText(/按当前设置无需清理/)).toBeVisible();
   await artifact.getByRole('button', { name: '预览并应用', exact: true }).click();
   await expect(page.getByRole('dialog')).toContainText('将删除 0 个文件');
   await page.getByRole('button', { name: '确认应用', exact: true }).click();

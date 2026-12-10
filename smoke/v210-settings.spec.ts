@@ -163,7 +163,8 @@ for (const scale of [1, 1.25, 1.5]) {
       await option('界面缩放', '125%').click();
       await expect.poll(() => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.getZoomFactor())).toBeCloseTo(1.25);
       await page.getByRole('tab', { name: '数据与备份', exact: true }).click();
-      await expect(option('产物保留方式', '按总占用上限')).toBeVisible();
+      await expect(page.getByRole('radiogroup', { name: '产物保留方式' })
+        .getByRole('radio', { name: '总占用不超过', exact: true })).toBeVisible();
       expect(await page.locator('main').evaluate((main) => main.scrollWidth - main.clientWidth)).toBeLessThanOrEqual(1);
       await page.getByRole('tab', { name: '通用', exact: true }).click();
       for (const name of optionalMenus) {

@@ -305,7 +305,9 @@ export class ArtifactStore {
     }
     return { selected, protectedCount, warnings };
   }
-  preview(kind: CleanupKind, value?: ArtifactPolicy, remember = true): CleanupPlan {
+  preview(kind: CleanupKind, value?: ArtifactPolicy, remember?: true): CleanupPlan;
+  preview(kind: CleanupKind, value: ArtifactPolicy, remember: false): CleanupPlan & { totalFiles: number; totalBytes: number };
+  preview(kind: CleanupKind, value?: ArtifactPolicy, remember = true): CleanupPlan & { totalFiles?: number; totalBytes?: number } {
     const policy = artifactPolicy(value || this.policy());
     const temporary = kind === 'temporary' ? this.temporaryCandidates(false) : undefined;
     const result = temporary ?? this.calculate(kind, policy);
@@ -374,7 +376,8 @@ export class ArtifactStore {
     }
     if (objects.some((o) => !o.approved) && kind === 'policy')
       plan.warnings.push('旧版产物需先单独确认，未包含在自动清理范围中。');
-    if (!remember) return plan;
+    if (!remember) return { ...plan, totalFiles: objects.length,
+      totalBytes: objects.reduce((total, object) => total + object.size, 0) };
     this.plans.set(plan.token, {
       merges,
       public: plan,
