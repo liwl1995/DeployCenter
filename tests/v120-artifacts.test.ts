@@ -330,6 +330,40 @@ describe('1.2.0 临时文件和 1.1.0 升级', () => {
       clock.mockRestore();
     }
   });
+  it('启动发现任务记录损坏后，配置自动保存和下一次部署完成仍保留待核实历史', async () => {
+    const { store, dir } = await fixture();
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now);
+    try {
+      const old = task(store, 'old-history', 'success');
+      const unreadable = task(store, 'unreadable-history', 'success');
+      store.complete(old);
+      store.complete(unreadable);
+      store.appendLog(old.id, '保留供核实的日志\n');
+      const plan = store.previewHistoryRetention({ historyLimit: 2, historyDays: 1 });
+      store.applyHistoryRetention(plan.token, true);
+      await store.settle();
+      store.close();
+
+      const sql = new Sqlite(path.join(dir, 'deploy-center.sqlite'));
+      try { sql.prepare('UPDATE tasks SET json=? WHERE id=?').run('{ invalid json', unreadable.id); }
+      finally { sql.close(); }
+      now += 2 * 86_400_000;
+      const restarted = new Storage(dir, crypto, () => now);
+      fixtures[fixtures.length - 1].store = restarted;
+      await restarted.maintainStartup();
+      const config = restarted.database();
+      config.services[0].name = '启动后保存的服务名';
+      restarted.saveConfig(config);
+      restarted.complete(task(restarted, 'latest-history', 'success'));
+
+      expect(restarted.database().services[0].name).toBe(config.services[0].name);
+      expect(restarted.database().history.map((row) => row.taskId)).toContain(old.id);
+      expect(restarted.task(old.id)).toBeDefined();
+      expect(fs.existsSync(restarted.logPath(old.id))).toBe(true);
+    } finally {
+      clock.mockRestore();
+    }
+  });
   it('启动仅清理超过 24 小时的临时文件，保护运行和中断任务', async () => {
     const { store, dir } = await fixture();
     const make = async (id: string, old: boolean) => {

@@ -32,6 +32,38 @@ export type Cryptography = {
   decrypt(value: Buffer): Promise<string>;
 };
 export const databaseVersion = 7;
+const storageColumns = {
+  config: 'id, json',
+  tasks: 'id, json, updated, active',
+  secrets: 'id, encrypted',
+  pins: 'endpoint, key, fingerprint',
+  recoveries: 'id, raw',
+  artifact_objects: 'path, hash, size, used, legacy, approved',
+  artifact_refs: 'task_id, path',
+  app_meta: 'key, value',
+  remote_backups: 'id, json, seq, removed',
+  maintenance_events: 'id, target_id, task_id, at, json',
+  workbench_receipts: 'scope, owner, json',
+  release_schedules: 'id, json',
+  service_operations: 'id, scope, started, json',
+  docker_jobs: 'seq, id, json',
+};
+
+/** 旧版升级可以补建缺少的辅助表，已有表必须能被当前代码读取。 */
+export function validateStorageSchema(sql: Sqlite.Database, version: number) {
+  const lookup = sql.prepare('SELECT type FROM sqlite_schema WHERE name=?');
+  for (const [table, columns] of Object.entries(storageColumns)) {
+    const entry = lookup.get(table) as { type: string } | undefined;
+    if (!entry && (table === 'docker_jobs' || version < databaseVersion &&
+        !['config', 'tasks', 'secrets'].includes(table))) continue;
+    if (entry?.type !== 'table') throw new Error('数据目录缺少有效的数据表：' + table);
+    try {
+      sql.prepare(`SELECT ${columns} FROM ${table} LIMIT 0`);
+    } catch {
+      throw new Error('数据表缺少必要字段：' + table);
+    }
+  }
+}
 export const productionSeed = emptyDatabase;
 export class Storage {
   private sql!: Sqlite.Database;
@@ -102,6 +134,7 @@ export class Storage {
           );
           this.sql.exec('CREATE TABLE IF NOT EXISTS release_schedules (id TEXT PRIMARY KEY, json TEXT NOT NULL);');
           this.sql.exec('CREATE TABLE IF NOT EXISTS service_operations (id TEXT PRIMARY KEY, scope TEXT NOT NULL, started INTEGER NOT NULL, json TEXT NOT NULL); CREATE INDEX IF NOT EXISTS service_operations_scope ON service_operations(scope, started DESC);');
+          validateStorageSchema(this.sql, databaseVersion);
           this.sql.pragma('user_version = ' + databaseVersion);
         })();
       }
@@ -143,17 +176,10 @@ export class Storage {
     for (const task of this.allTasks().reverse()) this.remoteBackups.register(task, true);
   }
   async maintainStartup() {
-    // 启动时只有已保存的规则生效。配置待恢复或记录无法读取时，先保留历史供核实。
-    if (!this.recovery && !this.taskIssues.length) {
-      const policy = this.currentHistoryRetention();
-      if (Number.isInteger(policy.historyDays) && policy.historyDays >= 0 && policy.historyDays <= 3650) {
-        try {
-          const selection = this.retentionSelection(policy);
-          if (selection.records.length || selection.tasks.length) this.applyRetention(selection);
-        } catch (error) {
-          this.maintenanceWarnings.push('启动时无法清理部署历史：' + String(error));
-        }
-      }
+    try {
+      this.maintainHistory();
+    } catch (error) {
+      this.maintenanceWarnings.push('启动时无法清理部署历史：' + String(error));
     }
     this.maintenanceWarnings.push(...(await this.artifacts.cleanTemporary(true)));
     await this.artifacts.automatic();
@@ -260,7 +286,7 @@ export class Storage {
     });
     this.dropChangedCredentials(next.servers);
     this.state = next;
-    this.applyRetention();
+    this.writeState();
     this.scheduleMaintenance();
     for (const id of this.credentialIds())
       if (!next.servers.some((s) => s.id === id && s.credentialMode === 'windows'))
@@ -385,7 +411,7 @@ export class Storage {
       this.sql.transaction(() => {
         this.saveTask(task);
         if (imported) {
-          this.state = recordTask(this.state, task, false);
+          this.state = recordTask(this.state, task, false, this.canMaintainHistory());
           this.writeState();
         }
         this.sql
@@ -441,12 +467,13 @@ export class Storage {
     // 任务结果、目标版本与历史在同一事务提交，崩溃不能留下“成功但版本未更新”。
     this.sql.transaction(() => {
       this.saveTask(task);
-      if (!task.dryRun && !task.preparation) this.state = recordTask(this.state, task, updateTargets);
+      if (!task.dryRun && !task.preparation)
+        this.state = recordTask(this.state, task, updateTargets, this.canMaintainHistory());
       for (const h of this.state.history) h.logs = [];
       for (const r of Object.values(this.state.taskHistory)) r.buildLogs = [];
       this.writeState();
     })();
-    this.applyRetention();
+    this.maintainHistory();
     this.scheduleMaintenance(task.id);
   }
   recordMaintenance(record: MaintenanceRecord, removedIds: string[] = []) {
@@ -500,6 +527,17 @@ export class Storage {
   }
   private currentHistoryRetention(): HistoryRetentionPolicy {
     return { historyLimit: this.state.settings.historyLimit, historyDays: this.state.settings.historyDays ?? 0 };
+  }
+  private canMaintainHistory() {
+    // 配置待恢复、任务记录不可读或规则无效时，保留历史供核实。
+    const { historyDays } = this.currentHistoryRetention();
+    return !this.recovery && !this.taskIssues.length &&
+      Number.isInteger(historyDays) && historyDays >= 0 && historyDays <= 3650;
+  }
+  private maintainHistory() {
+    if (!this.canMaintainHistory()) return;
+    const selection = this.retentionSelection(this.currentHistoryRetention());
+    if (selection.records.length || selection.tasks.length) this.applyRetention(selection);
   }
   private retentionSelection(policy: HistoryRetentionPolicy) {
     const cutoff = policy.historyDays
@@ -597,7 +635,7 @@ export class Storage {
     return result;
   }
   private applyRetention(
-    selection = this.retentionSelection(this.currentHistoryRetention()),
+    selection: ReturnType<Storage['retentionSelection']>,
     files = selection.tasks.flatMap((task) => this.retentionLogs(task)),
   ) {
     const previous = this.state;

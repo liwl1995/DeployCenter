@@ -106,6 +106,33 @@ it('切换遇到目标数据库写锁或重启前内容变化时，原目录保�
   expect(await resumed.info(false)).toMatchObject({ path:f.source, pendingSwitch:undefined });
   expect(await fs.stat(path.join(f.source,'deploy-center.sqlite'))).toBeDefined();
 });
+
+it('切换前复核当前数据库的完整表结构，且允许旧版补建辅助表', async () => {
+  const f = await fixture();
+  const source = new DataDirectory(path.join(f.source, 'Control'), f.source, [], true);
+  new Storage(f.target, crypto).close();
+  const checked = await source.inspectExisting(f.target);
+  await source.stageSwitch(checked.path, checked.proof);
+  const file = path.join(f.target, 'deploy-center.sqlite');
+  const exec = (statement: string) => {
+    const sql = new Sqlite(file);
+    try { sql.exec(statement); } finally { sql.close(); }
+  };
+  exec('DROP TABLE release_schedules');
+  let active = f.source;
+  await expect(source.activateSwitch(() => {}, (next) => { active = next; }))
+    .rejects.toThrow('数据目录缺少有效的数据表：release_schedules');
+  expect(active).toBe(f.source);
+  expect(await source.info(false)).toMatchObject({ path: f.source, pendingSwitch: undefined });
+  await expect(source.inspectExisting(f.target)).rejects.toThrow('release_schedules');
+
+  exec('CREATE TABLE release_schedules (id TEXT PRIMARY KEY)');
+  await expect(source.inspectExisting(f.target)).rejects.toThrow('数据表缺少必要字段：release_schedules');
+  exec('DROP TABLE release_schedules; PRAGMA user_version = 6');
+  await expect(source.inspectExisting(f.target)).resolves.toMatchObject({ databaseVersion: 6 });
+  const upgraded = new Storage(f.target, crypto);
+  try { expect(upgraded.schedules()).toEqual([]); } finally { upgraded.close(); }
+});
 describe('1.2.0 数据目录迁移（隔离真实文件与 SQLite）', () => {
   it('先复制验证，重启后切换；凭据、日志、历史和本地快照路径可用，原目录保留', async () => {
     const f = await fixture();

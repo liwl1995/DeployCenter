@@ -1,10 +1,11 @@
 // @vitest-environment node
 import { expect, it } from 'vitest';
 import { execFileSync } from 'node:child_process';
-it('安装模板暂存主程序并关闭框架缓存，构建成功与失败均恢复原始字节', () => {
+it('安装模板暂存主程序并关闭框架缓存，构建进程只读取独立模板', () => {
   const script = `import fs from 'node:fs/promises';
     import path from 'node:path';
-    import { withoutInstallerCache, withNsisTemplate } from './scripts/prepare-nsis.mjs';
+    import { createRequire } from 'node:module';
+    import { withoutInstallerCache, prepareNsisTemplate } from './scripts/prepare-nsis.mjs';
     const source=await fs.readFile('node_modules/app-builder-lib/templates/nsis/include/installer.nsh','utf8');
     const updated=withoutInstallerCache(source);
     if(!updated.includes('File "/oname=')||!updated.includes('!macro registryAddInstallInfo'))process.exit(2);
@@ -13,27 +14,15 @@ it('安装模板暂存主程序并关闭框架缓存，构建成功与失败均�
     if(refused!==2)process.exit(3);
     const base=path.resolve('.test-data');await fs.mkdir(base,{recursive:true});
     const root=await fs.mkdtemp(path.join(base,'nsis-template-'));
-    const file=path.join(root,'node_modules/app-builder-lib/templates/nsis/include/installer.nsh');
-    await fs.mkdir(path.dirname(file),{recursive:true});await fs.writeFile(file,source);
-    const extras=await Promise.all(['include/extractAppPackage.nsh','installSection.nsh','include/installUtil.nsh','installer.nsi','assistedInstaller.nsh','uninstaller.nsh'].map(async (name)=>{
-      const original=await fs.readFile(path.join('node_modules/app-builder-lib/templates/nsis',name),'utf8');
-      const target=path.join(root,'node_modules/app-builder-lib/templates/nsis',name);
-      await fs.writeFile(target,original);
-      return {target,original};
-    }));
-    const restored=async()=>{
-      for(const {target,original} of extras)expectEqual(await fs.readFile(target,'utf8'),original);
-    };
-    function expectEqual(actual,expected){if(actual!==expected)throw new Error('模板未还原');}
+    const dependencies=path.resolve('node_modules/app-builder-lib/templates/nsis');
+    const names=['include/extractAppPackage.nsh','installSection.nsh','include/installUtil.nsh','installer.nsi','assistedInstaller.nsh','uninstaller.nsh'];
+    const originals=await Promise.all(names.map(name=>fs.readFile(path.join(dependencies,name),'utf8')));
     try {
-      const result=await withNsisTemplate(async()=>{
+        await prepareNsisTemplate(root);
+        const file=path.join(root,'include/installer.nsh');
         if(await fs.readFile(file,'utf8')!==updated)throw new Error('未替换缓存指令');
-        const extract=await fs.readFile(extras[0].target,'utf8');
-        const section=await fs.readFile(extras[1].target,'utf8');
-        const uninstall=await fs.readFile(extras[2].target,'utf8');
-        const uninstallConfirm=await fs.readFile(extras[3].target,'utf8');
-        const uninstallProgress=await fs.readFile(extras[4].target,'utf8');
-        const uninstallSection=await fs.readFile(extras[5].target,'utf8');
+        const [extract,section,uninstall,uninstallConfirm,uninstallProgress,uninstallSection]=
+          await Promise.all(names.map(name=>fs.readFile(path.join(root,name),'utf8')));
         if(!uninstallConfirm.includes('PageCallbacks un.DC_ShowUninstallConfirm un.DC_LeaveUninstallConfirm')||
           !uninstallProgress.includes('MUI_PAGE_CUSTOMFUNCTION_SHOW un.DC_ShowUninstallProgress'))
           throw new Error('卸载向导未挂接自定义页面');
@@ -56,19 +45,20 @@ it('安装模板暂存主程序并关闭框架缓存，构建成功与失败均�
         if(!uninstall.includes('$DC_BackupSource == $installationDir') || !uninstall.includes('$isTryToKeepShortcuts "true"') ||
           !uninstall.includes('$0 --keep-shortcuts'))
           throw new Error('原地升级会卸载快捷方式');
-        return 'passed';
-      },root);
-      if(result!=='passed'||await fs.readFile(file,'utf8')!==source)process.exit(4);
-      await restored();
-      try{await withNsisTemplate(async()=>{throw new Error('fixture');},root);}catch(error){if(error.message!=='fixture')throw error;}
-      if(await fs.readFile(file,'utf8')!==source)process.exit(5);
-      await restored();
-      if(await fs.stat(file+'.yotoo-lock').catch(()=>undefined))process.exit(6);
+        const require=createRequire(import.meta.url);
+        process.env.YOTOO_INSTALLER_TEMPLATES=root;
+        require('./scripts/electron-installer-payload.cjs');
+        const selected=require('app-builder-lib/out/targets/nsis/nsisUtil').nsisTemplatesDir;
+        if(selected!==root)throw new Error('构建进程未使用独立模板');
+        if(await fs.readFile(path.join(dependencies,'include/installer.nsh'),'utf8')!==source)process.exit(4);
+        for(const [index,name] of names.entries())
+          if(await fs.readFile(path.join(dependencies,name),'utf8')!==originals[index])process.exit(5);
     }finally{if(path.dirname(root)!==base)throw new Error('越界');await fs.rm(root,{recursive:true,force:true});}
     console.log('ok');`;
   expect(
     execFileSync(process.execPath, ['--input-type=module', '-e', script], {
       encoding: 'utf8',
+      timeout: 12_000,
     }).trim(),
   ).toBe('ok');
-});
+}, 15_000);

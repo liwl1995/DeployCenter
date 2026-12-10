@@ -422,7 +422,7 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
   }, [currentTask, taskRunning]);
   useEffect(() => () => credentials.current.clear(), []);
   useEffect(() => {
-    if (db.history.length > db.settings.historyLimit) setDb((old) => pruneHistory(old));
+    if (!desktop && db.history.length > db.settings.historyLimit) setDb((old) => pruneHistory(old));
   }, [db.history.length, db.settings.historyLimit]);
   useEffect(() => {
     if (!desktop) return;

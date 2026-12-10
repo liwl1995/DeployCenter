@@ -218,9 +218,12 @@ test('存储清理只预览并移除已完成的升级备份', async () => {
     await fs.mkdir(directory, { recursive: true });
     await fs.writeFile(path.join(directory, 'test.exe'), Buffer.alloc(1024));
   }
+  const archive = await fs.readFile(path.resolve('node_modules/electron/dist/resources/default_app.asar'));
+  const archiveFile = path.join(completed, 'app.asar');
+  await fs.writeFile(archiveFile, archive);
   expect(await readUsage()).toMatchObject({ measuredAt: original.measuredAt, total: original.total });
   await page.getByRole('button', { name: '刷新', exact: true }).click();
-  await expect.poll(async () => (await readUsage()).installerBackups).toBe(2048);
+  await expect.poll(async () => (await readUsage()).installerBackups).toBe(2048 + archive.length);
   await expect(page.getByText('数据目录总占用')).toBeVisible();
   await expect(page.getByText('旧版安装包构建文件', { exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: '清理', exact: true }).click();
@@ -228,16 +231,16 @@ test('存储清理只预览并移除已完成的升级备份', async () => {
   await expect(dialog.getByRole('button', { name: '预览清理' })).toBeDisabled();
   await dialog.getByRole('radio', { name: /已完成升级的备份/ }).check();
   await dialog.getByRole('button', { name: '预览清理' }).click();
-  await expect(dialog).toContainText('将删除 1 个文件');
-  await expect(dialog).toContainText('1.0 KB');
+  await expect(dialog).toContainText('将删除 2 个文件');
   await expect(fs.stat(completed)).resolves.toBeDefined();
   await dialog.getByRole('button', { name: '确认清理', exact: true }).click();
-  await expect(page.getByText(/已清理 1 个文件/)).toBeVisible();
+  await expect(page.getByText(/已清理 2 个文件/)).toBeVisible();
   await page.getByText('占用明细', { exact: true }).click();
   await expect(page.getByText('升级安装备份', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: '清理', exact: true }).click();
   await expect(dialog.getByText('暂无可清理项目')).toBeVisible();
   await expect(fs.stat(completed)).rejects.toMatchObject({ code: 'ENOENT' });
+  await expect(fs.stat(archiveFile)).rejects.toMatchObject({ code: 'ENOENT' });
   await expect(fs.stat(retained)).resolves.toBeDefined();
 });
 test('1.2.0 从设置迁移全部数据，重启激活且默认保留旧目录', async () => {

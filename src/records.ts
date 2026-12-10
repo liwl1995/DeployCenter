@@ -29,14 +29,14 @@ export function pruneHistory(db: Database): Database {
     taskHistory: Object.fromEntries(Object.entries(db.taskHistory).filter(([id]) => ids.has(id))),
   };
 }
-export function recordTask(db: Database, task: Task, updateTargets = true): Database {
+export function recordTask(db: Database, task: Task, updateTargets = true, trimHistory = true): Database {
   if (
     db.history.some((h) => h.taskId === task.id) &&
     !db.history.some((h) => h.taskId === task.id && h.status === 'unknown')
   )
     return db;
   const history = toHistory(task);
-  return pruneHistory({
+  const next = {
     ...db,
     history: [...history, ...db.history.filter((h) => h.taskId !== task.id)],
     taskHistory: history.length
@@ -83,7 +83,8 @@ export function recordTask(db: Database, task: Task, updateTargets = true): Data
           }
         : t;
     }),
-  });
+  };
+  return trimHistory ? pruneHistory(next) : next;
 }
 export function historyLogs(db: Database, h: History): string[] {
   return [

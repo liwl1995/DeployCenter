@@ -1,4 +1,4 @@
-import fs from 'node:fs';
+import { diskFs as fs } from './disk-fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import type Sqlite from 'better-sqlite3';

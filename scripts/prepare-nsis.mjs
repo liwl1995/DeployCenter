@@ -125,9 +125,9 @@ function verifyUninstallRemoval(source) {
   return replaceOnce(source, removal, removal + newline + '    Call un.DC_CheckProgramRemoval');
 }
 
-/** 打包期间修改所需模板，完成或失败均还原；独占锁阻止两次打包互相覆盖。 */
-export async function withNsisTemplate(action, project = process.cwd()) {
-  const directory = path.join(project, 'node_modules/app-builder-lib/templates/nsis');
+/** 在本次构建的临时目录修改模板，打包中断时依赖目录仍可继续使用。 */
+export async function prepareNsisTemplate(directory, project = process.cwd()) {
+  await fs.cp(path.join(project, 'node_modules/app-builder-lib/templates/nsis'), directory, { recursive: true });
   const changes = [
     ['include/installer.nsh', withoutInstallerCache],
     ['include/extractAppPackage.nsh', stageProgramExecutable],
@@ -137,33 +137,8 @@ export async function withNsisTemplate(action, project = process.cwd()) {
     ['assistedInstaller.nsh', styleUninstallProgress],
     ['uninstaller.nsh', verifyUninstallRemoval],
   ];
-  const lockFile = path.join(directory, 'include/installer.nsh.yotoo-lock');
-  const lock = await fs.open(lockFile, 'wx');
-  const templates = [];
-  try {
-    for (const [relative, transform] of changes) {
-      const file = path.join(directory, relative);
-      const original = await fs.readFile(file);
-      const updated = Buffer.from(transform(original.toString('utf8')));
-      templates.push({ file, original, updated });
-      await fs.writeFile(file, updated);
-    }
-    return await action();
-  } finally {
-    let restored = false;
-    try {
-      const modified = [];
-      for (const { file, original, updated } of templates) {
-        const current = await fs.readFile(file);
-        if (current.equals(updated)) await fs.writeFile(file, original);
-        else if (!current.equals(original)) modified.push(file);
-      }
-      if (modified.length)
-        throw new Error('构建中 NSIS 模板被外部修改，已保留锁：' + modified.join(', '));
-      restored = true;
-    } finally {
-      await lock.close();
-      if (restored) await fs.unlink(lockFile);
-    }
+  for (const [relative, transform] of changes) {
+    const file = path.join(directory, relative);
+    await fs.writeFile(file, transform(await fs.readFile(file, 'utf8')));
   }
 }

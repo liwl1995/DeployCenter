@@ -1,4 +1,3 @@
-import fs from 'node:fs/promises';
 import type { Stats } from 'node:fs';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -9,6 +8,9 @@ import type { ImageJobs } from './images';
 import { plainPath } from './managed-path';
 import { fileHash } from './files';
 import { windowsRoot } from './system-paths';
+import { diskFs } from './disk-fs';
+
+const fs = diskFs.promises;
 
 export const storageCleanupKinds = ['installer-backups', 'installer-temp', 'image-packages', 'old-builds'] as const;
 const installerDirectory = /^ns[a-z0-9]{4,8}\.tmp$/i;

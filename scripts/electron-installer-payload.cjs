@@ -3,6 +3,10 @@ const path = require('node:path');
 const { Arch, exec } = require('builder-util');
 // 先沿用 CLI 的初始化入口，确保内部目标与平台模块按原顺序加载。
 require('app-builder-lib');
+const nsisUtil = require('app-builder-lib/out/targets/nsis/nsisUtil');
+const templates = process.env.YOTOO_INSTALLER_TEMPLATES;
+if (!templates || !path.isAbsolute(templates)) throw new Error('未设置隔离的 NSIS 模板目录');
+nsisUtil.nsisTemplatesDir = templates;
 const { archive } = require('app-builder-lib/out/targets/archive');
 const { NsisTarget, createAppPackageArchiveOptions } = require('app-builder-lib/out/targets/nsis/NsisTarget');
 const { getPath7za } = require('app-builder-lib/out/toolsets/7zip');
