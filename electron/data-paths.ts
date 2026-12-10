@@ -27,6 +27,7 @@ export function dataPaths(directory: string) {
 
 /** 只清理安装器标记成功的旧程序副本，保留未确认、含链接或正在使用的目录。 */
 export async function cleanCompletedInstallerBackups(directory: string) {
+  const warnings: string[] = [];
   const root = dataPaths(directory).installerBackup;
   const entries = await fsp.readdir(root, { withFileTypes: true }).catch((error) => {
     if (error.code === 'ENOENT') return [];
@@ -46,10 +47,12 @@ export async function cleanCompletedInstallerBackups(directory: string) {
     try {
       if (await isPlainTree(plainPath(backup)))
         await fsp.rm(plainPath(backup), { recursive: true, force: true });
-    } catch {
-      // 被占用的副本可在下次启动时继续清理。
+      else warnings.push(entry.name + '：包含链接或特殊文件，已保留');
+    } catch (error) {
+      warnings.push(entry.name + '：' + String(error));
     }
   }
+  return warnings;
 }
 /** 原生助手只读写当前用户的目录位置；没有数据库、缓存或凭据写入注册表。 */
 export class DirectoryLocator {

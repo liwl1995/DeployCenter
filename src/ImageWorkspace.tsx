@@ -732,7 +732,7 @@ function ImagePackages({
                           取消构建
                         </Button>
                       )}
-                      {job.kind === 'build' && job.status === 'success' && job.archive && (
+                      {job.kind === 'build' && job.status === 'success' && job.archive && !job.archiveRemoved && (
                         <Button variant="neutral" size="compact" onClick={() => onImport(job.id)}>
                           导入到服务器
                         </Button>
@@ -876,7 +876,8 @@ export function ImageTask({
       <ImageTaskLogs api={api} job={job} followLogs={followLogs} focus={focus} />
       {inHistory && job.kind === 'import' && job.remoteFile && <p className="note path">远程临时包 {job.remoteFile}</p>}
       {inHistory && job.kind === 'import' && job.remoteImageId && <p className="note path">镜像 ID {imageIdValue(job.remoteImageId)}</p>}
-      {job.archive && job.kind === 'build' && (
+      {job.archiveRemoved && job.kind === 'build' && <p className="muted">本机镜像包已清理，重新构建后可导入。</p>}
+      {job.archive && job.kind === 'build' && !job.archiveRemoved && (
         <div className="image-result">
           <strong className="task-tone-success">
             镜像包已生成 · {imageSize(job.archive.size)}
@@ -1020,7 +1021,7 @@ function ImportImageForm({
   followLogs: boolean;
 }) {
   const packages = jobs.filter(
-    (job) => job.kind === 'build' && job.status === 'success' && job.archive,
+    (job) => job.kind === 'build' && job.status === 'success' && job.archive && !job.archiveRemoved,
   );
   const [sourceChoice, setSourceChoice] = useState<'build' | 'file'>();
   const [buildChoice, setBuildChoice] = useState<string>();

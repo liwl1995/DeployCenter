@@ -17,7 +17,7 @@ afterEach(async () => {
     await fs.rm(dir, { recursive: true, force: true });
   }
 });
-async function fixture() {
+async function fixture(systemTemp?: string) {
   await fs.mkdir(base, { recursive: true });
   const dir = await fs.mkdtemp(path.join(base, 'update-launch-'));
   dirs.push(dir);
@@ -38,10 +38,19 @@ async function fixture() {
     dir,
     helper,
     path.join(dir, 'Runtime'),
+    undefined,
+    systemTemp,
   );
   await vi.waitFor(() => expect(spawned).toHaveBeenCalledTimes(1));
   return { dir, child, ready, spawned };
 }
+it('更新助手及其子进程使用指定的系统临时目录', async () => {
+  const systemTemp = path.resolve('.test-data', 'windows-temp-fixture');
+  const f = await fixture(systemTemp);
+  expect(f.spawned.mock.calls[0][2]).toMatchObject({ env: { TEMP: systemTemp, TMP: systemTemp } });
+  f.child.stdout.write('UPDATE_READY\r\n');
+  await f.ready;
+});
 it('独立 Windows 助手隐藏窗口并脱离父进程，收到完整就绪信号才释放管道', async () => {
   const f = await fixture();
   const helper = String(f.spawned.mock.calls[0][0]);

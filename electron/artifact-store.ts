@@ -6,6 +6,7 @@ import { pendingSchedule, type ReleaseSchedule } from '../src/schedules';
 import type { ArtifactPolicy, Task } from '../src/model';
 import type {
   CleanupKind,
+  CleanupEstimate,
   CleanupPlan,
   CleanupResult,
   DataUsage,
@@ -52,6 +53,7 @@ type InternalPlan = {
   paths: string[];
   until: number;
   signature: string;
+  emptyDirectories?: string[];
 };
 const protectedTask = (task: Task) =>
   ['running', 'cancelling'].includes(task.status) ||
@@ -305,8 +307,8 @@ export class ArtifactStore {
   }
   preview(kind: CleanupKind, value?: ArtifactPolicy): CleanupPlan {
     const policy = artifactPolicy(value || this.policy());
-    const result =
-      kind === 'temporary' ? this.temporaryCandidates(false) : this.calculate(kind, policy);
+    const temporary = kind === 'temporary' ? this.temporaryCandidates(false) : undefined;
+    const result = temporary ?? this.calculate(kind, policy);
     const objects = this.objects(),
       tasks = this.tasks(),
       merges: InternalPlan['merges'] = [];
@@ -353,14 +355,12 @@ export class ArtifactStore {
       warnings: result.warnings,
       policy: kind === 'policy' ? policy : undefined,
     };
+    const emptyDirectories = temporary?.emptyDirectories ?? [];
+    if (kind === 'temporary') plan.directories = emptyDirectories.length;
     const safe: string[] = [];
     for (const file of result.selected) {
       try {
-        if (kind === 'temporary') managedPath(this.dir, 'tmp', file);
-        else snapshotPath(this.dir, file);
-        const stat = fs.lstatSync(file);
-        if (!stat.isFile()) throw new Error('不是普通文件');
-        plan.bytes += stat.size;
+        plan.bytes += this.cleanupFileSize(kind, file);
         plan.files++;
         safe.push(file);
         if (kind !== 'temporary' && !merges.some((m) => m.from === file))
@@ -380,6 +380,7 @@ export class ArtifactStore {
       paths: safe,
       until: this.now() + 300000,
       signature: this.signature(),
+      emptyDirectories,
     });
     for (const [id, p] of this.plans) if (p.until < this.now()) this.plans.delete(id);
     return plan;
@@ -473,6 +474,19 @@ export class ArtifactStore {
           result.warnings.push(path.basename(file) + '：' + String(error));
         }
       }
+      if (plan.public.kind === 'temporary' && !this.paused) {
+        const eligible = new Set(this.temporaryCandidates(false).emptyDirectories);
+        for (const directory of plan.emptyDirectories ?? []) {
+          if (!eligible.has(directory)) continue;
+          try {
+            fs.rmdirSync(managedPath(this.dir, 'tmp', directory).target);
+            result.directories = (result.directories ?? 0) + 1;
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== 'ENOENT')
+              result.warnings.push(path.basename(directory) + '：' + String(error));
+          }
+        }
+      }
       if (plan.public.kind === 'legacy-success') {
         // 未成功/中断的旧文件依然保留；用户确认后的失败产物从本次升级起获得完整保留窗口。
         this.sql()
@@ -515,12 +529,14 @@ export class ArtifactStore {
   }
   private temporaryCandidates(stale: boolean, onlyTask?: string) {
     const selected: string[] = [],
+      emptyDirectories: string[] = [],
       warnings: string[] = [],
       tasks = this.tasks();
     let protectedCount = 0;
     const root = path.join(this.dir, 'tmp');
-    if (!fs.existsSync(root)) return { selected, warnings, protectedCount };
+    if (!fs.existsSync(root)) return { selected, emptyDirectories, warnings, protectedCount };
     for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
+      if (entry.name === 'system' && entry.isDirectory()) continue;
       const owned = taskName.test(entry.name) || /^build-command-[a-zA-Z0-9_-]+$/.test(entry.name);
       if (!owned || (onlyTask && entry.name !== onlyTask)) {
         if (!onlyTask) warnings.push('保留无法确认归属的临时内容：' + entry.name);
@@ -540,8 +556,12 @@ export class ArtifactStore {
           managedPath(this.dir, 'tmp', dir);
           const item = fs.lstatSync(dir);
           if (item.isSymbolicLink()) throw new Error('链接不能清理');
-          if (item.isDirectory())
-            for (const name of fs.readdirSync(dir)) walk(path.join(dir, name));
+          if (item.isDirectory()) {
+            const names = fs.readdirSync(dir);
+            if (!names.length && (!stale || this.now() - item.mtimeMs > 86400000))
+              emptyDirectories.push(dir);
+            for (const name of names) walk(path.join(dir, name));
+          }
           else if (item.isFile() && (!stale || this.now() - item.mtimeMs > 86400000))
             selected.push(dir);
         } catch (error) {
@@ -550,7 +570,28 @@ export class ArtifactStore {
       };
       walk(path.join(root, entry.name));
     }
-    return { selected, warnings, protectedCount };
+    return { selected, emptyDirectories, warnings, protectedCount };
+  }
+  private cleanupFileSize(kind: CleanupKind, file: string) {
+    if (kind === 'temporary') managedPath(this.dir, 'tmp', file);
+    else snapshotPath(this.dir, file);
+    const stat = fs.lstatSync(file);
+    if (!stat.isFile()) throw new Error('不是普通文件');
+    return stat.size;
+  }
+  cleanupEstimate(kind: 'artifacts' | 'temporary'): CleanupEstimate {
+    const temporary = kind === 'temporary' ? this.temporaryCandidates(false) : undefined;
+    const { selected } = temporary ?? this.calculate(kind);
+    const estimate = { bytes: 0, files: 0, directories: temporary?.emptyDirectories.length };
+    for (const file of selected) {
+      try {
+        estimate.bytes += this.cleanupFileSize(kind, file);
+        estimate.files++;
+      } catch {
+        // 预估不计入并发消失或不可安全读取的文件。
+      }
+    }
+    return estimate;
   }
   async cleanTemporary(stale: boolean, taskId?: string) {
     if (this.paused) return [];
@@ -584,6 +625,9 @@ export class ArtifactStore {
       logs: 0,
       artifacts: 0,
       temporary: 0,
+      runtimeTemporary: 0,
+      imageFiles: 0,
+      oldBuilds: 0,
       backups: 0,
       other: 0,
       updates: 0,
@@ -599,6 +643,7 @@ export class ArtifactStore {
         '任务元数据无法读取，相关产物已保留：' + [...this.unreadable].join('、'),
       );
     const known = new Set(this.objects().map((o) => o.path));
+    const countedLinks = new Set<string>();
     let fileCount = 0;
     const walk = async (dir: string) => {
       let names: string[];
@@ -629,8 +674,13 @@ export class ArtifactStore {
         }
         if (!stat.isFile()) continue;
         fileCount++;
+        if (stat.nlink > 1 && stat.ino) {
+          const identity = stat.dev + ':' + stat.ino;
+          if (countedLinks.has(identity)) continue;
+          countedLinks.add(identity);
+        }
         const relative = path.relative(this.dir, file),
-          top = relative.split(path.sep)[0];
+          [top, sub] = relative.split(path.sep);
         const key =
           top === 'Updates'
             ? 'updates'
@@ -643,8 +693,10 @@ export class ArtifactStore {
                   : top === 'artifacts'
                     ? 'artifacts'
                     : top === 'tmp'
-                      ? 'temporary'
-                      : top === 'backups'
+                      ? sub === 'system' ? 'runtimeTemporary' : 'temporary'
+                      : top === 'images' ? 'imageFiles'
+                      : top === 'release' ? 'oldBuilds'
+                      : top === 'backups' || (top === 'Control' && sub === 'legacy-startup-backup')
                         ? 'backups'
                         : /^deploy-center\.sqlite(?:-wal|-shm)?$/.test(relative)
                           ? 'database'

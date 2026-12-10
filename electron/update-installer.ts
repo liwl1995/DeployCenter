@@ -41,6 +41,7 @@ export async function launchInstallerAfterExit(
   helper: string,
   runtime: string,
   silent?: { version: string; executable: string },
+  systemTemp?: string,
 ) {
   plainPath(settings);
   await fs.mkdir(settings, { recursive: true });
@@ -54,6 +55,7 @@ export async function launchInstallerAfterExit(
     const child = spawn(executable, args, {
       detached: true,
       windowsHide: true,
+      ...(systemTemp ? { env: { ...process.env, TEMP: systemTemp, TMP: systemTemp } } : {}),
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     let output = '',

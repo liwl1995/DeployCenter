@@ -142,9 +142,24 @@ FunctionEnd
 
 Function ${PREFIX}DC_CloseWizardProcess
   ; 向导退出后，NSIS 才能清理私有目录中的 Electron 运行时。
-  System::Call 'kernel32::WaitForSingleObject(p $DC_WizardProcess,i15000)'
+  Push $0
+  Push $1
+  System::Call 'kernel32::WaitForSingleObject(p $DC_WizardProcess,i15000)i.r0'
+  ${If} $0 != 0
+    ${If} $DC_InstallerLogs != ""
+      CreateDirectory "$DC_InstallerLogs"
+      ClearErrors
+      FileOpen $1 "$DC_InstallerLogs\wizard-cleanup.log" a
+      ${IfNot} ${Errors}
+        FileWrite $1 "向导退出等待结果 $0，临时目录 $PLUGINSDIR$\r$\n"
+        FileClose $1
+      ${EndIf}
+    ${EndIf}
+  ${EndIf}
   System::Call 'kernel32::CloseHandle(p $DC_WizardProcess)'
   StrCpy $DC_WizardProcess 0
+  Pop $1
+  Pop $0
 FunctionEnd
 !macroend
 

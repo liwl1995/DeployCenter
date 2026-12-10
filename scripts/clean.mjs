@@ -13,6 +13,7 @@ const root = await fs.realpath(fileURLToPath(new URL('../', import.meta.url)));
 const targets = [
   'dist', 'dist-electron', 'src/generated', 'node_modules/.vite', 'node_modules/.vite-temp',
   'coverage', 'playwright-report', 'SHA256SUMS',
+  'target/win-unpacked', 'target/builder-effective-config.yaml', 'target/builder-debug.yml',
 ];
 if (args.includes('--test-data')) targets.push('.test-data');
 

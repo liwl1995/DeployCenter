@@ -1,3 +1,4 @@
+import { desktopEnvironment } from './electron-env';
 import { test, expect, _electron as electron } from '@playwright/test';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
@@ -156,11 +157,10 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
   test.setTimeout(90_000);
   await mkdir(path.resolve('.test-data'), { recursive: true });
   const dir = await mkdtemp(path.resolve('.test-data/docker-ui-'));
-  const env = { ...process.env, DEPLOY_CENTER_DATA_DIR: dir, DEPLOY_CENTER_TESTING: '1' };
-  delete env.ELECTRON_RUN_AS_NODE;
+  const env = desktopEnvironment({ DEPLOY_CENTER_DATA_DIR: dir, DEPLOY_CENTER_TESTING: '1' });
   const app = await electron.launch({
     executablePath: path.resolve('node_modules/electron/dist/electron.exe'),
-    args: [path.resolve('.')], env: env as Record<string, string>,
+    args: [path.resolve('.')], env,
   });
   try {
     const page = await app.firstWindow();
@@ -844,7 +844,7 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
     await page.keyboard.press('Escape');
     await app.evaluate(({ ipcMain }, fixture) => {
       fixture.registrationRebind = { revision: 'd'.repeat(64), projects: [{ name: 'fixture-stack', files: ['/srv/compose.yaml'] }] };
-      fixture.resources.images.push({ id: 'busybox:1.37', name: 'busybox:1.37', state: '未使用', columns: [],
+      fixture.resources.images.push({ id: 'busybox:1.37', name: 'busybox:1.37', state: '未使用', columns: ['—', '—'],
         facts: [['镜像 ID', 'sha256:' + 'e'.repeat(64)]] });
       fixture.resources.volumes[0].composeVolume = { project: 'fixture-stack' };
       ipcMain.removeHandler('deploy:docker-read');

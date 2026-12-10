@@ -1,3 +1,4 @@
+import { desktopEnvironment } from './electron-env';
 import { test, expect, _electron as electron } from '@playwright/test';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import path from 'node:path';
@@ -11,13 +12,12 @@ test('镜像紧凑列表、返回位置、输入控件与固定操作栏', async
   const base = path.resolve('.test-data');
   await mkdir(base, { recursive: true });
   const dir = await mkdtemp(path.join(base, 'image-ui-'));
-  const env = { ...process.env, DEPLOY_CENTER_DATA_DIR: dir, DEPLOY_CENTER_TESTING: '1' };
-  delete env.ELECTRON_RUN_AS_NODE;
+  const env = desktopEnvironment({ DEPLOY_CENTER_DATA_DIR: dir, DEPLOY_CENTER_TESTING: '1' });
   const app = await electron.launch({
     executablePath:
       process.env.DEPLOY_CENTER_TEST_EXE || path.resolve('node_modules/electron/dist/electron.exe'),
     args: process.env.DEPLOY_CENTER_TEST_EXE ? [] : [path.resolve('.')],
-    env: env as Record<string, string>,
+    env,
   });
   try {
     const page = await app.firstWindow();

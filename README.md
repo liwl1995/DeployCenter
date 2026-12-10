@@ -70,12 +70,10 @@ npm start
 正式安装包使用 NSIS 构建。以下命令按当前版本输出安装包和源码包。
 
 ```powershell
-$version = (Get-Content -LiteralPath package.json -Raw | ConvertFrom-Json).version
-npm run dist -- --x64 "--config.directories.output=D:/AppData/DeployCenter/release/$version"
-python scripts/package-source.py --output "release/$version/YOTOO-DeployCenter-$version-source.zip"
+npm run dist -- --x64
 ```
 
-发布时让 Git 标签与 GitHub Release 标题一致，格式为 `v<版本号>`。附上对应安装包、源码包和 SHA-256 校验清单，源码包和清单保存在仓库的 `release/<版本号>/`。
+发布时让 Git 标签与 GitHub Release 标题一致，格式为 `v<版本号>`。附上对应安装包、源码包和 SHA-256 校验清单，三份附件统一生成到根目录的 `target/`。新一批校验成功后替换上一批，生成源码包需要 Python 3。
 
 确认正式包与当前提交一致后，再创建并推送版本标签。
 

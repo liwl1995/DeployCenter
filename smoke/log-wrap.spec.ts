@@ -86,12 +86,12 @@ test('日志按全局设置随窗口折行，列表更多操作在最后', async
     await expect(logs).toHaveAttribute('data-wrap', 'true');
     await expect(page.getByRole('checkbox', { name: '自动折行' })).toHaveCount(0);
     await expect.poll(() => logs.evaluate((log) => log.scrollWidth - log.clientWidth)).toBeLessThanOrEqual(1);
-    const narrowHeight = await line().evaluate((element) => element.offsetHeight);
-    const narrowWidth = await line().evaluate((element) => element.offsetWidth);
+    const narrowHeight = await line().evaluate((element) => element.getBoundingClientRect().height);
+    const narrowWidth = await line().evaluate((element) => element.getBoundingClientRect().width);
     expect(narrowHeight).toBeGreaterThan(28);
     await resize(1280);
-    await expect.poll(() => line().evaluate((element) => element.offsetWidth)).toBeGreaterThan(narrowWidth);
-    await expect.poll(() => line().evaluate((element) => element.offsetHeight)).toBeLessThan(narrowHeight);
+    await expect.poll(() => line().evaluate((element) => element.getBoundingClientRect().width)).toBeGreaterThan(narrowWidth);
+    await expect.poll(() => line().evaluate((element) => element.getBoundingClientRect().height)).toBeLessThan(narrowHeight);
     await expect.poll(() => logs.evaluate((log) => log.scrollHeight - log.clientHeight - log.scrollTop)).toBeLessThanOrEqual(1);
     await expect(page.getByRole('checkbox', { name: '跟随最新' })).toBeChecked();
 

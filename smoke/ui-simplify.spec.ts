@@ -1,3 +1,4 @@
+import { desktopEnvironment } from './electron-env';
 import { expectViewport } from './window-size';
 import Sqlite from 'better-sqlite3';
 import { Storage } from '../electron/storage';
@@ -17,8 +18,7 @@ test.beforeEach(async ({}, info) => {
   const base = path.resolve('.test-data');
   await fs.mkdir(base, { recursive: true });
   dir = await fs.mkdtemp(path.join(base, 'v120-workspace-'));
-  const env = { ...process.env, DEPLOY_CENTER_DATA_DIR: dir, DEPLOY_CENTER_TESTING: '1' };
-  delete env.ELECTRON_RUN_AS_NODE;
+  const env = desktopEnvironment({ DEPLOY_CENTER_DATA_DIR: dir, DEPLOY_CENTER_TESTING: '1' });
   const writer = new ZipWriter(new BlobWriter(), { useWebWorkers: false });
   await writer.add('META-INF/MANIFEST.MF', new TextReader('Manifest-Version: 1.0\r\n'));
   await fs.writeFile(
@@ -185,7 +185,7 @@ test.beforeEach(async ({}, info) => {
         ? ['--force-device-scale-factor=' + process.env.DEPLOY_CENTER_TEST_SCALE]
         : []),
     ],
-    env: env as Record<string, string>,
+    env,
   });
   if (process.env.DEPLOY_CENTER_TEST_SCALE) {
     const page = await app.firstWindow();
@@ -1828,8 +1828,7 @@ test('更新设置三种窗口下无溢出，按需下载、取消和校验，�
     expect(before.installerPath?.startsWith(path.join(dir, 'Updates') + path.sep)).toBe(true);
     expect(await fs.readFile(before.installerPath!)).toEqual(installer);
     await app.close();
-    const reopenedEnv = { ...process.env, DEPLOY_CENTER_DATA_DIR: dir, DEPLOY_CENTER_TESTING: '1' };
-    delete reopenedEnv.ELECTRON_RUN_AS_NODE;
+    const reopenedEnv = desktopEnvironment({ DEPLOY_CENTER_DATA_DIR: dir, DEPLOY_CENTER_TESTING: '1' });
     app = await electron.launch({
       executablePath:
         process.env.DEPLOY_CENTER_TEST_EXE ||

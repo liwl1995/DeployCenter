@@ -3,6 +3,7 @@ dist/
 dist-electron/
 /src/generated/
 release/
+/target/
 coverage/
 .test-data/
 playwright-report/

@@ -988,7 +988,16 @@ FunctionEnd
 Function .onInstSuccess
   ${If} $DC_Rollback != ""
     ; 仅标记本次成功升级的备份。应用启动后在后台清理，保留未确认的备份。
+    ClearErrors
     Rename "$DC_Rollback" "$DC_InstallerBackups\completed-$DC_BackupId"
+    ${If} ${Errors}
+      ClearErrors
+      FileOpen $DC_Log "$DC_InstallerLogs\last-install.log" a
+      ${IfNot} ${Errors}
+        FileWrite $DC_Log "无法标记本次升级备份为已完成，备份已保留：$DC_Rollback$\r$\n"
+        FileClose $DC_Log
+      ${EndIf}
+    ${EndIf}
   ${EndIf}
   ${If} $DC_WizardProcess != 0
   ${AndIf} $DC_WizardProcess != ""

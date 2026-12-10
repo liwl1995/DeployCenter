@@ -12,6 +12,11 @@ const usage: DataUsage = {
   backups: 4096,
   other: 0,
   total: 1056768,
+  cleanupEstimates: {
+    artifacts: { bytes: 524288, files: 1 },
+    temporary: { bytes: 0, files: 0, directories: 0 },
+    'old-builds': { bytes: 0, files: 0 },
+  },
   legacy: {
     pending: true,
     bytes: 1048576,
@@ -38,11 +43,14 @@ afterEach(cleanup);
 it('分类展示数据占用，手动清理先显示释放空间、影响和受保护任务；取消不执行', async () => {
   const client = api(),
     user = userEvent.setup();
-  render(<DataSettings api={client} onPolicy={() => {}} />);
-  expect(await screen.findByText('产物快照')).toBeTruthy();
+  render(<DataSettings api={client} onPolicy={() => {}} section="usage" />);
+  expect(await screen.findByText('数据目录总占用')).toBeTruthy();
   expect(screen.getByText('数据库')).toBeTruthy();
-  expect(screen.getByText('总计')).toBeTruthy();
-  await user.click(screen.getByRole('button', { name: '清理产物快照' }));
+  expect(screen.getAllByText('部署 JAR 快照')).toHaveLength(2);
+  expect(screen.queryByText('其他文件')).toBeNull();
+  expect(screen.queryByText('旧版安装包构建文件')).toBeNull();
+  expect(screen.queryByRole('button', { name: '清理任务临时文件' })).toBeNull();
+  await user.click(screen.getByRole('button', { name: '清理部署 JAR 快照' }));
   const dialog = screen.getByRole('dialog');
   expect(dialog.textContent).toContain('512.0 KB');
   expect(dialog.textContent).toContain('DC-old');
@@ -51,9 +59,20 @@ it('分类展示数据占用，手动清理先显示释放空间、影响和受�
   expect(client.applyCleanup).not.toHaveBeenCalled();
   await user.click(within(dialog).getByRole('button', { name: '取消' }));
   expect(screen.queryByRole('dialog')).toBeNull();
-  await user.click(screen.getByRole('button', { name: '清理产物快照' }));
+  await user.click(screen.getByRole('button', { name: '清理部署 JAR 快照' }));
   await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: '确认应用' }));
   await waitFor(() => expect(client.applyCleanup).toHaveBeenCalledWith('fixture', true));
+});
+it('有占用但无可清理对象时，只展示占用和一条空状态', async () => {
+  const client = api();
+  vi.mocked(client.dataUsage).mockResolvedValue({
+    ...usage,
+    cleanupEstimates: { artifacts: { bytes: 0, files: 0 } },
+  });
+  render(<DataSettings api={client} onPolicy={() => {}} section="usage" />);
+  expect(await screen.findByText('暂无可清理项目')).toBeTruthy();
+  expect(screen.getByText('部署 JAR 快照')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: '清理部署 JAR 快照' })).toBeNull();
 });
 it('策略选择不直接改配置；预览确认后才保存，保留天数可配置', async () => {
   const client = api(),

@@ -11,6 +11,7 @@
     "changelog:release": "node scripts/changelog.mjs --release",
     "test": "vitest run",
     "typecheck": "tsc --noEmit && tsc -p electron/tsconfig.json --noEmit",
+    "typecheck:smoke": "tsc -p smoke/tsconfig.json",
     "start": "npm run build && electron .",
     "dev": "npm run start",
     "pack": "npm run build && electron-builder --win dir",
@@ -60,7 +61,7 @@
     "appId": "local.deploycenter.desktop",
     "productName": "YOTOO 部署中心",
     "directories": {
-      "output": "release/${version}"
+      "output": "target"
     },
     "files": [
       "dist/**/*",

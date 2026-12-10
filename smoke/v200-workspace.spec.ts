@@ -1,3 +1,4 @@
+import { desktopEnvironment } from './electron-env';
 import { test, expect, _electron as electron } from '@playwright/test';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -120,13 +121,11 @@ test('服务工作台在桌面窗口中可切换目标、打开任务和设置',
   storage.close();
 
   const packaged = process.env.DEPLOY_CENTER_TEST_EXE;
-  const env: NodeJS.ProcessEnv = {
-    ...process.env,
+  const env = desktopEnvironment({
     DEPLOY_CENTER_DATA_DIR: dir,
     DEPLOY_CENTER_SETTINGS_DIR: path.join(dir, 'locator'),
     DEPLOY_CENTER_TESTING: '1',
-  };
-  delete env.ELECTRON_RUN_AS_NODE;
+  });
   const app = await electron.launch({
     executablePath: packaged || path.resolve('node_modules/electron/dist/electron.exe'),
     args: [
@@ -135,7 +134,7 @@ test('服务工作台在桌面窗口中可切换目标、打开任务和设置',
         ? ['--force-device-scale-factor=' + process.env.DEPLOY_CENTER_TEST_SCALE]
         : []),
     ],
-    env: env as Record<string, string>,
+    env,
   });
   try {
     const window = await app.firstWindow();

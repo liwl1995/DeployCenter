@@ -243,6 +243,10 @@ export class ImageJobs {
             if (job.kind === 'build' && job.archive) {
               if (path.basename(job.archive.name) !== job.archive.name) return;
               job.archive.path = plainPath(path.join(dir, job.archive.name));
+              job.archiveRemoved = await stat(job.archive.path).then(
+                () => false,
+                (error) => (error as NodeJS.ErrnoException).code === 'ENOENT',
+              );
             }
             jobs.push(job);
           } catch (error) {
@@ -286,6 +290,7 @@ export class ImageJobs {
     const job = (await this.list()).find((candidate) => candidate.id === source.buildId);
     if (job?.kind !== 'build' || job.status !== 'success' || !job.archive)
       throw new Error('请选择已生成的镜像包');
+    if (job.archiveRemoved) throw new Error('本机镜像包已清理，请重新构建');
     const archive = await inspectImageArchive(job.archive.path);
     if (archive.hash !== job.archive.hash) throw new Error('镜像包内容已发生变化，请重新构建');
     return archive;

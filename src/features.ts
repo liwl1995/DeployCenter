@@ -92,7 +92,8 @@ export type SearchHit = {
   text: string;
 };
 
-export type CleanupKind = 'policy' | 'artifacts' | 'temporary' | 'legacy-success';
+export type StorageCleanupKind = 'installer-backups' | 'installer-temp' | 'image-packages' | 'old-builds';
+export type CleanupKind = 'policy' | 'artifacts' | 'temporary' | 'legacy-success' | StorageCleanupKind;
 export type HistoryRetentionPolicy = { historyLimit: number; historyDays: number };
 export type HistoryRetentionPreview = {
   token: string;
@@ -105,11 +106,13 @@ export type CleanupPlan = {
   kind: CleanupKind;
   bytes: number;
   files: number;
+  directories?: number;
   tasks: string[];
   protected: number;
   warnings: string[];
   policy?: import('./model').ArtifactPolicy;
 };
+export type CleanupEstimate = Pick<CleanupPlan, 'bytes' | 'files' | 'directories'>;
 export type DataUsage = {
   database: number;
   logs: number;
@@ -120,6 +123,10 @@ export type DataUsage = {
   updates?: number;
   runtime?: number;
   installerBackups?: number;
+  runtimeTemporary?: number;
+  imageFiles?: number;
+  oldBuilds?: number;
+  cleanupEstimates?: Partial<Record<CleanupKind, CleanupEstimate>>;
   total: number;
   fileCount?: number;
   legacy: { pending: boolean; bytes: number; successBytes: number; warnings: string[] };
@@ -127,6 +134,7 @@ export type DataUsage = {
 export type CleanupResult = {
   bytes: number;
   files: number;
+  directories?: number;
   warnings: string[];
   policy?: import('./model').ArtifactPolicy;
 };

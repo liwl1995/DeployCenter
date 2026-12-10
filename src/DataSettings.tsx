@@ -14,6 +14,21 @@ export const storageSize = (bytes: number) =>
       ? (bytes / 1024 ** 2).toFixed(1) + ' MB'
       : (bytes / 1024 ** 3).toFixed(2) + ' GB';
 const defaults: ArtifactPolicy = { mode: 'success', maxCount: 5, maxGB: 1, failedDays: 7 };
+const cleanupActions = [
+  ['artifacts', '部署 JAR 快照'],
+  ['temporary', '任务临时文件'],
+  ['installer-temp', '安装器残留'],
+  ['installer-backups', '已完成升级的备份'],
+  ['image-packages', '本机镜像包'],
+  ['old-builds', '旧版安装包构建文件'],
+] as const;
+const cleanupImpacts: Partial<Record<CleanupKind, string>> = {
+  temporary: '正在执行、取消中或待核实的任务文件会保留。',
+  'installer-temp': '仅包含已识别且超过保留期的旧安装器解包文件。其他运行时临时文件会保留。',
+  'installer-backups': '只清理已标记成功的升级备份。未确认的恢复副本和旧版保留副本会保留。',
+  'image-packages': '任务记录和日志会保留。清理后的镜像包需要重新构建才能导入。',
+  'old-builds': '只清理数据目录里能识别的旧版发布附件和打包中间文件。已安装程序和应用下载的更新包会保留。',
+};
 export function DataSettings({
   api,
   section = 'all',
@@ -35,12 +50,18 @@ export function DataSettings({
   const [value, setValue] = useState({ ...defaults, ...policy });
   const [plan, setPlan] = useState<CleanupPlan>();
   const [busy, setBusy] = useState(false);
+  const [loadingUsage, setLoadingUsage] = useState(false);
   const [error, setError] = useState('');
   const [result, setResult] = useState('');
   const refresh = async () => {
-    const value = await api.dataUsage();
-    setUsage(value);
-    onUsage?.(value);
+    setLoadingUsage(true);
+    try {
+      const value = await api.dataUsage();
+      setUsage(value);
+      onUsage?.(value);
+    } finally {
+      setLoadingUsage(false);
+    }
   };
   useEffect(() => {
     if (section !== 'retention') void refresh().catch((e) => setError(String(e)));
@@ -69,7 +90,9 @@ export function DataSettings({
       setResult(
         '已清理 ' +
           r.files +
-          ' 个文件，释放 ' +
+          ' 个文件' +
+          (r.directories ? '和 ' + r.directories + ' 个目录' : '') +
+          '，释放 ' +
           storageSize(r.bytes) +
           (r.warnings.length ? '。部分文件已保留：' + r.warnings.join('；') : '。'),
       );
@@ -80,6 +103,10 @@ export function DataSettings({
       setBusy(false);
     }
   };
+  const availableCleanup = cleanupActions.flatMap(([kind, label]) => {
+    const estimate = usage?.cleanupEstimates?.[kind];
+    return estimate && (estimate.files || estimate.directories) ? [{ kind, label, estimate }] : [];
+  });
   return (
     <SettingsGroup
       title={
@@ -94,38 +121,44 @@ export function DataSettings({
         section !== 'retention' && (
           <Button
             variant="link" size="compact"
-            disabled={busy}
-            onClick={() => void refresh().catch((e) => setError(String(e)))}
+            disabled={busy || loadingUsage}
+            onClick={() => {
+              setError('');
+              void refresh().catch((e) => setError(String(e)));
+            }}
           >
             刷新占用
           </Button>
         )
       }
     >
-      <p className="muted">
-        {section === 'usage'
-          ? '本机文件按类别统计。清理前会显示释放空间及影响，活动和待核实任务受到保护。'
-          : section === 'retention'
-            ? '配置历史与产物的保留范围；远程备份独立管理，不随本机保留策略删除。'
-            : '相同内容的 JAR 只保存一份。远程备份与本机产物相互独立，清理本机产物不会影响手动回滚。'}
-      </p>
+      {section === 'retention' && (
+        <p className="muted">配置历史和部署 JAR 快照的保留范围。远程备份独立管理。</p>
+      )}
+      {section !== 'retention' && !usage && loadingUsage && <p className="muted" role="status">正在统计占用…</p>}
       {section !== 'retention' && usage && (
         <>
           <dl className="storage-usage" ref={usageRef}>
+            <div className="storage-usage-total">
+              <dt>数据目录总占用</dt>
+              <dd>{storageSize(usage.total)}</dd>
+            </div>
             {(
               [
                 ['数据库', usage.database],
                 ['完整日志', usage.logs],
-                ['产物快照', usage.artifacts],
-                ['临时文件', usage.temporary],
+                ['部署 JAR 快照', usage.artifacts],
+                ['任务临时文件', usage.temporary],
+                ['运行时临时文件', usage.runtimeTemporary || 0],
                 ['迁移与数据库备份', usage.backups],
                 ['更新安装包', usage.updates || 0],
                 ['运行缓存', usage.runtime || 0],
                 ['升级安装备份', usage.installerBackups || 0],
+                ['镜像包与任务记录', usage.imageFiles || 0],
+                ['旧版安装包构建文件', usage.oldBuilds || 0],
                 ['其他文件', usage.other],
-                ['总计', usage.total],
               ] as const
-            ).map(([label, bytes]) => (
+            ).filter(([, bytes]) => bytes > 0).map(([label, bytes]) => (
               <div key={label}>
                 <dt>{label}</dt>
                 <dd>{storageSize(bytes)}</dd>
@@ -164,7 +197,7 @@ export function DataSettings({
       {section !== 'usage' && (
         <section className="retention-policy">
           {historyFields}
-          <h3>产物快照</h3>{' '}
+          <h3>部署 JAR 快照</h3>
           <PreferenceChoice
             label="产物保留方式"
             value={value.mode}
@@ -223,20 +256,29 @@ export function DataSettings({
           </div>
         </section>
       )}
-      {section !== 'retention' && (
+      {section !== 'retention' && usage && (
         <div className="maintenance-area">
-          <h3>手动清理</h3>
-          <p className="note">
-            只清理本机文件。确认前会显示释放空间与受影响任务，正在执行或待核实的任务受到保护。
-          </p>
-          <div className="row wrap">
-            <Button variant="neutral" size="compact" disabled={busy} onClick={() => void preview('artifacts')}>
-              清理产物快照
-            </Button>
-            <Button variant="neutral" size="compact" disabled={busy} onClick={() => void preview('temporary')}>
-              清理临时文件
-            </Button>
-          </div>
+          {availableCleanup.length ? (
+            <>
+              <h3>可清理项目</h3>
+              <ul className="storage-cleanup-list">
+                {availableCleanup.map(({ kind, label, estimate }) => (
+                  <li key={kind}>
+                    <span>{label}</span>
+                    <span className="note">
+                      {estimate.bytes > 0
+                        ? '可释放 ' + storageSize(estimate.bytes)
+                        : estimate.files > 0 ? estimate.files + ' 个文件' : estimate.directories + ' 个空目录'}
+                    </span>
+                    <Button variant="neutral" size="compact" disabled={busy || loadingUsage} aria-label={'清理' + label}
+                      onClick={() => void preview(kind)}>
+                      预览
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            </>
+          ) : <p className="note">暂无可清理项目</p>}
         </div>
       )}
       {error && (
@@ -257,7 +299,7 @@ export function DataSettings({
           }}
         >
           <p>
-            将删除 {plan.files} 个文件，预计释放 <strong>{storageSize(plan.bytes)}</strong>。
+            将删除 {plan.files} 个文件{!!plan.directories && `和 ${plan.directories} 个目录`}，预计释放 <strong>{storageSize(plan.bytes)}</strong>。
             {plan.protected > 0 &&
               '有 ' + plan.protected + ' 项正在受任务或保留期限保护，不会删除。'}
           </p>
@@ -274,9 +316,7 @@ export function DataSettings({
               </ul>
             </>
           )}
-          {plan.kind === 'temporary' && (
-            <p>仅清理本工具临时目录中的文件。运行中、取消中或中断任务的文件不会删除。</p>
-          )}
+          {cleanupImpacts[plan.kind] && <p>{cleanupImpacts[plan.kind]}</p>}
           {plan.warnings.map((w, i) => (
             <p key={i} className="note">
               {w}
@@ -289,7 +329,7 @@ export function DataSettings({
             <Button busy={busy}
               data-autofocus
               variant="default" size="compact"
-              disabled={busy}
+              disabled={busy || (plan.kind !== 'policy' && plan.kind !== 'legacy-success' && !plan.files && !plan.directories)}
               onClick={() => void apply()}
             >
               确认应用

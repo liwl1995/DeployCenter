@@ -36,6 +36,7 @@ export type ImageJob = {
   finished?: number;
   stages: ImageStage[];
   archive?: ImagePackage;
+  archiveRemoved?: boolean;
   message?: string;
   remoteFile?: string;
   remoteImageId?: string;

@@ -1,3 +1,4 @@
+import { desktopEnvironment } from './electron-env';
 import { test, expect, _electron as electron, type ElectronApplication } from '@playwright/test';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -110,13 +111,12 @@ test.beforeEach(async ({}, info) => {
     task,
   );
   store.close();
-  const env = { ...process.env, DEPLOY_CENTER_TESTING: '1', DEPLOY_CENTER_DATA_DIR: dir };
-  delete env.ELECTRON_RUN_AS_NODE;
+  const env = desktopEnvironment({ DEPLOY_CENTER_TESTING: '1', DEPLOY_CENTER_DATA_DIR: dir });
   app = await electron.launch({
     executablePath:
       process.env.DEPLOY_CENTER_TEST_EXE || path.resolve('node_modules/electron/dist/electron.exe'),
     args: process.env.DEPLOY_CENTER_TEST_EXE ? [] : [path.resolve('.')],
-    env: env as Record<string, string>,
+    env,
   });
 });
 test.afterEach(async () => {

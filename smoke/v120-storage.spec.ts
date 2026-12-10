@@ -1,3 +1,4 @@
+import { desktopEnvironment } from './electron-env';
 import { test, expect, _electron as electron, type ElectronApplication } from '@playwright/test';
 import path from 'node:path';
 import fs from 'node:fs/promises';
@@ -8,13 +9,11 @@ import { emptyDatabase, newService } from '../src/defaults';
 test.skip(process.platform !== 'win32', 'Windows 桌面及 .exe 验收仅在 Windows 运行');
 let app: ElectronApplication, root: string, source: string, target: string;
 async function launch() {
-  const env = {
-    ...process.env,
+  const env = desktopEnvironment({
     DEPLOY_CENTER_DATA_DIR: source,
     DEPLOY_CENTER_TESTING: '1',
     DEPLOY_CENTER_SETTINGS_DIR: path.join(root, 'settings'),
-  };
-  delete env.ELECTRON_RUN_AS_NODE;
+  });
   return electron.launch({
     executablePath:
       process.env.DEPLOY_CENTER_TEST_EXE || path.resolve('node_modules/electron/dist/electron.exe'),
@@ -24,7 +23,7 @@ async function launch() {
         ? ['--force-device-scale-factor=' + process.env.DEPLOY_CENTER_TEST_SCALE]
         : []),
     ],
-    env: env as Record<string, string>,
+    env,
   });
 }
 test.beforeEach(async () => {
@@ -97,6 +96,30 @@ test('1.2.0 空间策略实际 IPC、三个宽度无横向溢出', async () => {
           ?.maxCount,
     )
     .toBe(2);
+});
+test('存储清理只预览并移除已完成的升级备份', async () => {
+  const page = await app.firstWindow();
+  const backup = path.join(source, 'installer-backups');
+  const completed = path.join(backup, 'completed-123');
+  const retained = path.join(backup, '456');
+  for (const directory of [completed, retained]) {
+    await fs.mkdir(directory, { recursive: true });
+    await fs.writeFile(path.join(directory, 'test.exe'), Buffer.alloc(1024));
+  }
+  await page.getByRole('button', { name: '刷新占用', exact: true }).click();
+  await expect(page.getByText('数据目录总占用')).toBeVisible();
+  await expect(page.getByText('旧版安装包构建文件', { exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: '清理已完成升级的备份', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText('将删除 1 个文件');
+  await expect(dialog).toContainText('1.0 KB');
+  await expect(fs.stat(completed)).resolves.toBeDefined();
+  await dialog.getByRole('button', { name: '确认应用', exact: true }).click();
+  await expect(page.getByText(/已清理 1 个文件/)).toBeVisible();
+  await expect(page.getByText('暂无可清理项目')).toBeVisible();
+  await expect(page.getByText('升级安装备份', { exact: true })).toBeVisible();
+  await expect(fs.stat(completed)).rejects.toMatchObject({ code: 'ENOENT' });
+  await expect(fs.stat(retained)).resolves.toBeDefined();
 });
 test('1.2.0 从设置迁移全部数据，重启激活且默认保留旧目录', async () => {
   let page = await app.firstWindow();

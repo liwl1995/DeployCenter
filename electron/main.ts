@@ -33,6 +33,7 @@ import { createTrayPanel } from './tray-panel';
 import { checkForUpdateOnStartup } from './background-updates';
 import type { DesktopPreferences } from '../src/desktop-preferences';
 import { cleanCompletedInstallerBackups, dataPaths, DirectoryLocator } from './data-paths';
+import { StorageCleanup, storageCleanupKinds } from './storage-cleanup';
 import { plainPath } from './managed-path';
 import { prepareDataHome, recoverDataHome, testLocator } from './data-home';
 import { singleInstance } from './single-instance';
@@ -181,6 +182,7 @@ const directories = new DataDirectory(
   home.directory,
 );
 const runtimePaths = dataPaths(home.runtimeRoot);
+const installerTemp = app.getPath('temp');
 for (const directory of [runtimePaths.runtime, runtimePaths.temp, runtimePaths.crashes])
   fs.mkdirSync(directory, { recursive: true });
 app.setPath('userData', runtimePaths.runtime);
@@ -412,14 +414,27 @@ async function boot() {
     directories.markOwned(dataDir);
     dataNotice = [dataNotice, home.complete(dataDir)].filter(Boolean).join('；') || undefined;
     storage.markInterrupted();
-    if (app.isPackaged && process.platform === 'win32')
-      void cleanCompletedInstallerBackups(dataDir).catch((error) => console.warn('安装备份清理失败', error));
+    const startupBackupCleanup = app.isPackaged && process.platform === 'win32'
+      ? cleanCompletedInstallerBackups(dataDir)
+        .catch((error) => ['无法读取升级备份：' + String(error)])
+        .then(async (warnings) => {
+          if (!warnings.length) return;
+          const logs = dataPaths(dataDir).installerLogs;
+          await fsp.mkdir(logs, { recursive: true });
+          const file = plainPath(path.join(logs, 'backup-cleanup.log'));
+          const timestamp = new Date().toISOString();
+          await fsp.appendFile(file, warnings.map((warning) => timestamp + ' ' + warning + '\n').join(''), 'utf8');
+        }).catch((error) => console.warn('无法写入安装备份清理日志', error))
+      : Promise.resolve();
     await storage.maintainStartup();
     await fsp.mkdir(path.join(dataDir, 'tmp'), { recursive: true });
     const imageJobs = new ImageJobs(dataDir, {
       job: (job) => emit({ kind: 'image-job', job }),
       log: (id, chunks) => emit({ kind: 'image-log', id, chunks }),
     });
+    const storageCleanup = new StorageCleanup(dataDir, imageJobs, () =>
+      migrating || pendingRestart || !!updater?.isInstalling() || imageJobs.busy() || storage.artifacts.isBusy(),
+    );
     const approvedImagePaths = new Map<string, Set<string>>();
     let operations: ServiceOperations;
     let dockerManagement: DockerManagement;
@@ -828,6 +843,8 @@ async function boot() {
               : '正在迁移数据，暂时不能执行其他操作。',
           );
         if (blockedDuringRelease.has(name)) assertNoRelease();
+        if (storageCleanup.busy() && ['image-start-build', 'image-start-import', 'migrate-directory', 'restart', 'remove-old-data', 'install-update'].includes(name))
+          throw new Error('正在清理本机文件，请稍后重试');
         if (storage.artifacts.isBusy() && ['prepare', 'start', 'recover', 'create-schedule', 'reschedule'].includes(name))
           throw new Error('正在整理本地产物，请完成后重新准备部署');
         if (imageJobs.usingMaven() && ['prepare', 'start', 'create-schedule', 'reschedule'].includes(name))
@@ -940,6 +957,7 @@ async function boot() {
             nativeHelper,
             runtimePaths.runtime,
             { version, executable },
+            installerTemp,
           );
         } catch (error) {
           confirmedScheduleExit = false;
@@ -1815,18 +1833,35 @@ async function boot() {
         buttons: ['确定'],
       }),
     );
-    handle('data-usage', () => storage.artifacts.usage());
+    handle('data-usage', async () => {
+      const [usage, estimates] = await Promise.all([storage.artifacts.usage(), storageCleanup.estimates()]);
+      return {
+        ...usage,
+        cleanupEstimates: {
+          ...estimates,
+          artifacts: usage.artifacts > 0 ? storage.artifacts.cleanupEstimate('artifacts') : undefined,
+          temporary: storage.artifacts.cleanupEstimate('temporary'),
+        },
+      };
+    });
     handle('snapshot-availability', (value) => storage.artifacts.availability(id(value)));
-    handle('preview-cleanup', (kind, policy) => {
+    handle('preview-cleanup', async (kind, policy) => {
       if (controller.active()) throw new Error('请等待当前任务结束后再预览清理');
-      return storage.artifacts.preview(
-        z.enum(['policy', 'artifacts', 'temporary', 'legacy-success']).parse(kind),
-        policy as import('../src/model').ArtifactPolicy | undefined,
-      );
+      const storageKind = z.enum(storageCleanupKinds).safeParse(kind);
+      if (storageKind.success) {
+        if (storageKind.data === 'installer-backups') await startupBackupCleanup;
+        return storageCleanup.preview(storageKind.data);
+      }
+      return storage.artifacts.preview(z.enum(['policy', 'artifacts', 'temporary', 'legacy-success']).parse(kind),
+        policy as import('../src/model').ArtifactPolicy | undefined);
     });
     handle('apply-cleanup', async (token, confirmed) => {
       if (controller.active()) throw new Error('任务执行中不能清理');
-      const result = await storage.artifacts.apply(text(token, 100), z.boolean().parse(confirmed));
+      if (storageCleanup.busy()) throw new Error('正在清理本机文件，请稍后重试');
+      const key = text(token, 100), approved = z.boolean().parse(confirmed);
+      const storageResult = await storageCleanup.apply(key, approved);
+      if (storageResult) return storageResult;
+      const result = await storage.artifacts.apply(key, approved);
       if (result.policy) storage.applyArtifactPolicy(result.policy);
       emit({ kind: 'database', database: storage.database() });
       return result;
@@ -1852,6 +1887,7 @@ async function boot() {
       directories.cancel();
     });
     handle('migrate-directory', async (value) => {
+      await startupBackupCleanup;
       if (migrating || pendingRestart) throw new Error('已有迁移或待重启切换');
       if (imageJobs.busy() || dockerManagement.busy()) throw new Error('镜像或容器任务正在执行，请等待完成后再迁移数据目录');
       if (onlineLogs.isExporting()) throw new Error('线上日志正在下载，请完成或取消后再迁移数据目录');

@@ -1,3 +1,4 @@
+import { desktopEnvironment } from './electron-env';
 import { test, expect, _electron as electron, type ElectronApplication } from '@playwright/test';
 import path from 'node:path';
 import fs from 'node:fs/promises';
@@ -11,8 +12,7 @@ test.beforeEach(async () => {
 });
 
 async function launchApp() {
-  const env = { ...process.env, DEPLOY_CENTER_DATA_DIR: dir, DEPLOY_CENTER_TESTING: '1' };
-  delete env.ELECTRON_RUN_AS_NODE;
+  const env = desktopEnvironment({ DEPLOY_CENTER_DATA_DIR: dir, DEPLOY_CENTER_TESTING: '1' });
   app = await electron.launch({
     executablePath:
       process.env.DEPLOY_CENTER_TEST_EXE || path.resolve('node_modules/electron/dist/electron.exe'),
@@ -22,7 +22,7 @@ async function launchApp() {
         ? ['--force-device-scale-factor=' + process.env.DEPLOY_CENTER_TEST_SCALE]
         : []),
     ],
-    env: env as Record<string, string>,
+    env,
   });
   if (process.env.DEPLOY_CENTER_TEST_SCALE) {
     const page = await app.firstWindow();
@@ -95,7 +95,11 @@ test('首次启动居中显示空工作台，添加和导入走原有接口，�
     })),
   ).toEqual({ require: 'undefined', api: 'object' });
   const prefs = await app.evaluate(({ BrowserWindow }) => {
-    const p = BrowserWindow.getAllWindows()[0].webContents.getLastWebPreferences();
+    // Electron provides this runtime accessor without declaring it on WebContents.
+    const contents = BrowserWindow.getAllWindows()[0].webContents as import('electron').WebContents & {
+      getLastWebPreferences(): Electron.WebPreferences;
+    };
+    const p = contents.getLastWebPreferences();
     return {
       sandbox: p.sandbox,
       contextIsolation: p.contextIsolation,
@@ -136,8 +140,7 @@ test('通过界面保存第一个服务，重启后从 SQLite 恢复', async () 
   expect(loaded.database.settings.demoMode).toBe(false);
   expect(await fs.stat(path.join(dir, 'deploy-center.sqlite'))).toBeTruthy();
   await app.close();
-  const env = { ...process.env, DEPLOY_CENTER_DATA_DIR: dir, DEPLOY_CENTER_TESTING: '1' };
-  delete env.ELECTRON_RUN_AS_NODE;
+  const env = desktopEnvironment({ DEPLOY_CENTER_DATA_DIR: dir, DEPLOY_CENTER_TESTING: '1' });
   app = await electron.launch({
     executablePath:
       process.env.DEPLOY_CENTER_TEST_EXE || path.resolve('node_modules/electron/dist/electron.exe'),
@@ -147,7 +150,7 @@ test('通过界面保存第一个服务，重启后从 SQLite 恢复', async () 
         ? ['--force-device-scale-factor=' + process.env.DEPLOY_CENTER_TEST_SCALE]
         : []),
     ],
-    env: env as Record<string, string>,
+    env,
   });
   const restored = await app.firstWindow();
   await expect(

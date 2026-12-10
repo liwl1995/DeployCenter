@@ -1,3 +1,4 @@
+import { desktopEnvironment } from './electron-env';
 import { expect, test, _electron as electron, type ElectronApplication } from '@playwright/test';
 import ssh2 from 'ssh2';
 import type { AddressInfo } from 'node:net';
@@ -85,12 +86,10 @@ test('服务工作台与目标详情共享日志界面，通过回环 SSH 跟随
     );
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  const env = {
-    ...process.env,
+  const env = desktopEnvironment({
     DEPLOY_CENTER_DATA_DIR: path.join(dir, 'data'),
     DEPLOY_CENTER_TESTING: '1',
-  };
-  delete env.ELECTRON_RUN_AS_NODE;
+  });
   let app: ElectronApplication | undefined;
   try {
     const db = emptyDatabase();
@@ -146,7 +145,7 @@ test('服务工作台与目标详情共享日志界面，通过回环 SSH 跟随
       executablePath:
         process.env.DEPLOY_CENTER_TEST_EXE || path.resolve('node_modules/electron/dist/electron.exe'),
       args: process.env.DEPLOY_CENTER_TEST_EXE ? [] : [path.resolve('.')],
-      env: env as Record<string, string>,
+      env,
     });
     const page = await app.firstWindow();
     const button = (name: string) => page.getByRole('button', { name, exact: true });
@@ -176,7 +175,7 @@ test('服务工作台与目标详情共享日志界面，通过回环 SSH 跟随
     await page.evaluate(() => window.deployCenter!.saveDesktopPreferences({ wrapLogs: true }));
     const viewport = page.getByRole('log', { name: '应用日志内容' });
     await expect(viewport).toHaveAttribute('data-wrap', 'true');
-    await expect.poll(() => viewport.getByText(longLine).evaluate((row) => row.offsetHeight)).toBeGreaterThan(28);
+    await expect.poll(() => viewport.getByText(longLine).evaluate((row) => row.getBoundingClientRect().height)).toBeGreaterThan(28);
     await button('暂停跟随').click();
     sendLine!('实时新输出\n');
     await expect

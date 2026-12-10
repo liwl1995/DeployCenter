@@ -1,3 +1,4 @@
+import { desktopEnvironment } from './electron-env';
 import { test, expect, _electron as electron } from '@playwright/test';
 import { ZipWriter, BlobWriter, TextReader } from '@zip.js/zip.js';
 import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
@@ -26,13 +27,12 @@ test('Windows 界面通过 WSL 构建 Docker 镜像、实时查看日志并导�
     path.join(project, 'Dockerfile'),
     'FROM scratch\nARG YOTOO_JAR_FILE\nCOPY ["${YOTOO_JAR_FILE}", "/test.jar"]\n',
   );
-  const env = { ...process.env, DEPLOY_CENTER_DATA_DIR: data, DEPLOY_CENTER_TESTING: '1' };
-  delete env.ELECTRON_RUN_AS_NODE;
+  const env = desktopEnvironment({ DEPLOY_CENTER_DATA_DIR: data, DEPLOY_CENTER_TESTING: '1' });
   const app = await electron.launch({
     executablePath:
       process.env.DEPLOY_CENTER_TEST_EXE || path.resolve('node_modules/electron/dist/electron.exe'),
     args: process.env.DEPLOY_CENTER_TEST_EXE ? [] : [path.resolve('.')],
-    env: env as Record<string, string>,
+    env,
   });
   try {
     const page = await app.firstWindow();

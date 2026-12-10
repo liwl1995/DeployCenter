@@ -1,3 +1,4 @@
+import { desktopEnvironment } from './electron-env';
 import { test, expect, _electron as electron, type ElectronApplication } from '@playwright/test';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -28,8 +29,7 @@ test('旧版用户目录资料迁入配置目录，Windows 加密仍可解密且
     minimal,
     `const {app,BrowserWindow}=require('electron');app.setName('YOTOO 部署中心');app.setAppUserModelId('local.deploycenter.desktop');app.setPath('userData',${JSON.stringify(legacy)});app.setPath('sessionData',${JSON.stringify(legacy)});app.whenReady().then(()=>{const win=new BrowserWindow({show:false});win.loadURL('data:text/html,<title>旧版加密夹具</title>');});app.on('window-all-closed',()=>app.quit());`,
   );
-  const seedEnv = { ...process.env };
-  delete seedEnv.ELECTRON_RUN_AS_NODE;
+  const seedEnv = desktopEnvironment();
   running = await electron.launch({ args: [minimal], env: seedEnv });
   await running.firstWindow();
   const secret = 'legacy-dpapi-only-fixture';
@@ -69,13 +69,11 @@ test('旧版用户目录资料迁入配置目录，Windows 加密仍可解密且
   await fs.mkdir(path.join(legacy, 'Updates', 'update-Legacy'), { recursive: true });
   const payload = Buffer.from('MZ legacy fixture never execute');
   await fs.writeFile(path.join(legacy, 'Updates', 'update-Legacy', 'setup.exe'), payload);
-  const env = {
-    ...process.env,
+  const env = desktopEnvironment({
     DEPLOY_CENTER_DATA_DIR: fallback,
     DEPLOY_CENTER_SETTINGS_DIR: legacy,
     DEPLOY_CENTER_TESTING: '1',
-  };
-  delete env.ELECTRON_RUN_AS_NODE;
+  });
   running = await electron.launch({
     executablePath:
       process.env.DEPLOY_CENTER_TEST_EXE || path.resolve('node_modules/electron/dist/electron.exe'),

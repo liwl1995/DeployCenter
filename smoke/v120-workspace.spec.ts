@@ -1,7 +1,6 @@
+import { desktopEnvironment } from './electron-env';
 import { expectViewport } from './window-size';
-import Sqlite from 'better-sqlite3';
 import { Storage } from '../electron/storage';
-import { createTask } from '../src/engine';
 import { test, expect, _electron as electron, type ElectronApplication } from '@playwright/test';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -14,8 +13,7 @@ test.beforeEach(async () => {
   const base = path.resolve('.test-data');
   await fs.mkdir(base, { recursive: true });
   dir = await fs.mkdtemp(path.join(base, 'v120-workspace-'));
-  const env = { ...process.env, DEPLOY_CENTER_DATA_DIR: dir, DEPLOY_CENTER_TESTING: '1' };
-  delete env.ELECTRON_RUN_AS_NODE;
+  const env = desktopEnvironment({ DEPLOY_CENTER_DATA_DIR: dir, DEPLOY_CENTER_TESTING: '1' });
   const writer = new ZipWriter(new BlobWriter(), { useWebWorkers: false });
   await writer.add('META-INF/MANIFEST.MF', new TextReader('Manifest-Version: 1.0\r\n'));
   await fs.writeFile(
@@ -76,7 +74,7 @@ test.beforeEach(async () => {
         ? ['--force-device-scale-factor=' + process.env.DEPLOY_CENTER_TEST_SCALE]
         : []),
     ],
-    env: env as Record<string, string>,
+    env,
   });
   if (process.env.DEPLOY_CENTER_TEST_SCALE) {
     const page = await app.firstWindow();
@@ -205,8 +203,7 @@ test('批次 2 默认紧凑目标与配置详情在三个窗口尺寸下可见',
 });
 
 test('默认紧凑，预设载入仍需确认且快捷键不误触', async () => {
-  const page = await app.firstWindow(),
-    nav = page.getByRole('navigation', { name: '主导航' });
+  const page = await app.firstWindow();
   await page.getByRole('link', { name: 'YOTOO 部署中心', exact: true }).click();
   await page.getByRole('button', { name: '使用现有 JAR', exact: true }).click();
   await expect(page.locator('.target-compact')).toHaveCount(4);
@@ -243,8 +240,7 @@ test('默认紧凑，预设载入仍需确认且快捷键不误触', async () =>
   await expect(page.getByText('只读夹具预设', { exact: true })).toBeVisible();
 });
 test('拖入系统文件经过主进程完整JAR校验；相同指纹提示不会绕过确认', async () => {
-  const page = await app.firstWindow(),
-    nav = page.getByRole('navigation', { name: '主导航' });
+  const page = await app.firstWindow();
   await page.getByRole('link', { name: 'YOTOO 部署中心', exact: true }).click();
   const external = path.join(dir, '拖入 产物.jar');
   await fs.copyFile(path.join(dir, 'test.jar'), external);
@@ -492,8 +488,7 @@ test('最小窗口下侧栏及设置入口始终可访问，数据目录从设�
 });
 
 test('1.2.2 部署首屏可见主要内容，数据页三块不折叠，迁移在独立向导中确认最终目录', async () => {
-  const page = await app.firstWindow(),
-    nav = page.getByRole('navigation', { name: '主导航' });
+  const page = await app.firstWindow();
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1280, 800));
   await page.getByRole('link', { name: 'YOTOO 部署中心', exact: true }).click();
   const main = page.locator('.workspace > main');
