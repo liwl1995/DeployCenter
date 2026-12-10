@@ -55,13 +55,20 @@ it('切换已有数据时保留两套数据库，并在启用后只显示返回�
   const source = new DataDirectory(path.join(f.source, 'Control'), f.source, [], true);
   const targetStore = new Storage(f.target, crypto);
   try { targetStore.saveConfig(emptyDatabase()); } finally { targetStore.close(); }
+  const unrelated = path.join(f.root, '更早使用的目录');
+  const targetControl = path.join(f.target, 'Control');
+  const existing = new DataDirectory(targetControl, f.target, [], true);
+  await fs.mkdir(targetControl, { recursive: true });
+  await fs.writeFile(existing.pointerFile, JSON.stringify({ schema: 1, active: f.target, switchedFrom: unrelated }));
+  await existing.locate();
+  expect((await existing.info(false)).switchedFrom).toBeUndefined();
   const currentFile = path.join(f.source, 'deploy-center.sqlite');
   const currentBefore = await fs.readFile(currentFile);
   const targetFile = path.join(f.target, 'deploy-center.sqlite');
   const targetBefore = await fs.readFile(targetFile);
   const checked = await source.inspectExisting(f.target);
   expect(checked.services).toBe(0);
-  await source.stageSwitch(checked.path, checked.proof);
+  await source.stageSwitch(checked.path, checked.proof, f.source);
   expect((await source.info(false)).pendingSwitch).toBe(f.target);
   const resumed = new DataDirectory(path.join(f.source, 'Control'), f.source, [], true);
   expect((await resumed.locate()).directory).toBe(f.source);
@@ -92,12 +99,12 @@ it('切换遇到目标数据库写锁或重启前内容变化时，原目录保�
   const writer = new Sqlite(path.join(f.target, 'deploy-center.sqlite'));
   try {
     writer.exec('BEGIN IMMEDIATE');
-    await expect(source.stageSwitch(f.target, checked.proof)).rejects.toThrow(/locked|busy/i);
+    await expect(source.stageSwitch(f.target, checked.proof, f.source)).rejects.toThrow(/locked|busy/i);
     writer.exec('ROLLBACK');
   } finally {
     writer.close();
   }
-  await source.stageSwitch(f.target, (await source.inspectExisting(f.target)).proof);
+  await source.stageSwitch(f.target, (await source.inspectExisting(f.target)).proof, f.source);
   const changed = new Storage(f.target, crypto);
   try { changed.saveConfig(emptyDatabase()); } finally { changed.close(); }
   const resumed = new DataDirectory(path.join(f.source, 'Control'), f.source, [], true);
@@ -107,12 +114,32 @@ it('切换遇到目标数据库写锁或重启前内容变化时，原目录保�
   expect(await fs.stat(path.join(f.source,'deploy-center.sqlite'))).toBeDefined();
 });
 
+it('待重启期间起点发生变化时拒绝切换，不用变化后的目录覆盖原始来源', async () => {
+  const f = await fixture();
+  const source = new DataDirectory(path.join(f.source, 'Control'), f.source, [], true);
+  const other = path.join(f.root, '重启时所在的目录');
+  new Storage(f.target, crypto).close();
+  new Storage(other, crypto).close();
+  const checked = await source.inspectExisting(f.target);
+  await expect(source.stageSwitch(checked.path, checked.proof, other)).rejects.toThrow('当前数据目录已变化');
+  await source.stageSwitch(checked.path, checked.proof, f.source);
+
+  await fs.writeFile(source.pointerFile, JSON.stringify({ ...source.state(), active: other }));
+  const resumed = new DataDirectory(path.join(f.source, 'Control'), f.source, [], true);
+  await resumed.locate();
+  let active = other;
+  await expect(resumed.activateSwitch(() => {}, (next) => { active = next; }))
+    .rejects.toThrow('重启时的当前目录与确认切换时不同');
+  expect(active).toBe(other);
+  expect(await resumed.info(false)).toMatchObject({ path: other, pendingSwitch: undefined });
+});
+
 it('切换前复核当前数据库的完整表结构，且允许旧版补建辅助表', async () => {
   const f = await fixture();
   const source = new DataDirectory(path.join(f.source, 'Control'), f.source, [], true);
   new Storage(f.target, crypto).close();
   const checked = await source.inspectExisting(f.target);
-  await source.stageSwitch(checked.path, checked.proof);
+  await source.stageSwitch(checked.path, checked.proof, f.source);
   const file = path.join(f.target, 'deploy-center.sqlite');
   const exec = (statement: string) => {
     const sql = new Sqlite(file);

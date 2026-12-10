@@ -15,6 +15,7 @@ const api = () =>
       message: '',
     }),
     onEvent: vi.fn(() => () => {}),
+    openDataDir: vi.fn().mockResolvedValue(undefined),
     inspectExistingDirectory: vi.fn().mockResolvedValue({
       path:'F:\\已有目录', proof:'a'.repeat(64), databaseVersion:7,
       services:3, targets:4, servers:2, history:6, warnings:[],
@@ -52,6 +53,16 @@ const api = () =>
     restart: vi.fn().mockResolvedValue(undefined),
   }) as unknown as DesktopAPI;
 afterEach(cleanup);
+it('在当前目录的同一个路径框内打开目录', async () => {
+  const client = api(), user = userEvent.setup();
+  render(<DirectorySettings api={client} />);
+  const input = await screen.findByRole('textbox', { name: '当前目录' });
+  expect(input.getAttribute('readonly')).not.toBeNull();
+  const open = await screen.findByRole('button', { name: '打开目录' });
+  expect(open.parentElement).toBe(input.parentElement);
+  await user.click(open);
+  expect(client.openDataDir).toHaveBeenCalledOnce();
+});
 it('选择目录并检查通过后，从目录步骤直接开始迁移', async () => {
   const client = api(), user = userEvent.setup();
   render(<DirectorySettings api={client} />);
@@ -84,6 +95,9 @@ it('启用已有目录先显示内容对照，确认后才请求切换', async (
   await user.click(screen.getByRole('button', { name:'检查目录' }));
   await screen.findByText('已识别数据目录，数据库检查通过');
   await user.click(screen.getByRole('button', { name:'下一步' }));
+  const dialog = within(screen.getByRole('dialog'));
+  expect(dialog.getByText('E:\\原数据')).toBeTruthy();
+  expect(dialog.getByText('F:\\已有目录')).toBeTruthy();
   expect(within(screen.getByRole('table')).getByText('9')).toBeTruthy();
   expect(client.switchDirectory).not.toHaveBeenCalled();
   await user.click(screen.getByRole('button', { name:'确认切换' }));

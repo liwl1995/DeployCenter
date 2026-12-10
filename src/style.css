@@ -4230,6 +4230,33 @@ th {
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
+.directory-path {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  min-height: 40px;
+  padding-inline: var(--space-2);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-control);
+  background: var(--bg-sidebar);
+}
+.directory-path:has(> input:focus-visible) {
+  border-color: rgb(var(--focus-rgb));
+  box-shadow: 0 0 0 3px rgb(var(--focus-rgb) / 0.2);
+}
+.directory-path > input[readonly] {
+  min-height: var(--h-control);
+  padding-inline: 0 var(--space-2);
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  font: 600 var(--fs-caption)/1.4 var(--mono);
+  text-overflow: ellipsis;
+}
+.directory-path > .link {
+  padding-inline: var(--space-2);
+  background: var(--bg-subtle);
+}
 .directory-notice-heading {
   display: flex;
   align-items: center;
@@ -4269,6 +4296,8 @@ th {
   height: 22px;
   border: 2px solid var(--border-strong);
   border-radius: var(--radius-circle);
+  font: 600 var(--fs-caption)/1 var(--mono);
+  font-variant-numeric: lining-nums tabular-nums;
 }
 .directory-steps [aria-current='step'] { color: var(--text-1); font-weight: 600; }
 .directory-steps [aria-current='step'] > span { border-color: var(--action-bg); color: var(--action-text); }

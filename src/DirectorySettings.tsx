@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
-import { X } from 'lucide-react';
+import { useEffect, useId, useRef, useState } from 'react';
+import { Check, X } from 'lucide-react';
 import type { DesktopAPI } from './platform';
 import type { DataUsage, DirectoryCheck, DirectoryInfo, DirectoryNotice, ExistingDirectoryCheck, MigrationProgress } from './features';
 import { Button } from './design/ui/button';
@@ -19,7 +19,7 @@ function DirectorySteps({ mode, current }: { mode: Mode; current: number }) {
     <ol className="directory-steps" aria-label="更换数据目录步骤">
       {['方式', '目录', mode === 'migrate' ? '迁移' : '确认', '待重启'].map((label, index) => (
         <li key={label} aria-current={index === current ? 'step' : undefined} data-done={index < current || undefined}>
-          <span aria-hidden="true">{index < current ? '✓' : index + 1}</span>{label}
+          <span aria-hidden="true">{index < current ? <Check size={12} /> : index + 1}</span>{label}
         </li>
       ))}
     </ol>
@@ -66,6 +66,7 @@ export function DirectorySettings({ api, blocked, beforeMigrate, usage, currentC
   const stageBody = useRef<HTMLDivElement>(null);
   const cancelConfirmation = useRef<HTMLButtonElement>(null);
   const currentDirectory = useRef<HTMLInputElement>(null);
+  const currentDirectoryId = useId();
   const sharedUsage = usage !== undefined;
   const bytes = sharedUsage ? usage?.total : info?.bytes;
   const refresh = async () => {
@@ -220,8 +221,14 @@ export function DirectorySettings({ api, blocked, beforeMigrate, usage, currentC
         action={<Button variant="neutral" size="compact" disabled={!!blocked && !active && !pending} onClick={open}>
           {pending ? '查看待重启操作' : active ? '查看迁移进度' : '更换数据目录'}
         </Button>}>
-        <Field label="当前目录"><input ref={currentDirectory} readOnly value={info?.path || '读取中…'} /></Field>
-        <Button variant="link" size="compact" onClick={() => void api.openDataDir()}>打开当前目录</Button>
+        <div className="field">
+          <div className="field-label"><label htmlFor={currentDirectoryId}>当前目录</label></div>
+          <div className="directory-path">
+            <input id={currentDirectoryId} ref={currentDirectory} readOnly value={info?.path || '读取中…'} title={info?.path} />
+            <Button type="button" variant="link" size="compact" disabled={!info?.path}
+              onClick={() => void api.openDataDir()}>打开目录</Button>
+          </div>
+        </div>
         {blocked && <p className="warning" role="status">{blocked}</p>}
         {active && <p className="notice mt" role="status">{migrationPhase(progress.state)} · {pct}%</p>}
         {pending && (
@@ -234,7 +241,7 @@ export function DirectorySettings({ api, blocked, beforeMigrate, usage, currentC
             </Button>
           </div>
         )}
-        {info?.previous && info.previous !== info.switchedFrom && !info.migrationNoticeDismissed && !pending && (
+        {info?.previous && !info.migrationNoticeDismissed && !pending && (
           <div className="notice mt">
             <div className="directory-notice-heading">
               <strong>原数据副本仍保留</strong>{dismissButton('migration', '关闭旧副本提醒')}
@@ -355,7 +362,8 @@ export function DirectorySettings({ api, blocked, beforeMigrate, usage, currentC
               </>
             ) : step === 'review' && existing ? (
               <>
-                <p className="note">确认切换到 <span className="path">{existing.path}</span></p>
+                <p className="note">原目录 <span className="path">{info?.path}</span></p>
+                <p className="note">切换到 <span className="path">{existing.path}</span></p>
                 {existing.warnings.length > 0 && <div className="notice">{existing.warnings.map((warning) => <p key={warning}>{warning}</p>)}</div>}
                 <DirectoryComparison current={currentCounts} target={existing} />
                 <p className="note">当前目录保留，之后可以切回。已保存的 SSH 凭据可能需要重新输入。</p>

@@ -254,7 +254,27 @@ test('1.2.0 从设置迁移全部数据，重启激活且默认保留旧目录',
   await page.getByRole('group', { name: '界面主题' }).getByRole('button', { name: dark ? '深色' : '浅色' }).click();
   await expect(page.locator('html')).toHaveAttribute('data-theme', dark ? 'dark' : 'light');
   await page.getByRole('tab', { name: '数据与备份', exact: true }).click();
+  const directoryField = page.locator('.directory-path');
+  await expect(directoryField.getByRole('textbox', { name: '当前目录' })).toHaveValue(source);
+  expect(await directoryField.evaluate((field) => {
+    const frame = field.getBoundingClientRect();
+    const button = field.querySelector('button')!.getBoundingClientRect();
+    return button.left > frame.left && button.right < frame.right &&
+      Math.abs(button.top + button.height / 2 - frame.top - frame.height / 2) < 1;
+  })).toBe(true);
   await page.getByRole('button', { name: '更换数据目录' }).click();
+  const steps = page.getByRole('list', { name: '更换数据目录步骤' });
+  await expect(steps).toBeVisible();
+  const markerOffsets = await steps.locator('li > span').evaluateAll((markers) => markers.map((marker) => {
+    const range = document.createRange();
+    range.selectNodeContents(marker);
+    const circle = marker.getBoundingClientRect();
+    const number = range.getBoundingClientRect();
+    return Math.max(Math.abs(number.x + number.width / 2 - circle.x - circle.width / 2),
+      Math.abs(number.y + number.height / 2 - circle.y - circle.height / 2));
+  }));
+  expect(markerOffsets).toHaveLength(4);
+  expect(Math.max(...markerOffsets)).toBeLessThan(2);
   await page.getByRole('dialog').getByRole('button', { name: '下一步', exact: true }).click();
   await page.getByLabel('选择上级目录', { exact: true }).fill(target);
   await expect(page.getByTestId('migration-final-path')).toHaveText(

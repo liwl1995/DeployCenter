@@ -27,8 +27,13 @@ const pointerSchema = z.object({
   previous: z.string().optional(),
   migrationId: z.string().optional(),
   previousKept: z.boolean().optional(),
-  pendingSwitch: z.object({ path: z.string(), proof: z.string().regex(/^[a-f0-9]{64}$/) }).optional(),
+  pendingSwitch: z.object({
+    path: z.string(),
+    proof: z.string().regex(/^[a-f0-9]{64}$/),
+    source: z.string().optional(),
+  }).optional(),
   switchedFrom: z.string().optional(),
+  switchedTo: z.string().optional(),
   switchNotice: z.boolean().optional(),
   migrationNoticeDismissed: z.boolean().optional(),
   switchNoticeDismissed: z.boolean().optional(),
@@ -309,8 +314,8 @@ export class DataDirectory {
       checkDatabase(path.join(directory, 'deploy-center.sqlite'));
     }
     if (this.pointer.switchNotice) {
+      activated ||= !!this.switchSource();
       this.savePointer({ ...this.pointer, switchNotice: undefined });
-      activated = true;
     }
     return { directory, notice: notice || undefined, activated };
   }
@@ -326,20 +331,31 @@ export class DataDirectory {
     fs.writeFileSync(path.join(directory, ownerFile), ownerText, { encoding: 'utf8', mode: 0o600 });
     this.writeIni();
   }
+  private switchSource() {
+    const { active, switchedFrom, switchedTo } = this.pointer;
+    // 旧记录只有来源路径，复制或重复启用目录后可能是其他切换留下的值。
+    if (switchedFrom && switchedTo && path.isAbsolute(switchedFrom) && path.isAbsolute(switchedTo) &&
+        !path.relative(active, switchedTo) && path.relative(active, switchedFrom)) return switchedFrom;
+  }
+  private switchedBackFromMigrationSource() {
+    const { previous, switchedFrom } = this.pointer;
+    return !!previous && !!switchedFrom && !path.relative(previous, switchedFrom);
+  }
   async info(includeUsage = true): Promise<DirectoryInfo> {
     // 设置页从占用统计取得容量，目录信息只读取当前路径和迁移状态。
     const entries = includeUsage ? await inventory(this.pointer.active, false, this.managedLayout) : [];
+    const previous = this.switchedBackFromMigrationSource() ? undefined : this.pointer.previous;
     return {
       path: this.pointer.active,
       bytes: entries.reduce((n, e) => n + e.size, 0),
       files: entries.length,
-      previous: this.pointer.previous,
-      previousBytes: this.pointer.previous
+      previous,
+      previousBytes: previous
         ? this.journal()?.manifest?.reduce((n, e) => n + e.size, 0)
         : undefined,
       pending: this.pointer.pending,
       pendingSwitch: this.pointer.pendingSwitch?.path,
-      switchedFrom: this.pointer.switchedFrom,
+      switchedFrom: this.switchSource(),
       migrationNoticeDismissed: this.pointer.migrationNoticeDismissed,
       switchNoticeDismissed: this.pointer.switchNoticeDismissed,
       previousKept: this.pointer.previousKept,
@@ -464,26 +480,31 @@ export class DataDirectory {
       sql.close();
     }
   }
-  async stageSwitch(raw: string, proof: string) {
+  async stageSwitch(raw: string, proof: string, currentDirectory: string) {
     if (this.controller || this.cleaningPrevious || this.pointer.pending || this.pointer.pendingSwitch)
       throw new Error('已有迁移、切换或旧副本清理。');
     const target = await this.inspectExisting(raw, true);
     if (target.proof !== proof) throw new Error('目标数据已变化，请重新检查目录。');
-    this.savePointer({ ...this.pointer, pendingSwitch: { path: target.path, proof } });
+    const source = path.resolve(currentDirectory);
+    if (path.relative(this.pointer.active, source)) throw new Error('当前数据目录已变化，请重新检查目录。');
+    this.savePointer({ ...this.pointer, pendingSwitch: { path: target.path, proof, source } });
   }
   async activateSwitch(recover: (target: string) => void, commit: (target: string) => void) {
     const pending = this.pointer.pendingSwitch;
     if (!pending) return;
-    const source = this.pointer.active;
+    const source = pending.source ?? this.pointer.active;
     // 失败或启动中断时保留原定位，避免下次启动反复套用同一请求。
     this.savePointer({ ...this.pointer, pendingSwitch: undefined });
+    if (!path.isAbsolute(source) || path.relative(source, this.pointer.active))
+      throw new Error('重启时的当前目录与确认切换时不同，请重新选择目标目录。');
     const checked = await this.inspectExisting(pending.path, true);
     if (checked.proof !== pending.proof) throw new Error('目标数据已变化，未启用该目录。');
     const { location, needsRehome } = this.existingPointer(checked.path);
     if (needsRehome) recover(checked.path);
     const target = new DataDirectory(path.join(checked.path, 'Control'), this.defaultDir, [], true, checked.path);
     const targetPointer = !needsRehome && location ? location : target.pointer;
-    target.savePointer({ ...targetPointer, switchedFrom: source, switchNotice: true, switchNoticeDismissed: undefined });
+    target.savePointer({ ...targetPointer, switchedFrom: source, switchedTo: checked.path,
+      switchNotice: true, switchNoticeDismissed: undefined });
     try {
       commit(checked.path);
     } catch (error) {
@@ -503,7 +524,7 @@ export class DataDirectory {
   dismissNotice(notice: DirectoryNotice) {
     if (notice === 'migration' && this.pointer.previous)
       this.savePointer({ ...this.pointer, migrationNoticeDismissed: true });
-    if (notice === 'switch' && this.pointer.switchedFrom)
+    if (notice === 'switch' && this.switchSource())
       this.savePointer({ ...this.pointer, switchNoticeDismissed: true });
   }
   cancel() {
@@ -750,7 +771,7 @@ export class DataDirectory {
       journal = this.journal();
     if (
       !previous ||
-      (this.pointer.switchedFrom && !path.relative(previous, this.pointer.switchedFrom)) ||
+      this.switchedBackFromMigrationSource() ||
       confirmedPath !== previous ||
       !journal ||
       journal.stage !== 'active' ||

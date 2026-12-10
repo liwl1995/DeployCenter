@@ -1964,7 +1964,7 @@ async function boot() {
         await storage.settle();
         const changed = directoryGuard();
         if (changed) throw new Error(changed);
-        await directories.stageSwitch(text(value), z.string().regex(/^[a-f0-9]{64}$/).parse(proof));
+        await directories.stageSwitch(text(value), z.string().regex(/^[a-f0-9]{64}$/).parse(proof), dataDir);
         pendingRestart = true;
       } finally {
         migrating = false;
