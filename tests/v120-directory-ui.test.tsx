@@ -15,6 +15,11 @@ const api = () =>
       message: '',
     }),
     onEvent: vi.fn(() => () => {}),
+    inspectExistingDirectory: vi.fn().mockResolvedValue({
+      path:'F:\\已有目录', proof:'a'.repeat(64), databaseVersion:7,
+      services:3, targets:4, servers:2, history:6, warnings:[],
+    }),
+    switchDirectory: vi.fn().mockResolvedValue(undefined),
     previewCleanup: vi.fn().mockResolvedValue({
       bytes: 100,
       files: 1,
@@ -46,33 +51,43 @@ const api = () =>
     restart: vi.fn().mockResolvedValue(undefined),
   }) as unknown as DesktopAPI;
 afterEach(cleanup);
-it('迁移前建议先清理，可选择保持现状；只有再次确认才开始迁移', async () => {
-  const client = api(),
-    onManage = vi.fn(),
-    user = userEvent.setup();
-  render(<DirectorySettings api={client} onManage={onManage} />);
+it('选择目录并检查通过后，从目录步骤直接开始迁移', async () => {
+  const client = api(), user = userEvent.setup();
+  render(<DirectorySettings api={client} />);
   await screen.findByDisplayValue('E:\\原数据');
   await user.click(screen.getByRole('button', { name: '更换数据目录' }));
+  await user.click(screen.getByRole('button', { name: '下一步' }));
   await user.type(screen.getByLabelText('选择上级目录'), 'E:\\新数据');
-  await user.click(screen.getByRole('button', { name: '检查并准备迁移' }));
-  expect(screen.getByRole('dialog', { name: '迁移前可以先减少数据占用' }).textContent).toContain(
-    '减少数据占用',
-  );
-  expect(client.migrateDirectory).not.toHaveBeenCalled();
-  await user.click(screen.getByRole('button', { name: '保持现状，继续检查目录' }));
+  await user.click(screen.getByRole('button', { name: '检查目录' }));
   await screen.findByText('目录检查通过');
   expect(client.migrateDirectory).not.toHaveBeenCalled();
-  expect(screen.getByRole('dialog').textContent).toContain('原目录默认保留');
   await user.click(screen.getByRole('button', { name: '开始迁移' }));
   await waitFor(() => expect(client.migrateDirectory).toHaveBeenCalledWith('E:\\新数据'));
 });
 it('有中断任务时迁移按钮禁用并说明原因', async () => {
   render(
-    <DirectorySettings api={api()} blocked="存在中断任务，请先核实结果" onManage={() => {}} />,
+    <DirectorySettings api={api()} blocked="存在中断任务，请先核实结果" />,
   );
   expect(screen.getByRole('button', { name: '更换数据目录' }).hasAttribute('disabled')).toBe(true);
   expect(screen.queryByRole('dialog')).toBeNull();
   expect(screen.getByRole('status').textContent).toContain('中断任务');
+});
+it('启用已有目录先显示内容对照，确认后才请求切换', async () => {
+  const client = api(), user = userEvent.setup();
+  render(<DirectorySettings api={client} currentCounts={{ services:9, targets:0, servers:0, history:0 }} />);
+  await screen.findByDisplayValue('E:\\原数据');
+  await user.click(screen.getByRole('button', { name:'更换数据目录' }));
+  await user.click(screen.getByRole('radio', { name:/使用已有数据目录/ }));
+  await user.click(screen.getByRole('button', { name:'下一步' }));
+  await user.type(screen.getByLabelText('选择已有数据目录'), 'F:\\已有目录');
+  await user.click(screen.getByRole('button', { name:'检查目录' }));
+  await screen.findByText('已识别数据目录，数据库检查通过');
+  await user.click(screen.getByRole('button', { name:'下一步' }));
+  expect(within(screen.getByRole('table')).getByText('9')).toBeTruthy();
+  expect(client.switchDirectory).not.toHaveBeenCalled();
+  await user.click(screen.getByRole('button', { name:'确认切换' }));
+  expect(client.switchDirectory).toHaveBeenCalledWith('F:\\已有目录','a'.repeat(64));
+  expect(client.migrateDirectory).not.toHaveBeenCalled();
 });
 it('旧副本默认保留，删除必须输入完整路径', async () => {
   const client = api(),
@@ -84,10 +99,10 @@ it('旧副本默认保留，删除必须输入完整路径', async () => {
     previous: 'E:\\原数据',
   });
   vi.mocked(client.removeOldData).mockResolvedValue(false);
-  render(<DirectorySettings api={client} onManage={() => {}} />);
+  render(<DirectorySettings api={client} />);
   await screen.findByText('原数据副本仍保留');
   expect(client.removeOldData).not.toHaveBeenCalled();
-  await user.click(screen.getByRole('button', { name: '查看旧目录清理确认' }));
+  await user.click(screen.getByRole('button', { name: '查看清理范围' }));
   const d = within(screen.getByRole('dialog'));
   expect(d.getByRole('button', { name: '删除已核对的旧副本' }).hasAttribute('disabled')).toBe(true);
   await user.type(d.getByLabelText('输入完整旧目录路径确认'), 'E:\\原数据');

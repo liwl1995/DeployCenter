@@ -1878,6 +1878,17 @@ p.code,
 .modal-size-form { height: 560px; }
 .modal-size-detail { height: 590px; }
 .modal:is(.modal-size-picker, .modal-size-form, .modal-size-detail) > .modal-content { flex: 1; }
+.modal-size-directory { width: min(100%, 640px); height: 472px; background: var(--bg-app); }
+.modal-size-directory > .modal-content {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 4px 20px 0;
+}
+.modal-size-directory > header,
+.modal-size-directory > .modal-footer { padding-inline: 20px; }
+.modal-size-directory > .modal-footer { background: var(--bg-app); }
 .modal-content:has(> :is(.modal-form, .service-picker)) {
   display: flex;
   flex-direction: column;
@@ -4020,10 +4031,6 @@ th {
   from { transform: translateX(calc(-50% - 32px)); }
   to { transform: translateX(calc(50% + 32px)); }
 }
-.migration-progress progress {
-  width: 100%;
-  height: 9px;
-}
 .storage-overview-total {
   display: flex;
   flex-wrap: wrap;
@@ -4130,30 +4137,89 @@ th {
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
-.migration-stages {
+.directory-steps {
   display: flex;
-  gap: var(--space-2);
-  flex-wrap: wrap;
-  margin-bottom: 10px;
+  flex: none;
+  margin: 0 0 var(--space-4);
+  padding: 0;
+  list-style: none;
 }
-.migration-stages li {
-  padding: 3px 7px;
-  border-radius: var(--radius-control);
-  background: var(--bg-subtle);
+.directory-steps li {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--space-2);
+  white-space: nowrap;
+  font-size: var(--fs-caption);
   color: var(--text-3);
 }
-.migration-stages [aria-current='step'] {
-  color: var(--direct-text);
-  background: var(--direct-soft);
+.directory-steps li:last-child { flex: none; }
+.directory-steps li:not(:last-child)::after {
+  content: '';
+  flex: 1;
+  height: 2px;
+  margin-inline: var(--space-1);
+  background: var(--line);
 }
-.migration-body {
+.directory-steps li > span {
   display: grid;
+  place-items: center;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border: 2px solid var(--border-strong);
+  border-radius: var(--radius-circle);
+}
+.directory-steps [aria-current='step'] { color: var(--text-1); font-weight: 600; }
+.directory-steps [aria-current='step'] > span { border-color: var(--action-bg); color: var(--action-text); }
+.directory-steps li[data-done]::after { background: var(--success); }
+.directory-steps [data-done] > span { color: var(--bg-app); background: var(--success); border-color: var(--success); }
+.directory-stage {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  scrollbar-gutter: stable;
+  padding-bottom: var(--space-4);
+}
+.directory-stage > * + * { margin-top: var(--space-2); }
+.directory-back { margin-right: auto; }
+.directory-methods {
+  display: grid;
+  padding: 2px;
   gap: var(--space-2);
 }
-.migration-progress {
-  padding: 9px;
+.directory-methods > label {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-panel);
   background: var(--bg-subtle);
-  border-radius: var(--radius-control);
+  cursor: pointer;
+}
+.directory-methods > label:has(input:checked) {
+  border-color: var(--action-bg);
+  box-shadow: inset 0 0 0 1px var(--action-bg);
+}
+.directory-methods input { accent-color: var(--action-bg); }
+.directory-methods small { display: block; margin-top: var(--space-1); }
+.directory-comparison { width: 100%; border-collapse: collapse; }
+.directory-comparison :is(th, td) { border-bottom: 1px solid var(--line); padding: var(--space-1) var(--space-2); text-align: left; }
+.directory-comparison th { font-weight: 400; color: var(--text-2); }
+.directory-check-good { color: var(--success-text); }
+.migration-progress {
+  display: grid;
+  gap: var(--space-2);
+  font-variant-numeric: tabular-nums;
+}
+.directory-progress-heading { justify-content: space-between; }
+.directory-progress-heading > :last-child { color: var(--action-text); }
+@media (prefers-reduced-motion: no-preference) {
+  .directory-stage { animation: directory-stage-in 145ms ease-out; }
+}
+@keyframes directory-stage-in {
+  from { opacity: .65; transform: translateY(4px); }
 }
 .demo-controls {
   display: flex;

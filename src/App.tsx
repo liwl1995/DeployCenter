@@ -352,11 +352,15 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
   const PageIcon = page === 'settings' && desktop ? settingsIcons[settingsSection] || workspaceIcons.settings : workspaceIcons[page];
   const chosen = targets.filter((t) => selected.includes(t.id));
   const effective = (t: Target) => overrides[t.id] || t.backup;
-  const notify = useCallback<Notify>((kind, title, description) => {
+  const notify = useCallback<Notify>((kind, title, description, duration) => {
     const safe = description ? shortReason(credentials.current.redact(description).trim()) : undefined;
     setToast({ id: ++toastId.current, kind, title: credentials.current.redact(title),
-      description: safe && safe.length > 280 ? safe.slice(0, 280) + '…' : safe });
+      description: safe && safe.length > 280 ? safe.slice(0, 280) + '…' : safe, duration });
   }, []);
+  useEffect(() => {
+    if (boot?.directorySwitchError) notify('error', '数据目录切换失败', boot.directorySwitchError);
+    else if (boot?.directoryActivated) notify('success', '已启用新数据目录', undefined, 4000);
+  }, [boot?.directoryActivated, boot?.directorySwitchError, notify]);
   const dismissToast = useCallback((id: number) => setToast((old) => old?.id === id ? undefined : old), []);
   async function saveSidebarOrder(sidebarServiceOrder: string[]) {
     if (savingSidebarOrder) return;

@@ -97,6 +97,8 @@ export type Startup = {
   encryptionAvailable: boolean;
   pendingTrust?: TrustRequest;
   dataNotice?: string;
+  directoryActivated?: boolean;
+  directorySwitchError?: string;
   legacyArtifacts?: DataUsage['legacy'];
   taskIssues?: { id: string; message: string }[];
   dataLocation?: { previous?: string; pending?: string; previousKept?: boolean };
@@ -289,6 +291,8 @@ export interface DesktopAPI {
   snapshotAvailability(taskId: string): Promise<SnapshotAvailability>;
   directoryInfo(includeUsage?: boolean): Promise<DirectoryInfo>;
   inspectDirectory(path: string): Promise<DirectoryCheck>;
+  inspectExistingDirectory(path: string): Promise<import('./features').ExistingDirectoryCheck>;
+  switchDirectory(path: string, proof: string): Promise<void>;
   migrateDirectory(path: string): Promise<MigrationProgress>;
   cancelMigration(): Promise<void>;
   migrationState(): Promise<MigrationProgress>;

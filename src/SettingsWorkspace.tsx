@@ -66,7 +66,6 @@ export function SettingsWorkspace({
   onExport: () => void;
   onTutorial: () => void;
 }) {
-  const usageRef = useRef<HTMLDivElement>(null);
   const rememberWindowRef = useRef<HTMLInputElement>(null);
   const [canResetWindowSize, setCanResetWindowSize] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -133,13 +132,6 @@ export function SettingsWorkspace({
         .replace(/^Error invoking remote method '[^']+': (?:Error: )?/, ''));
     }
   }
-  const scrollToUsage = () =>
-    usageRef.current?.scrollIntoView({
-      behavior: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
-        ? 'instant'
-        : 'smooth',
-      block: 'center',
-    });
   const historyFields = (
     <HistoryRetention api={desktop} db={db} disabled={busy} onApplyLocal={(policy) => {
       const cutoff = policy.historyDays ? Date.now() - policy.historyDays * 86400000 : -Infinity;
@@ -341,7 +333,6 @@ export function SettingsWorkspace({
         <div className="settings-sections">
           <DataSettings
             section="usage"
-            usageRef={usageRef}
             api={desktop}
             policy={db.settings.artifactPolicy}
             onUsage={setDataUsage}
@@ -357,7 +348,8 @@ export function SettingsWorkspace({
             beforeMigrate={() => desktop.save(db)}
             blocked={migrationBlock}
             usage={dataUsage}
-            onManage={scrollToUsage}
+            currentCounts={{ services: db.services.length, targets: db.targets.length,
+              servers: db.servers.length, history: db.history.length }}
           />
           <DataSettings
             section="retention"

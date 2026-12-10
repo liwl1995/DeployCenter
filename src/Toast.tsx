@@ -8,15 +8,16 @@ const appearances = {
 } as const;
 
 type ToastKind = keyof typeof appearances;
-export type Notify = (kind: ToastKind, title: string, description?: string) => void;
-export type ToastNotice = { id: number; kind: ToastKind; title: string; description?: string };
+export type Notify = (kind: ToastKind, title: string, description?: string, duration?: number) => void;
+export type ToastNotice = { id: number; kind: ToastKind; title: string; description?: string; duration?: number };
 export const ToastContext = createContext<Notify>(() => {});
 
 /** 调用方以提醒 ID 为 key，每次触发独立计时并重播入场。 */
 export function GlobalToast({ notice, onDismiss }: { notice: ToastNotice; onDismiss: (id: number) => void }) {
   const [exiting, setExiting] = useState(false);
   const { kind, id, title, description } = notice;
-  const { icon, duration } = appearances[kind];
+  const { icon } = appearances[kind];
+  const duration = notice.duration ?? appearances[kind].duration;
   useEffect(() => {
     const fade = setTimeout(() => setExiting(true), duration);
     const remove = setTimeout(() => onDismiss(id), duration + 180);

@@ -98,15 +98,16 @@ it('自定义日期范围在同一个日历选择，支持跨月反向选择、�
 it('数据位置只提供当前目录和向导入口，选择上级目录后显示最终路径，再检查和确认迁移', async () => {
   const { api } = client(),
     user = userEvent.setup();
-  render(<DirectorySettings api={api} onManage={() => {}} />);
+  render(<DirectorySettings api={api} />);
   await screen.findByDisplayValue('E:\\旧位置');
   expect(screen.queryByLabelText('选择上级目录')).toBeNull();
   expect(screen.queryByRole('button', { name: '使用说明' })).toBeNull();
   expect(screen.queryByRole('button', { name: '关于' })).toBeNull();
   await user.click(screen.getByRole('button', { name: '更换数据目录' }));
+  await user.click(screen.getByRole('button', { name: '下一步' }));
   await user.type(screen.getByLabelText('选择上级目录'), 'D:\\AppData');
   expect(screen.getByTestId('migration-final-path').textContent).toBe('D:\\AppData\\DeployCenter');
-  await user.click(screen.getByRole('button', { name: '检查并准备迁移' }));
+  await user.click(screen.getByRole('button', { name: '检查目录' }));
   await screen.findByText('目录检查通过');
   expect(api.inspectDirectory).toHaveBeenCalledWith('D:\\AppData');
   expect(api.migrateDirectory).not.toHaveBeenCalled();
@@ -121,7 +122,7 @@ it('数据位置只提供当前目录和向导入口，选择上级目录后显�
   });
   await user.click(screen.getByRole('button', { name: '开始迁移' }));
   await waitFor(() => expect(api.migrateDirectory).toHaveBeenCalledWith('D:\\AppData'));
-  expect(await screen.findByRole('button', { name: '重启并使用新目录' })).toBeTruthy();
+  expect(await within(screen.getByRole('dialog')).findByRole('button', { name: '重启并复核' })).toBeTruthy();
 });
 it('等待配置保存期间取消后不再发起迁移；进度显示阶段、文件、速度并保留取消入口', async () => {
   const { api, emit } = client(),
@@ -133,14 +134,16 @@ it('等待配置保存期间取消后不再发起迁移；进度显示阶段、�
         release = resolve;
       }),
   );
-  render(<DirectorySettings api={api} beforeMigrate={before} onManage={() => {}} />);
+  render(<DirectorySettings api={api} beforeMigrate={before} />);
   await user.click(screen.getByRole('button', { name: '更换数据目录' }));
+  await user.click(screen.getByRole('button', { name: '下一步' }));
   await user.type(screen.getByLabelText('选择上级目录'), 'D:\\AppData');
-  await user.click(screen.getByRole('button', { name: '检查并准备迁移' }));
+  await user.click(screen.getByRole('button', { name: '检查目录' }));
   await user.click(await screen.findByRole('button', { name: '开始迁移' }));
-  expect(document.activeElement).toBe(screen.getByRole('button', { name: '取消迁移，保留原目录' }));
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: '取消迁移' }));
   expect(screen.getByRole('button', { name: '关闭弹窗' }).hasAttribute('disabled')).toBe(true);
-  await user.click(screen.getByRole('button', { name: '取消迁移，保留原目录' }));
+  await user.click(screen.getByRole('button', { name: '取消迁移' }));
+  await user.click(screen.getByRole('button', { name: '确认取消迁移' }));
   await act(async () => release());
   expect(api.migrateDirectory).not.toHaveBeenCalled();
   expect(screen.getAllByText(/迁移已取消/).length).toBeGreaterThan(0);
@@ -160,9 +163,9 @@ it('等待配置保存期间取消后不再发起迁移；进度显示阶段、�
       },
     }),
   );
-  expect(screen.getByRole('button', { name: '取消迁移，保留原目录' })).toBeTruthy();
-  expect(screen.getByText(/当前文件：日志/)).toBeTruthy();
-  expect(screen.getByText(/预计剩余：3 秒/)).toBeTruthy();
+  expect(screen.getByRole('button', { name: '取消迁移' })).toBeTruthy();
+  expect(screen.getByText('日志\\完整.log')).toBeTruthy();
+  expect(screen.getByText(/预计剩余 3 秒/)).toBeTruthy();
   expect(
     migrationPercent({
       state: 'copying',
@@ -251,10 +254,11 @@ it('多目标任务在顶部使用状态条并同步日志目标，单目标没�
 it('迁移失败显示本次原因并继续使用旧位置，不沿用旧任务的取消状态', async () => {
   const { api } = client(),
     user = userEvent.setup();
-  render(<DirectorySettings api={api} onManage={() => {}} />);
+  render(<DirectorySettings api={api} />);
   await user.click(screen.getByRole('button', { name: '更换数据目录' }));
+  await user.click(screen.getByRole('button', { name: '下一步' }));
   await user.type(screen.getByLabelText('选择上级目录'), 'D:\\AppData');
-  await user.click(screen.getByRole('button', { name: '检查并准备迁移' }));
+  await user.click(screen.getByRole('button', { name: '检查目录' }));
   await screen.findByText('目录检查通过');
   vi.mocked(api.migrateDirectory).mockRejectedValue(new Error('目标磁盘无法写入'));
   vi.mocked(api.migrationState).mockResolvedValue({
@@ -266,7 +270,7 @@ it('迁移失败显示本次原因并继续使用旧位置，不沿用旧任务�
     message: '上次已取消',
   });
   await user.click(screen.getByRole('button', { name: '开始迁移' }));
-  expect(await screen.findByRole('heading', { name: '迁移失败' })).toBeTruthy();
+  expect(await screen.findByRole('heading', { name: '迁移未完成' })).toBeTruthy();
   expect(screen.getAllByText(/目标磁盘无法写入/).length).toBeGreaterThan(0);
   expect((screen.getByLabelText('当前目录') as HTMLInputElement).value).toBe('E:\\旧位置');
 });

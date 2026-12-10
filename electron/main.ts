@@ -196,7 +196,9 @@ process.env.TEMP = runtimePaths.temp;
 process.env.TMP = runtimePaths.temp;
 let migrating = false,
   pendingRestart = false,
-  dataNotice: string | undefined;
+  dataNotice: string | undefined,
+  directoryActivated = false,
+  directorySwitchError: string | undefined;
 const readOnlyDuringMigration = new Set([
   'docker-close-log',
   'load',
@@ -353,6 +355,18 @@ async function boot() {
         const location = await directories.locate();
         dataDir = location.directory;
         dataNotice = location.notice;
+        directoryActivated = !!location.activated;
+        if (directories.state().pendingSwitch) {
+          try {
+            if (await directories.activateSwitch(recoverDataHome, (target) => locator.write(target))) {
+              app.relaunch();
+              app.quit();
+              return;
+            }
+          } catch (error) {
+            directorySwitchError = (error instanceof Error ? error.message : String(error)) + ' 继续使用原数据目录。';
+          }
+        }
         break;
       } catch (error) {
         const choice = await dialog.showMessageBox({
@@ -828,7 +842,7 @@ async function boot() {
       'resolve-workbench', 'apply-backups', 'reconcile-backup', 'takeover-lock',
       'operations-run', 'operations-settle', 'image-start-build', 'image-start-import',
       'import-config', 'preview-cleanup', 'apply-cleanup', 'preview-history-retention', 'apply-history-retention',
-      'migrate-directory', 'restart', 'remove-old-data',
+      'migrate-directory', 'switch-directory', 'restart', 'remove-old-data',
       'docker-restore-compose-registration',
     ]);
     const handle = (name: string, fn: (...args: unknown[]) => unknown) =>
@@ -845,11 +859,11 @@ async function boot() {
         if ((migrating || pendingRestart) && !readOnlyDuringMigration.has(name))
           throw new Error(
             pendingRestart
-              ? '数据迁移已完成，请先重启后再修改配置或部署。'
-              : '正在迁移数据，暂时不能执行其他操作。',
+              ? '数据目录已准备就绪，请先重启后再修改配置或部署。'
+              : '正在处理数据目录，暂时不能执行其他操作。',
           );
         if (blockedDuringRelease.has(name)) assertNoRelease();
-        if (storageCleanup.busy() && ['image-start-build', 'image-start-import', 'migrate-directory', 'restart', 'remove-old-data', 'install-update'].includes(name))
+        if (storageCleanup.busy() && ['image-start-build', 'image-start-import', 'migrate-directory', 'switch-directory', 'restart', 'remove-old-data', 'install-update'].includes(name))
           throw new Error('正在清理本机文件，请稍后重试');
         if (storage.artifacts.isBusy() && ['prepare', 'start', 'recover', 'create-schedule', 'reschedule'].includes(name))
           throw new Error('正在整理本地产物，请完成后重新准备部署');
@@ -858,7 +872,7 @@ async function boot() {
         if (
           workbench?.isBusy() &&
           ['save', 'prepare', 'start', 'recover', 'takeover-lock', 'import-config',
-            'migrate-directory', 'restart', 'remove-old-data', 'apply-cleanup', 'apply-history-retention',
+            'migrate-directory', 'switch-directory', 'restart', 'remove-old-data', 'apply-cleanup', 'apply-history-retention',
             'apply-backups', 'reconcile-backup', 'create-schedule', 'reschedule'].includes(name)
         )
           throw new Error('正在核实远程工作台，请等待结果后再操作');
@@ -874,6 +888,7 @@ async function boot() {
             'takeover-lock',
             'import-config',
             'migrate-directory',
+            'switch-directory',
             'restart',
             'remove-old-data',
             'apply-cleanup',
@@ -885,12 +900,12 @@ async function boot() {
           throw new Error('定时发布正在启动，请稍后再操作');
         if (operations.isBusy() && [
           'prepare', 'start', 'recover', 'create-schedule', 'reschedule', 'takeover-lock',
-          'resolve-workbench', 'apply-backups', 'migrate-directory', 'restart', 'import-config',
+          'resolve-workbench', 'apply-backups', 'migrate-directory', 'switch-directory', 'restart', 'import-config',
         ].includes(name)) throw new Error('服务运维正在执行，请等待结束');
         if (dockerManagement?.busy() && [
           'save', 'prepare', 'start', 'recover', 'takeover-lock', 'apply-backups', 'reconcile-backup',
           'create-schedule', 'reschedule', 'resolve-workbench', 'operations-run', 'image-start-import',
-          'migrate-directory', 'restart', 'remove-old-data', 'import-config',
+          'migrate-directory', 'switch-directory', 'restart', 'remove-old-data', 'import-config',
         ].includes(name)) throw new Error('容器管理任务正在执行，请等待结束');
         return fn(...args);
       });
@@ -1001,6 +1016,8 @@ async function boot() {
       encryptionAvailable: await safeStorage.isAsyncEncryptionAvailable(),
       pendingTrust: controller.trust.current(),
       dataNotice,
+      directoryActivated,
+      directorySwitchError,
       legacyArtifacts: await legacyUsage.read(),
       taskIssues: storage.taskIssues,
       dataLocation: directories.state(),
@@ -1894,6 +1911,33 @@ async function boot() {
     });
     handle('data-directory', (includeUsage) => directories.info(z.boolean().optional().parse(includeUsage)));
     handle('inspect-directory', (value) => directories.inspect(migrationDestination(text(value))));
+    handle('inspect-existing-directory', (value) => directories.inspectExisting(text(value)));
+    const directoryGuard = () =>
+      storage.hasUnreadableTasks() ? '有任务元数据无法读取，请先检查数据库备份'
+        : controller.active() ? '任务执行或取消中，不能更换数据目录'
+        : storage.unfinished().length ? '存在未处理的中断任务，不能更换数据目录'
+        : storage.recovery ? '请先处理损坏配置恢复'
+        : storage.artifacts.isBusy() ? '正在清理文件，请稍后更换数据目录'
+        : imageJobs.busy() || dockerManagement.busy() ? '镜像或容器任务正在执行，请等待完成'
+        : onlineLogs.isExporting() ? '线上日志正在下载，请完成或取消后再更换数据目录'
+        : updater?.isBusy() ? '正在检查或下载更新，请完成或取消后再更换数据目录'
+        : undefined;
+    handle('switch-directory', async (value, proof) => {
+      const blocked = directoryGuard();
+      if (blocked) throw new Error(blocked);
+      migrating = true;
+      try {
+        await startupBackupCleanup;
+        await historySearch.stop();
+        await storage.settle();
+        const changed = directoryGuard();
+        if (changed) throw new Error(changed);
+        await directories.stageSwitch(text(value), z.string().regex(/^[a-f0-9]{64}$/).parse(proof));
+        pendingRestart = true;
+      } finally {
+        migrating = false;
+      }
+    });
     handle('migration-state', () => directories.progress);
     let migrationCancelled = false;
     handle('cancel-migration', () => {
@@ -1903,9 +1947,8 @@ async function boot() {
     handle('migrate-directory', async (value) => {
       await startupBackupCleanup;
       if (migrating || pendingRestart) throw new Error('已有迁移或待重启切换');
-      if (imageJobs.busy() || dockerManagement.busy()) throw new Error('镜像或容器任务正在执行，请等待完成后再迁移数据目录');
-      if (onlineLogs.isExporting()) throw new Error('线上日志正在下载，请完成或取消后再迁移数据目录');
-      if (updater?.isBusy()) throw new Error('正在检查或下载更新，请完成或取消后再迁移数据目录');
+      const blocked = directoryGuard();
+      if (blocked) throw new Error(blocked);
       migrating = true;
       migrationCancelled = false;
       try {
@@ -1937,16 +1980,7 @@ async function boot() {
         if (storage.artifacts.isBusy()) throw new Error('正在清理文件，请稍后迁移');
         return await directories.migrate(
           destination,
-          () =>
-            storage.hasUnreadableTasks()
-              ? '有任务元数据无法读取，请先检查数据库备份'
-              : controller.active()
-                ? '任务执行或取消中，不能迁移'
-                : storage.unfinished().length
-                  ? '存在未处理的中断任务，不能迁移'
-                  : storage.recovery
-                    ? '请先处理损坏配置恢复'
-                    : undefined,
+          directoryGuard,
           () => storage.pause(),
           () => storage.resume(),
           (progress) => emit({ kind: 'migration', progress }),

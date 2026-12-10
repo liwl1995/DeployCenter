@@ -1,5 +1,4 @@
-import fs from 'node:fs';
-import fsp from 'node:fs/promises';
+import type { Stats } from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import Sqlite from 'better-sqlite3';
@@ -8,6 +7,9 @@ import { plainPath } from './managed-path';
 import { transferTree } from './data-paths';
 import { MigrationReporter } from './migration-progress';
 import { databaseVersion } from './storage';
+import { diskFs as fs } from './disk-fs';
+import { validDatabase } from '../src/model';
+const fsp = fs.promises;
 
 /** 新迁移入口接受上级目录；既有位置指针和恢复日志继续使用原绝对路径。 */
 export function migrationDestination(parent: string) {
@@ -25,6 +27,9 @@ const pointerSchema = z.object({
   previous: z.string().optional(),
   migrationId: z.string().optional(),
   previousKept: z.boolean().optional(),
+  pendingSwitch: z.object({ path: z.string(), proof: z.string().regex(/^[a-f0-9]{64}$/) }).optional(),
+  switchedFrom: z.string().optional(),
+  switchNotice: z.boolean().optional(),
 });
 const journalSchema = z.object({
   id: z.string().uuid(),
@@ -46,7 +51,7 @@ type Pointer = z.infer<typeof pointerSchema>;
 type Journal = z.infer<typeof journalSchema>;
 type Entry = { relative: string; size: number; hash?: string };
 export type { MigrationProgress, DirectoryInfo, DirectoryCheck } from '../src/features';
-import type { MigrationProgress, DirectoryInfo, DirectoryCheck } from '../src/features';
+import type { MigrationProgress, DirectoryInfo, DirectoryCheck, ExistingDirectoryCheck } from '../src/features';
 
 function atomic(file: string, value: unknown) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -214,8 +219,9 @@ export class DataDirectory {
       { mode: 0o600 },
     );
   }
-  async locate(): Promise<{ directory: string; notice?: string }> {
+  async locate(): Promise<{ directory: string; notice?: string; activated?: boolean }> {
     let notice = '';
+    let activated = false;
     if (fs.existsSync(this.pointerFile)) {
       try {
         this.pointer = pointerSchema.parse(JSON.parse(fs.readFileSync(this.pointerFile, 'utf8')));
@@ -280,6 +286,7 @@ export class DataDirectory {
           migrationId: journal.id,
         });
         atomic(this.journalFile, { ...journal, stage: 'active' });
+        activated = true;
         notice += '已切换到校验通过的新目录，旧目录保留在 ' + previous + '。';
       } catch (error) {
         throw new Error(
@@ -299,7 +306,11 @@ export class DataDirectory {
         );
       checkDatabase(path.join(directory, 'deploy-center.sqlite'));
     }
-    return { directory, notice: notice || undefined };
+    if (this.pointer.switchNotice) {
+      this.savePointer({ ...this.pointer, switchNotice: undefined });
+      activated = true;
+    }
+    return { directory, notice: notice || undefined, activated };
   }
   /** 启动恢复必须由原生对话框明确选择；默认目录为空时也不会隐式覆盖其他目录。 */
   selectExisting(directory: string, allowNewDefault = false) {
@@ -325,6 +336,8 @@ export class DataDirectory {
         ? this.journal()?.manifest?.reduce((n, e) => n + e.size, 0)
         : undefined,
       pending: this.pointer.pending,
+      pendingSwitch: this.pointer.pendingSwitch?.path,
+      switchedFrom: this.pointer.switchedFrom,
       previousKept: this.pointer.previousKept,
     };
   }
@@ -355,7 +368,8 @@ export class DataDirectory {
     let target = path.resolve(raw || '.'),
       available = 0,
       empty = false,
-      writable = false;
+      writable = false,
+      hasExistingDatabase = false;
     const info = await this.info();
     const required = Math.ceil(info.bytes * 1.1) + 16 * 1024 * 1024;
     try {
@@ -365,6 +379,7 @@ export class DataDirectory {
         if (!(await fsp.stat(target)).isDirectory()) throw new Error('所选路径不是目录');
         empty = (await fsp.readdir(target)).length === 0;
         if (!empty) errors.push('目标目录非空，禁止覆盖或合并。');
+        hasExistingDatabase = !empty && fs.existsSync(path.join(target, 'deploy-center.sqlite'));
       } else {
         empty = true;
         while (!fs.existsSync(parent)) parent = path.dirname(parent);
@@ -389,7 +404,90 @@ export class DataDirectory {
       required,
       empty,
       writable,
+      hasExistingDatabase,
     };
+  }
+  private existingPointer(target: string) {
+    const control = plainPath(path.join(target, 'Control'));
+    const pointer = plainPath(path.join(control, 'data-location.json'));
+    const journal = plainPath(path.join(control, 'migration.json'));
+    const location = fs.existsSync(pointer)
+      ? pointerSchema.parse(JSON.parse(fs.readFileSync(pointer, 'utf8'))) : undefined;
+    const record = fs.existsSync(journal)
+      ? journalSchema.parse(JSON.parse(fs.readFileSync(journal, 'utf8'))) : undefined;
+    if (location?.pending || location?.pendingSwitch || record && ['copying', 'verifying', 'pending'].includes(record.stage))
+      throw new Error('目标目录有未完成的数据迁移或切换，请先处理。');
+    const needsRehome = location ? path.relative(target, location.active) !== '' : !!record;
+    return { location, needsRehome };
+  }
+  async inspectExisting(raw: string, requireWriteLock = false): Promise<ExistingDirectoryCheck> {
+    const target = await this.safeTarget(raw);
+    const { needsRehome } = this.existingPointer(target);
+    const file = plainPath(path.join(target, 'deploy-center.sqlite'));
+    if (!fs.existsSync(file) || !fs.lstatSync(file).isFile()) throw new Error('未找到 deploy-center.sqlite。');
+    const wal = plainPath(file + '-wal');
+    plainPath(file + '-shm');
+    const fingerprint = async () => {
+      const databaseHash = await digest(file);
+      const walHash = fs.existsSync(wal) && fs.statSync(wal).size > 0 ? await digest(wal) : '';
+      return createHash('sha256').update(databaseHash + walHash).digest('hex');
+    };
+    const sql = new Sqlite(file, { readonly: !requireWriteLock, fileMustExist: true, timeout: 1000 });
+    try {
+      if (requireWriteLock) sql.exec('BEGIN IMMEDIATE');
+      const proof = await fingerprint();
+      if (sql.pragma('quick_check', { simple: true }) !== 'ok') throw new Error('数据库完整性检查未通过。');
+      const version = Number(sql.pragma('user_version', { simple: true }));
+      if (version > databaseVersion) throw new Error('目标数据库由较新版本创建，请先升级应用。');
+      const row = sql.prepare('SELECT json FROM config WHERE id=1').get() as {json: string} | undefined;
+      if (!row) throw new Error('目标数据库缺少部署中心配置。');
+      sql.prepare('SELECT id, json, updated, active FROM tasks LIMIT 1').get();
+      sql.prepare('SELECT id, encrypted FROM secrets LIMIT 1').get();
+      const config = JSON.parse(row.json);
+      if (!validDatabase(config)) throw new Error('目标数据库的部署中心配置无效。');
+      if (proof !== await fingerprint()) throw new Error('目标数据库正在变化，请关闭占用它的程序后重试。');
+      const count = (value: unknown) => Array.isArray(value) ? value.length : 0;
+      return {
+        path: target, proof, databaseVersion: version,
+        services: count(config.services), targets: count(config.targets), servers: count(config.servers),
+        history: count(config.history),
+        warnings: [
+          ...(version < databaseVersion ? ['首次启用会先备份并升级目标数据库。'] : []),
+          ...(needsRehome ? ['该目录的位置记录来自其他路径。历史 JAR 文件可能需要重新选择。'] : []),
+        ],
+      };
+    } finally {
+      if (sql.inTransaction) sql.exec('ROLLBACK');
+      sql.close();
+    }
+  }
+  async stageSwitch(raw: string, proof: string) {
+    if (this.controller || this.cleaningPrevious || this.pointer.pending || this.pointer.pendingSwitch)
+      throw new Error('已有迁移、切换或旧副本清理。');
+    const target = await this.inspectExisting(raw, true);
+    if (target.proof !== proof) throw new Error('目标数据已变化，请重新检查目录。');
+    this.savePointer({ ...this.pointer, pendingSwitch: { path: target.path, proof } });
+  }
+  async activateSwitch(recover: (target: string) => void, commit: (target: string) => void) {
+    const pending = this.pointer.pendingSwitch;
+    if (!pending) return;
+    const source = this.pointer.active;
+    // 失败或启动中断时保留原定位，避免下次启动反复套用同一请求。
+    this.savePointer({ ...this.pointer, pendingSwitch: undefined });
+    const checked = await this.inspectExisting(pending.path, true);
+    if (checked.proof !== pending.proof) throw new Error('目标数据已变化，未启用该目录。');
+    const { location, needsRehome } = this.existingPointer(checked.path);
+    if (needsRehome) recover(checked.path);
+    const target = new DataDirectory(path.join(checked.path, 'Control'), this.defaultDir, [], true, checked.path);
+    const targetPointer = !needsRehome && location ? location : target.pointer;
+    target.savePointer({ ...targetPointer, switchedFrom: source, switchNotice: true });
+    try {
+      commit(checked.path);
+    } catch (error) {
+      target.savePointer(targetPointer);
+      throw error;
+    }
+    return checked.path;
   }
   state() {
     return { ...this.pointer };
@@ -408,7 +506,7 @@ export class DataDirectory {
     resume: () => void,
     emit: (value: MigrationProgress) => void,
   ) {
-    if (this.controller || this.pointer.pending || this.cleaningPrevious)
+    if (this.controller || this.pointer.pending || this.pointer.pendingSwitch || this.cleaningPrevious)
       throw new Error('已有迁移、待重启切换或旧副本清理');
     const blocked = guard();
     if (blocked) throw new Error(blocked);
@@ -642,6 +740,7 @@ export class DataDirectory {
       journal = this.journal();
     if (
       !previous ||
+      (this.pointer.switchedFrom && !path.relative(previous, this.pointer.switchedFrom)) ||
       confirmedPath !== previous ||
       !journal ||
       journal.stage !== 'active' ||
@@ -673,7 +772,7 @@ export class DataDirectory {
     if (entries.some((e) => !allowed.has(e.relative)))
       throw new Error('旧目录出现新增文件，请保留并人工检查');
     const present = new Set(entries.map((entry) => entry.relative));
-    const files: { path: string; stat: fs.Stats }[] = [];
+    const files: { path: string; stat: Stats }[] = [];
     for (const entry of journal.manifest) {
       if (!present.has(entry.relative)) continue;
       const file = path.resolve(old, entry.relative);

@@ -263,7 +263,7 @@ export function Modal({
   onClose: () => void;
   wide?: boolean;
   closeDisabled?: boolean;
-  size?: 'picker' | 'form' | 'detail';
+  size?: 'picker' | 'form' | 'detail' | 'directory';
 }) {
   const id = useId();
   const ref = useRef<HTMLDivElement>(null);

@@ -1,4 +1,4 @@
-import fs from 'node:fs';
+import { diskFs as fs } from './disk-fs';
 import path from 'node:path';
 
 /** 只接受数据目录中约定的普通文件；逐层拒绝链接，不能只检查最终 realpath。 */

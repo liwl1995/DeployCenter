@@ -20,6 +20,8 @@ export type DirectoryInfo = {
   previous?: string;
   previousBytes?: number;
   pending?: string;
+  pendingSwitch?: string;
+  switchedFrom?: string;
   notice?: string;
   previousKept?: boolean;
 };
@@ -31,6 +33,17 @@ export type DirectoryCheck = {
   required: number;
   empty: boolean;
   writable: boolean;
+  hasExistingDatabase?: boolean;
+};
+export type ExistingDirectoryCheck = {
+  path: string;
+  proof: string;
+  databaseVersion: number;
+  services: number;
+  targets: number;
+  servers: number;
+  history: number;
+  warnings: string[];
 };
 export type LogContext = {
   time?: number;

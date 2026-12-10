@@ -1,9 +1,9 @@
-import fs from 'node:fs';
-import fsp from 'node:fs/promises';
+import { diskFs as fs } from './disk-fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { plainPath } from './managed-path';
+const fsp = fs.promises;
 
 /** 所有应用写入位置仅从当前数据目录派生，系统用户目录只用于兼容读取旧版本。 */
 export function dataPaths(directory: string) {

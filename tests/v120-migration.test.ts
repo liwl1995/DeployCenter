@@ -9,6 +9,7 @@ import { DataDirectory } from '../electron/data-directory';
 import { Storage } from '../electron/storage';
 import { seed } from '../src/model';
 import { createTask } from '../src/engine';
+import { emptyDatabase } from '../src/defaults';
 const roots: string[] = [];
 const stores: Storage[] = [];
 const crypto = {
@@ -37,6 +38,57 @@ async function fixture() {
   manager.markOwned(source);
   return { root, source, target, settings, store, manager };
 }
+it('切换已有数据时保留两套数据库，并在启用后只显示返回入口', async () => {
+  const f = await fixture();
+  const source = new DataDirectory(path.join(f.source, 'Control'), f.source, [], true);
+  const targetStore = new Storage(f.target, crypto);
+  try { targetStore.saveConfig(emptyDatabase()); } finally { targetStore.close(); }
+  const currentFile = path.join(f.source, 'deploy-center.sqlite');
+  const currentBefore = await fs.readFile(currentFile);
+  const targetFile = path.join(f.target, 'deploy-center.sqlite');
+  const targetBefore = await fs.readFile(targetFile);
+  const checked = await source.inspectExisting(f.target);
+  expect(checked.services).toBe(0);
+  await source.stageSwitch(checked.path, checked.proof);
+  expect((await source.info(false)).pendingSwitch).toBe(f.target);
+  const resumed = new DataDirectory(path.join(f.source, 'Control'), f.source, [], true);
+  expect((await resumed.locate()).directory).toBe(f.source);
+  let active = f.source;
+  expect(await resumed.activateSwitch(() => { throw new Error('不应重建目标定位'); }, (next) => { active = next; })).toBe(f.target);
+  expect(active).toBe(f.target);
+  expect(await fs.readFile(currentFile)).toEqual(currentBefore);
+  expect(await fs.readFile(targetFile)).toEqual(targetBefore);
+  const next = new DataDirectory(path.join(f.target, 'Control'), f.target, [], true);
+  expect(await next.locate()).toMatchObject({ directory: f.target, activated: true });
+  expect((await next.locate()).activated).toBe(false);
+  expect(await next.info(false)).toMatchObject({ switchedFrom: f.source, previous: undefined });
+  await expect(next.removePrevious(f.source)).rejects.toThrow('旧目录确认或迁移记录不匹配');
+});
+
+it('切换遇到目标数据库写锁或重启前内容变化时，原目录保持可用', async () => {
+  const f = await fixture();
+  const source = new DataDirectory(path.join(f.source, 'Control'), f.source, [], true);
+  const target = new Storage(f.target, crypto);
+  target.saveConfig(seed());
+  target.close();
+  const checked = await source.inspectExisting(f.target);
+  const writer = new Sqlite(path.join(f.target, 'deploy-center.sqlite'));
+  try {
+    writer.exec('BEGIN IMMEDIATE');
+    await expect(source.stageSwitch(f.target, checked.proof)).rejects.toThrow(/locked|busy/i);
+    writer.exec('ROLLBACK');
+  } finally {
+    writer.close();
+  }
+  await source.stageSwitch(f.target, (await source.inspectExisting(f.target)).proof);
+  const changed = new Storage(f.target, crypto);
+  try { changed.saveConfig(emptyDatabase()); } finally { changed.close(); }
+  const resumed = new DataDirectory(path.join(f.source, 'Control'), f.source, [], true);
+  await resumed.locate();
+  await expect(resumed.activateSwitch(() => {}, () => { throw new Error('不应提交'); })).rejects.toThrow('目标数据已变化');
+  expect(await resumed.info(false)).toMatchObject({ path:f.source, pendingSwitch:undefined });
+  expect(await fs.stat(path.join(f.source,'deploy-center.sqlite'))).toBeDefined();
+});
 describe('1.2.0 数据目录迁移（隔离真实文件与 SQLite）', () => {
   it('先复制验证，重启后切换；凭据、日志、历史和本地快照路径可用，原目录保留', async () => {
     const f = await fixture();

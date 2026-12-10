@@ -525,12 +525,13 @@ test('1.2.2 部署首屏可见主要内容，数据页三块不折叠，迁移�
   await page.getByRole('tab', { name: '数据与备份', exact: true }).click();
   for (const name of ['存储占用与清理', '数据位置', '保留规则'])
     await expect(page.getByRole('heading', { name, exact: true })).toHaveCount(1);
-  await expect(page.getByRole('tabpanel').locator('details')).toHaveCount(0);
+  await expect(page.getByRole('tabpanel').locator('details > summary')).toHaveText(['占用明细']);
   await expect(page.getByLabel('选择上级目录')).toHaveCount(0);
   await expect(
     page.getByRole('tabpanel').getByRole('button', { name: '使用说明', exact: true }),
   ).toHaveCount(0);
   await page.getByRole('button', { name: '更换数据目录', exact: true }).click();
+  await page.getByRole('button', { name: '下一步', exact: true }).click();
   await page.getByLabel('选择上级目录').fill(path.join(dir, '迁移父目录'));
   await expect(page.getByTestId('migration-final-path')).toHaveText(
     path.join(dir, '迁移父目录', 'DeployCenter'),
@@ -544,7 +545,7 @@ test('1.2.2 部署首屏可见主要内容，数据页三块不折叠，迁移�
   expect(cancel!.y + cancel!.height).toBeLessThan(await page.evaluate(() => innerHeight));
   await page.screenshot({ path: path.resolve('.test-data', 'v122-迁移向导.png') });
   // 此处只注入进度展示夹具，不发起迁移；实际文件复制和恢复由迁移用例覆盖。
-  await app.evaluate(({ BrowserWindow }) =>
+  await app.evaluate(({ BrowserWindow }, destination) =>
     BrowserWindow.getAllWindows()[0].webContents.send('deploy:event', {
       kind: 'migration',
       progress: {
@@ -554,13 +555,15 @@ test('1.2.2 部署首屏可见主要内容，数据页三块不折叠，迁移�
         files: 120,
         totalFiles: 200,
         message: '进度展示夹具：正在复制',
+        target: destination,
         currentFile: '日志/进度展示夹具-用于检查长文件名和窄窗口下的取消操作.log',
         bytesPerSecond: 10 * 1024 * 1024,
         remainingSeconds: 4,
       },
     }),
+    path.join(dir, '迁移父目录', 'DeployCenter'),
   );
-  const stop = modal.getByRole('button', { name: '取消迁移，保留原目录', exact: true });
+  const stop = modal.getByRole('button', { name: '取消迁移', exact: true });
   await expect(stop).toBeVisible();
   await modal.locator('.modal-content').evaluate((el) => {
     el.scrollTop = 0;
@@ -569,6 +572,6 @@ test('1.2.2 部署首屏可见主要内容，数据页三块不折叠，迁移�
     modalBox = await modal.boundingBox();
   expect(stopBox!.y).toBeGreaterThan(modalBox!.y);
   expect(stopBox!.y + stopBox!.height).toBeLessThan(modalBox!.y + modalBox!.height);
-  await expect(modal.getByText(/预计剩余：4 秒/)).toBeVisible();
+  await expect(modal.getByText(/预计剩余 4 秒/)).toBeVisible();
   await page.screenshot({ path: path.resolve('.test-data', 'v122-迁移进度展示.png') });
 });

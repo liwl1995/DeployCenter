@@ -132,24 +132,29 @@ test('存储清理只预览并移除已完成的升级备份', async () => {
 });
 test('1.2.0 从设置迁移全部数据，重启激活且默认保留旧目录', async () => {
   let page = await app.firstWindow();
+  const archiveRelative = path.join('installer-backups', 'retained', 'app.asar');
+  const archive = await fs.readFile(path.resolve('node_modules/electron/dist/resources/default_app.asar'));
+  await fs.mkdir(path.dirname(path.join(source, archiveRelative)), { recursive: true });
+  await fs.writeFile(path.join(source, archiveRelative), archive);
   const dark = Number(process.env.DEPLOY_CENTER_TEST_SCALE || 1) > 1;
   await page.getByRole('tab', { name: '通用', exact: true }).click();
   await page.getByRole('group', { name: '界面主题' }).getByRole('button', { name: dark ? '深色' : '浅色' }).click();
   await expect(page.locator('html')).toHaveAttribute('data-theme', dark ? 'dark' : 'light');
   await page.getByRole('tab', { name: '数据与备份', exact: true }).click();
   await page.getByRole('button', { name: '更换数据目录' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: '下一步', exact: true }).click();
   await page.getByLabel('选择上级目录', { exact: true }).fill(target);
   await expect(page.getByTestId('migration-final-path')).toHaveText(
     path.join(target, 'DeployCenter'),
   );
-  await page.getByRole('button', { name: '检查并准备迁移' }).click();
+  await page.getByRole('button', { name: '检查目录' }).click();
   await expect(page.getByText('目录检查通过', { exact: true })).toBeVisible();
-  await expect(page.getByRole('dialog')).toContainText('原目录默认保留');
   await page.getByRole('button', { name: '开始迁移', exact: true }).click();
-  await expect(page.getByRole('button', { name: '重启并使用新目录' })).toBeVisible();
+  await expect(page.getByRole('dialog').getByRole('button', { name: '重启并复核' })).toBeVisible();
   await app.close();
   app = await launch();
   page = await app.firstWindow();
+  await expect(page.getByRole('region', { name: '服务工作台', exact: true })).toBeVisible({ timeout: 15000 });
   await expect(page.locator('html')).toHaveAttribute('data-theme', dark ? 'dark' : 'light');
   await expect
     .poll(async () => (await page.evaluate(() => window.deployCenter!.load())).dataDir)
@@ -168,6 +173,7 @@ test('1.2.0 从设置迁移全部数据，重启激活且默认保留旧目录',
     '空间管理验收',
   );
   expect((await fs.stat(path.join(source, 'deploy-center.sqlite'))).isFile()).toBe(true);
+  expect(await fs.readFile(path.join(target, 'DeployCenter', archiveRelative))).toEqual(archive);
   await page.getByRole('button', { name: '设置', exact: true }).click();
   await page.getByRole('tab', { name: '数据与备份', exact: true }).click();
   await expect(page.getByText('原数据副本仍保留', { exact: true })).toBeVisible();
@@ -182,13 +188,13 @@ test('1.2.0 从设置迁移全部数据，重启激活且默认保留旧目录',
   const retained = path.join(source, 'Control', 'operator-note.txt');
   await fs.mkdir(path.dirname(retained), { recursive: true });
   await fs.writeFile(retained, '迁移后新增的操作备注');
-  const openCleanup = page.getByRole('button', { name: '查看旧目录清理确认' });
+  const openCleanup = page.getByRole('button', { name: '查看清理范围' });
   await expect(openCleanup).toBeEnabled();
   await openCleanup.press('Enter');
   const cleanup = page.getByRole('dialog', { name: '确认删除旧数据副本' });
   const confirm = cleanup.getByRole('button', { name: '删除已核对的旧副本' });
   await expect(confirm).toBeDisabled();
-  await expect(cleanup).toContainText('未核对的控制记录');
+  await expect(cleanup).toContainText('其余文件会留在原目录');
   await cleanup.getByRole('textbox', { name: '输入完整旧目录路径确认' }).fill(source);
   await expect(confirm).toBeEnabled();
   await confirm.press('Enter');
@@ -196,7 +202,47 @@ test('1.2.0 从设置迁移全部数据，重启激活且默认保留旧目录',
   await expect(page.getByRole('textbox', { name: '当前目录' })).toBeFocused();
   expect(await fs.readFile(retained, 'utf8')).toBe('迁移后新增的操作备注');
   await expect(fs.access(path.join(source, 'deploy-center.sqlite'))).rejects.toMatchObject({ code: 'ENOENT' });
+  await expect(fs.access(path.join(source, archiveRelative))).rejects.toMatchObject({ code: 'ENOENT' });
   expect((await page.evaluate(() => window.deployCenter!.load())).dataDir).toBe(path.join(target, 'DeployCenter'));
+});
+test('切换已有数据在重启时拒绝变化的目标', async () => {
+  const writeTarget = (name: string) => {
+    const fixture = new Storage(target, {
+      encrypt: async () => { throw new Error('夹具不保存凭据'); },
+      decrypt: async () => { throw new Error('夹具不读取凭据'); },
+    });
+    try {
+      const db = emptyDatabase();
+      db.services = [{ ...newService(), name }];
+      fixture.saveConfig(db);
+    } finally {
+      fixture.close();
+    }
+  };
+  writeTarget('已有服务');
+  let page = await app.firstWindow();
+  await page.getByRole('button', { name: '更换数据目录' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('radio', { name: /使用已有数据目录/ }).check();
+  await dialog.getByRole('button', { name: '下一步' }).click();
+  await dialog.getByRole('textbox', { name: '选择已有数据目录' }).fill(target);
+  await dialog.getByRole('button', { name: '检查目录' }).click();
+  await expect(dialog.getByText('已识别数据目录，数据库检查通过')).toBeVisible();
+  await dialog.getByRole('button', { name: '下一步' }).click();
+  await expect(dialog.getByRole('table')).toBeVisible();
+  await dialog.getByRole('button', { name: '确认切换' }).click();
+  await expect(dialog.getByText('已确认切换，等待重启')).toBeVisible();
+  await dialog.getByRole('button', { name: '稍后重启' }).click();
+  expect(await page.evaluate(() => window.deployCenter!.directoryInfo(false)))
+    .toMatchObject({ path: source, pendingSwitch: target });
+  await app.close();
+  writeTarget('重启前变更的服务');
+  app = await launch();
+  page = await app.firstWindow();
+  await expect(page.getByText('数据目录切换失败', { exact: true })).toBeVisible();
+  const loaded = await page.evaluate(() => window.deployCenter!.load());
+  expect(loaded.dataDir).toBe(source);
+  expect(loaded.database.services.map((service) => service.name)).toEqual(['空间管理验收']);
 });
 test('迁移后实际解密Windows保存凭据并认证回环SSH；导出不含凭据', async () => {
   const { private: key } = ssh2.utils.generateKeyPairSync('ed25519'),
