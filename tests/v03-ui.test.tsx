@@ -146,13 +146,14 @@ describe('v0.3 组件回归', () => {
     });
     const saved = () => JSON.parse(localStorage.getItem('deploy-center-v2')!);
     expect(saved().history).toHaveLength(2);
-    await user.click(screen.getByRole('button', { name: '预览历史保留变更' }));
+    const previewButton = screen.getByRole('button', { name: '预览并应用' });
+    await user.click(previewButton);
     const preview = screen.getByRole('dialog', { name: '确认应用历史保留规则' });
     expect(within(preview).getByText(/预计移除 1 条目标记录/)).toBeTruthy();
     await user.click(within(preview).getByRole('button', { name: '返回' }));
-    expect(document.activeElement).toBe(limit);
+    expect(document.activeElement).toBe(previewButton);
     expect(saved().history).toHaveLength(2);
-    await user.click(screen.getByRole('button', { name: '预览历史保留变更' }));
+    await user.click(previewButton);
     await user.click(screen.getByRole('button', { name: '应用历史保留规则' }));
     const db = saved();
     expect(db.history).toHaveLength(1);

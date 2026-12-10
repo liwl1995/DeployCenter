@@ -74,6 +74,7 @@ export function SettingsWorkspace({
   const [lockMinutesDraft, setLockMinutesDraft] = useState<string>();
   const [visited, setVisited] = useState(() => new Set<SettingsSection>([section]));
   const [dataUsage, setDataUsage] = useState<DataUsage | null>(null);
+  const [retentionRevision, setRetentionRevision] = useState(0);
   useEffect(() => {
     if (!desktop) return;
     let current = true;
@@ -133,7 +134,8 @@ export function SettingsWorkspace({
     }
   }
   const historyFields = (
-    <HistoryRetention api={desktop} db={db} disabled={busy} onApplyLocal={(policy) => {
+    <HistoryRetention api={desktop} db={db} disabled={busy}
+      onApplied={() => setRetentionRevision((revision) => revision + 1)} onApplyLocal={(policy) => {
       const cutoff = policy.historyDays ? Date.now() - policy.historyDays * 86400000 : -Infinity;
       setDb((old) => pruneHistory({
         ...old,
@@ -144,7 +146,7 @@ export function SettingsWorkspace({
   );
   const configurationBackup = (
     <SettingsGroup title="配置备份">
-      <div className="settings-row settings-action-row">
+      <div className="settings-row settings-action-row configuration-backup-row">
         <p className="muted">导出服务、服务器和目标配置，认证口令和本机偏好单独保存。</p>
         <div className="row wrap">
           <Button variant="neutral" size="compact" onClick={onExport}><Download size={16} />导出配置</Button>
@@ -333,6 +335,7 @@ export function SettingsWorkspace({
         <div className="settings-sections">
           <DataSettings
             section="usage"
+            retentionRevision={retentionRevision}
             api={desktop}
             policy={db.settings.artifactPolicy}
             onUsage={setDataUsage}
@@ -353,21 +356,24 @@ export function SettingsWorkspace({
           />
           <DataSettings
             section="retention"
+            retentionRevision={retentionRevision}
+            disabled={busy}
             historyFields={historyFields}
             api={desktop}
             policy={db.settings.artifactPolicy}
-            onPolicy={(policy) =>
+            onPolicy={(policy) => {
               setDb((old) => ({
                 ...old,
                 settings: { ...old.settings, artifactPolicy: policy },
-              }))
-            }
+              }));
+              setRetentionRevision((revision) => revision + 1);
+            }}
           />
           {configurationBackup}
         </div>
       ) : (
         <div className="settings-sections">
-          <SettingsGroup title="保留规则" panelClassName="settings-panel-content">{historyFields}</SettingsGroup>
+          <SettingsGroup title="保留规则" panelClassName="settings-retention-panel">{historyFields}</SettingsGroup>
           {configurationBackup}
         </div>
       ),

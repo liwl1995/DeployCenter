@@ -18,7 +18,7 @@ import type { TaskSummary } from '../src/platform';
 import { summarizeTask, importedSummaries, unreadableTaskService, unreadableTaskNote, backupCleanupService } from '../src/history-model';
 import { emptyDatabase } from '../src/defaults';
 import { ArtifactStore, artifactPolicy } from './artifact-store';
-import type { HistoryRetentionPolicy, HistoryRetentionPreview, LogContext } from '../src/features';
+import type { ArtifactRetentionApplied, HistoryRetentionApplied, HistoryRetentionPolicy, HistoryRetentionPreview, LogContext, RetentionApplications } from '../src/features';
 import { plainPath } from './managed-path';
 import { parseTaskRecord } from './task-record';
 import { backupConnection, RemoteBackupCatalog } from './backup-catalog';
@@ -159,9 +159,33 @@ export class Storage {
         this.maintenanceWarnings.push('清理稍后重试：' + String(error));
       });
   }
-  applyArtifactPolicy(value: import('../src/model').ArtifactPolicy) {
-    this.state.settings.artifactPolicy = artifactPolicy(value);
-    this.writeState();
+  applyArtifactPolicy(value: import('../src/model').ArtifactPolicy, result?: ArtifactRetentionApplied) {
+    const original = this.state.settings.artifactPolicy;
+    try {
+      this.sql.transaction(() => {
+        this.state.settings.artifactPolicy = artifactPolicy(value);
+        this.writeState();
+        if (result) this.saveRetentionApplication('artifact', result);
+      })();
+    } catch (error) {
+      this.state.settings.artifactPolicy = original;
+      throw error;
+    }
+  }
+  retentionApplications(): RetentionApplications {
+    const read = this.sql.prepare('SELECT value FROM app_meta WHERE key=?');
+    const applications: RetentionApplications = {};
+    for (const key of ['history', 'artifact'] as const) {
+      const row = read.get('retention-' + key) as { value: string } | undefined;
+      if (!row) continue;
+      try { Object.assign(applications, { [key]: JSON.parse(row.value) }); }
+      catch { /* 旧应用结果损坏时仍显示当前策略。 */ }
+    }
+    return applications;
+  }
+  private saveRetentionApplication(kind: keyof RetentionApplications, value: HistoryRetentionApplied | ArtifactRetentionApplied) {
+    this.sql.prepare('INSERT INTO app_meta VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value')
+      .run('retention-' + kind, JSON.stringify(value));
   }
   database() {
     return structuredClone(this.state);
@@ -539,6 +563,11 @@ export class Storage {
     this.retentionPreview = { token, policy: { ...policy }, signature, expiresAt: Date.now() + 5 * 60_000 };
     return { token, records: selection.records.length, tasks: selection.tasks.length, logBytes };
   }
+  estimateHistoryRetention(policy: HistoryRetentionPolicy): Omit<HistoryRetentionPreview, 'token'> {
+    if (this.recovery) throw new Error('请先处理配置恢复');
+    const { selection, logBytes } = this.retentionPlan(policy);
+    return { records: selection.records.length, tasks: selection.tasks.length, logBytes };
+  }
   applyHistoryRetention(token: string, confirmed: boolean) {
     const plan = this.retentionPreview;
     if (this.recovery || !confirmed || plan?.token !== token || plan.expiresAt <= Date.now())
@@ -547,8 +576,11 @@ export class Storage {
     const { selection, files, signature } = this.retentionPlan(plan.policy);
     if (signature !== plan.signature)
       throw new Error('历史清理范围已变化，请重新预览');
-    this.applyRetention(selection, files);
+    const result = { appliedAt: Date.now(), policy: plan.policy, records: selection.records.length,
+      tasks: selection.tasks.length, logBytes: this.applyRetention(selection, files) };
+    this.saveRetentionApplication('history', result);
     this.scheduleMaintenance();
+    return result;
   }
   private applyRetention(
     selection = this.retentionSelection({
@@ -571,9 +603,11 @@ export class Storage {
       this.state = previous;
       throw error;
     }
-    for (const { file } of files) {
+    let removedBytes = 0;
+    for (const { file, bytes } of files) {
       try {
         fs.unlinkSync(plainPath(file));
+        removedBytes += bytes;
       } catch {
         /* 文件被占用时保留，不能让历史清理打断已完成任务。 */
       }
@@ -585,6 +619,7 @@ export class Storage {
         /* 保留仍包含未识别文件的目录。 */
       }
     }
+    return removedBytes;
   }
   task(id: string): Task | undefined {
     const row = this.sql.prepare('SELECT json FROM tasks WHERE id=?').get(id) as

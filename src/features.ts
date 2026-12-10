@@ -114,6 +114,18 @@ export type HistoryRetentionPreview = {
   tasks: number;
   logBytes: number;
 };
+export type HistoryRetentionApplied = Omit<HistoryRetentionPreview, 'token'> & {
+  appliedAt: number;
+  policy: HistoryRetentionPolicy;
+};
+export type ArtifactRetentionApplied = Pick<CleanupResult, 'files' | 'bytes'> & {
+  appliedAt: number;
+  policy: import('./model').ArtifactPolicy;
+};
+export type RetentionApplications = {
+  history?: HistoryRetentionApplied;
+  artifact?: ArtifactRetentionApplied;
+};
 export type CleanupPlan = {
   token: string;
   kind: CleanupKind;
@@ -151,6 +163,7 @@ export type CleanupResult = {
   directories?: number;
   warnings: string[];
   policy?: import('./model').ArtifactPolicy;
+  appliedAt?: number;
 };
 export type SnapshotAvailability = { path?: string; available: boolean; reason: string };
 

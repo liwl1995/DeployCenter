@@ -1893,21 +1893,37 @@ async function boot() {
       const result = await storage.artifacts.apply(key, approved);
       storageUsage.invalidate();
       legacyUsage.invalidate();
-      if (result.policy) storage.applyArtifactPolicy(result.policy);
+      if (result.policy) {
+        result.appliedAt = Date.now();
+        storage.applyArtifactPolicy(result.policy, { policy: result.policy, appliedAt: result.appliedAt,
+          files: result.files, bytes: result.bytes });
+      }
       emit({ kind: 'database', database: storage.database() });
       return result;
     });
+    const historyRetentionSchema = z.object({
+      historyLimit: z.number().int().min(1).max(10000),
+      historyDays: z.number().int().min(0).max(3650),
+    });
+    handle('retention-applications', () => storage.retentionApplications());
+    handle('estimate-history-retention', (value) => storage.estimateHistoryRetention(historyRetentionSchema.parse(value)));
+    handle('estimate-artifact-retention', (value) => {
+      const policy = z.object({ mode: z.enum(['success', 'count', 'size']),
+        maxCount: z.number().int().min(1).max(10000), maxGB: z.number().positive().max(1024),
+        failedDays: z.number().int().min(1).max(3650) }).parse(value);
+      const { files, bytes } = storage.artifacts.preview('policy', policy, false);
+      return { files, bytes };
+    });
     handle('preview-history-retention', (value) => {
       if (controller.active()) throw new Error('请等待当前任务结束后再预览清理');
-      return storage.previewHistoryRetention(z.object({
-        historyLimit: z.number().int().min(1).max(10000),
-        historyDays: z.number().int().min(0).max(3650),
-      }).parse(value));
+      return storage.previewHistoryRetention(historyRetentionSchema.parse(value));
     });
     handle('apply-history-retention', (value, confirmed) => {
       if (controller.active()) throw new Error('任务执行中不能清理');
-      storage.applyHistoryRetention(text(value, 100), z.boolean().parse(confirmed));
+      const result = storage.applyHistoryRetention(text(value, 100), z.boolean().parse(confirmed));
+      storageUsage.invalidate();
       emit({ kind: 'database', database: storage.database() });
+      return result;
     });
     handle('data-directory', (includeUsage) => directories.info(z.boolean().optional().parse(includeUsage)));
     handle('inspect-directory', (value) => directories.inspect(migrationDestination(text(value))));

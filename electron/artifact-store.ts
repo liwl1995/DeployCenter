@@ -305,7 +305,7 @@ export class ArtifactStore {
     }
     return { selected, protectedCount, warnings };
   }
-  preview(kind: CleanupKind, value?: ArtifactPolicy): CleanupPlan {
+  preview(kind: CleanupKind, value?: ArtifactPolicy, remember = true): CleanupPlan {
     const policy = artifactPolicy(value || this.policy());
     const temporary = kind === 'temporary' ? this.temporaryCandidates(false) : undefined;
     const result = temporary ?? this.calculate(kind, policy);
@@ -346,7 +346,7 @@ export class ArtifactStore {
     )
       result.warnings.push('有中断或活动任务的产物归属尚未确认，相关内容暂时全部保留。');
     const plan: CleanupPlan = {
-      token: randomUUID(),
+      token: remember ? randomUUID() : '',
       kind,
       bytes: 0,
       files: 0,
@@ -374,6 +374,7 @@ export class ArtifactStore {
     }
     if (objects.some((o) => !o.approved) && kind === 'policy')
       plan.warnings.push('旧版产物需先单独确认，未包含在自动清理范围中。');
+    if (!remember) return plan;
     this.plans.set(plan.token, {
       merges,
       public: plan,

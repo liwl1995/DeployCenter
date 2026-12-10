@@ -287,7 +287,10 @@ export interface DesktopAPI {
   ): Promise<CleanupPlan>;
   applyCleanup(token: string, confirmed: boolean): Promise<CleanupResult>;
   previewHistoryRetention(policy: import('./features').HistoryRetentionPolicy): Promise<import('./features').HistoryRetentionPreview>;
-  applyHistoryRetention(token: string, confirmed: boolean): Promise<void>;
+  estimateHistoryRetention(policy: import('./features').HistoryRetentionPolicy): Promise<Omit<import('./features').HistoryRetentionPreview, 'token'>>;
+  estimateArtifactRetention(policy: import('./model').ArtifactPolicy): Promise<import('./features').CleanupEstimate>;
+  retentionApplications(): Promise<import('./features').RetentionApplications>;
+  applyHistoryRetention(token: string, confirmed: boolean): Promise<import('./features').HistoryRetentionApplied>;
   snapshotAvailability(taskId: string): Promise<SnapshotAvailability>;
   directoryInfo(includeUsage?: boolean): Promise<DirectoryInfo>;
   inspectDirectory(path: string): Promise<DirectoryCheck>;

@@ -3914,12 +3914,68 @@ th {
 .update-status,
 .update-release,
 .update-cache-location,
-.about-actions,
-.retention-policy {
+.about-actions {
   margin-top: var(--space-3);
   padding-top: var(--space-3);
   border-top: 1px solid var(--line);
 }
+.settings-panel.settings-retention-panel {
+  background: transparent;
+  border: 0;
+  overflow: visible;
+}
+.retention-policy { display: grid; gap: var(--space-3); }
+.retention-card {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+  padding: var(--space-3) var(--space-4);
+  background: var(--settings-surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-panel);
+}
+.retention-card header h3 { margin-bottom: var(--space-1); }
+.retention-options { display: grid; gap: var(--space-1); }
+.retention-options > div {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+}
+.retention-options > div > label {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  cursor: pointer;
+}
+.retention-options > div:has(:checked) { background: var(--bg-subtle); border-color: var(--action-bg); }
+.retention-options small { display: block; }
+.retention-card > .field, .retention-options .field {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.retention-card > .field input, .retention-options .field input { width: 7em; }
+.retention-footer {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-3);
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--line);
+}
+.retention-footer > :first-child { flex: 1 1 240px; min-width: 0; }
+.retention-applied { margin-top: var(--space-1); }
+.retention-dirty { color: var(--action-text); white-space: nowrap; }
+.retention-dirty::before { content: '●'; font-size: .65em; margin-right: var(--space-1); vertical-align: middle; }
+.retention-footer button[aria-disabled='true'] { opacity: .55; cursor: default; }
+.settings-panel > .configuration-backup-row { padding-block: var(--space-3); }
 .update-status {
   display: flex;
   align-items: baseline;

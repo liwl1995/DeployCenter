@@ -272,7 +272,12 @@ describe('1.2.0 保留策略和安全清理', () => {
     store.appendLog(a.id, '日志二\n');
     expect(() => store.applyHistoryRetention(plan.token, true)).toThrow('范围已变化');
     const next = store.previewHistoryRetention({ historyLimit: 1, historyDays: 0 });
-    store.applyHistoryRetention(next.token, true);
+    const estimate = store.estimateHistoryRetention({ historyLimit: 100, historyDays: 0 });
+    expect(estimate.tasks).toBe(0);
+    expect(store.retentionApplications()).toEqual({});
+    const applied = store.applyHistoryRetention(next.token, true);
+    expect(applied.logBytes).toBe(Buffer.byteLength('日志一\n日志二\n'));
+    expect(store.retentionApplications().history).toEqual(applied);
     await store.settle();
     expect(store.task(a.id)).toBeUndefined();
     expect(fs.existsSync(log)).toBe(false);

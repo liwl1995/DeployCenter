@@ -1,32 +1,66 @@
-import { useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button } from './design/ui/button';
 import { storageSize } from './DataSettings';
-import type { HistoryRetentionPolicy, HistoryRetentionPreview } from './features';
+import type { HistoryRetentionApplied, HistoryRetentionPolicy, HistoryRetentionPreview } from './features';
 import type { Database } from './model';
 import type { DesktopAPI } from './platform';
 import { pruneHistory } from './records';
 import { Field, Modal } from './ui';
+import { RetentionFooter, retentionAppliedTime, useRetentionEstimate } from './retention-view';
+
+const ranges = [[0, '不按时间清理'], [30, '最近 30 天'], [90, '最近 90 天'],
+  [180, '最近 180 天'], [365, '最近 1 年']] as const;
+const rangeFor = (days: number) => ranges.some(([value]) => value === days) ? String(days) : 'custom';
 
 /** 编辑保留规则时只改草稿，避免自动保存把中间值当作清理指令。 */
-export function HistoryRetention({ api, db, disabled, onApplyLocal }: {
+export function HistoryRetention({ api, db, disabled, onApplyLocal, onApplied }: {
   api?: DesktopAPI;
   db: Database;
   disabled: boolean;
   onApplyLocal: (policy: HistoryRetentionPolicy) => void;
+  onApplied?: () => void;
 }) {
   const currentLimit = db.settings.historyLimit;
   const currentDays = db.settings.historyDays ?? 0;
   const [limit, setLimit] = useState(String(currentLimit));
   const [days, setDays] = useState(String(currentDays));
+  const [range, setRange] = useState(() => rangeFor(currentDays));
   const [plan, setPlan] = useState<HistoryRetentionPreview>();
+  const [applied, setApplied] = useState<HistoryRetentionApplied>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const limitInput = useRef<HTMLInputElement>(null);
-  const policy = { historyLimit: Number(limit), historyDays: Number(days) };
+  const previewButton = useRef<HTMLButtonElement>(null);
+  const effectiveDays = range === 'custom' ? days : range;
+  const policy = { historyLimit: Number(limit), historyDays: Number(effectiveDays) };
   const valid =
     /^[0-9]+$/.test(limit) && policy.historyLimit >= 1 && policy.historyLimit <= 10000 &&
-    /^[0-9]+$/.test(days) && policy.historyDays <= 3650;
-  const changed = policy.historyLimit !== currentLimit || policy.historyDays !== currentDays;
+    /^[0-9]+$/.test(effectiveDays) && policy.historyDays <= 3650 && (range !== 'custom' || policy.historyDays >= 1);
+  const changed = limit !== String(currentLimit) || effectiveDays !== String(currentDays);
+  const localEstimate = useCallback((draft: HistoryRetentionPolicy) => {
+    const cutoff = draft.historyDays ? Date.now() - draft.historyDays * 86400000 : -Infinity;
+    return { records: db.history.length - pruneHistory({ ...db,
+      settings: { ...db.settings, ...draft },
+      history: db.history.filter((entry) => Date.parse(entry.time) >= cutoff),
+    }).history.length, tasks: 0, logBytes: 0 };
+  }, [db]);
+  const readEstimate = useCallback(async () => {
+    const draft = { historyLimit: Number(limit), historyDays: Number(effectiveDays) };
+    return api?.estimateHistoryRetention?.(draft) ?? localEstimate(draft);
+  }, [api, limit, effectiveDays, localEstimate]);
+  const estimate = useRetentionEstimate(valid && !disabled ? readEstimate : undefined);
+  useEffect(() => {
+    let current = true;
+    void api?.retentionApplications?.().then((value) => {
+      if (current) setApplied((previous) => previous ?? value.history);
+    }).catch(() => {});
+    return () => { current = false; };
+  }, [api]);
+  const restore = () => {
+    setLimit(String(currentLimit));
+    setDays(String(currentDays));
+    setRange(rangeFor(currentDays));
+    setError('');
+  };
   const run = async (action: () => Promise<void>, closePreview = false) => {
     setBusy(true);
     setError('');
@@ -41,47 +75,54 @@ export function HistoryRetention({ api, db, disabled, onApplyLocal }: {
     }
   };
   return (
-    <div className="retention-history">
-      <h3>部署历史</h3>
+    <section className="retention-card">
+      <header><h3>部署历史</h3><p className="note">设置部署记录和本机完整日志的保留范围。</p></header>
       <form className="stack" onSubmit={(event) => {
         event.preventDefault();
         if (!valid || !changed || disabled || busy) return;
-        void run(async () => {
-          const cutoff = policy.historyDays ? Date.now() - policy.historyDays * 86400000 : -Infinity;
-          setPlan(api ? await api.previewHistoryRetention(policy) : {
-            token: '',
-            records: db.history.length - pruneHistory({
-              ...db,
-              settings: { ...db.settings, ...policy },
-              history: db.history.filter((entry) => Date.parse(entry.time) >= cutoff),
-            }).history.length,
-            tasks: 0,
-            logBytes: 0,
-          });
-        });
+        void run(async () => setPlan(api ? await api.previewHistoryRetention(policy) : { token: '', ...localEstimate(policy) }));
       }}>
         <div className="settings-fields">
           <Field label="历史保留条数" hint="按目标记录计数，范围为 1–10000。">
-            <input ref={limitInput} type="number" min="1" max="10000" required value={limit}
+            <input type="number" min="1" max="10000" required value={limit}
               readOnly={busy} onChange={(event) => setLimit(event.target.value)} />
           </Field>
-          <Field label="历史保留天数（0 为不按天清理）">
-            <input type="number" min="0" max="3650" required value={days}
-              readOnly={busy} onChange={(event) => setDays(event.target.value)} />
+          <Field label="保留时间">
+            <select value={range} disabled={busy} onChange={(event) => setRange(event.target.value)}>
+              {ranges.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+              <option value="custom">自定义</option>
+            </select>
           </Field>
+          {range === 'custom' && <Field label="自定义保留天数">
+            <input type="number" min="1" max="3650" required value={days}
+              readOnly={busy} onChange={(event) => setDays(event.target.value)} />
+          </Field>}
         </div>
-        <Button type="submit" variant="neutral" size="compact" disabled={!valid || !changed || disabled || busy}>
-          预览历史保留变更
-        </Button>
+        <RetentionFooter dirty={changed} estimate={!valid ? '请输入有效的保留条数和天数。'
+          : disabled ? '任务结束后可试算。' : estimate?.failed ? '暂时无法试算，请打开预览重试。'
+            : estimate?.value ? `预计移除 ${estimate.value.records} 条目标记录和 ${estimate.value.tasks} 个任务，释放约 ${storageSize(estimate.value.logBytes)} 日志空间。`
+              : '正在试算…'}
+          applied={applied && <>最近应用 {retentionAppliedTime(applied.appliedAt)} · {applied.policy.historyLimit} 条 · {applied.policy.historyDays ? `${applied.policy.historyDays} 天` : '不按时间清理'} · 已移除 {applied.records} 条记录，释放 {storageSize(applied.logBytes)} 日志空间</>}
+          actions={<>
+            {changed && <Button type="button" variant="link" size="compact" disabled={busy} onClick={restore}>还原</Button>}
+            <Button ref={previewButton} type="submit" variant={changed ? 'default' : 'neutral'} size="compact"
+              aria-disabled={!changed || !valid || disabled || busy}>
+              {changed ? '预览并应用' : '没有更改'}
+            </Button>
+          </>}
+        />
         {error && <p className="warning" role="alert">{error}</p>}
       </form>
       {plan && (
         <Modal title="确认应用历史保留规则" onClose={() => setPlan(undefined)} closeDisabled={busy}
-          returnFocus={limitInput.current ?? undefined}
+          returnFocus={previewButton.current ?? undefined}
           footer={<>
             <Button variant="neutral" onClick={() => setPlan(undefined)} disabled={busy}>返回</Button>
             <Button busy={busy} disabled={busy || disabled} onClick={() => void run(async () => {
-              if (api) await api.applyHistoryRetention(plan.token, true);
+              if (api) {
+                setApplied(await api.applyHistoryRetention(plan.token, true));
+                onApplied?.();
+              }
               else onApplyLocal(policy);
             }, true)}>应用历史保留规则</Button>
           </>}>
@@ -90,6 +131,6 @@ export function HistoryRetention({ api, db, disabled, onApplyLocal }: {
           <p>被移除的任务可能失去完整日志和本机产物重试入口。远程备份保持原样。</p>
         </Modal>
       )}
-    </div>
+    </section>
   );
 }

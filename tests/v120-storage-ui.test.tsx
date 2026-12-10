@@ -37,6 +37,7 @@ const api = () =>
   ({
     dataUsage: vi.fn().mockResolvedValue(usage),
     previewCleanup: vi.fn().mockResolvedValue(plan),
+    estimateArtifactRetention: vi.fn().mockResolvedValue({ bytes: 0, files: 0 }),
     applyCleanup: vi.fn().mockResolvedValue({ files: 1, bytes: 524288, warnings: [] }),
   }) as unknown as DesktopAPI;
 afterEach(cleanup);
@@ -99,18 +100,18 @@ it('策略选择不直接改配置；预览确认后才保存，保留天数可�
   vi.mocked(client.previewCleanup).mockResolvedValue({ ...plan, kind: 'policy', policy });
   vi.mocked(client.applyCleanup).mockResolvedValue({ bytes: 0, files: 0, warnings: [], policy });
   render(<DataSettings api={client} onPolicy={onPolicy} />);
-  const choices = within(screen.getByRole('group', { name: '产物保留方式' }));
-  await user.click(choices.getByRole('button', { name: '按总占用上限' }));
+  const choices = within(screen.getByRole('radiogroup', { name: '产物保留方式' }));
+  await user.click(choices.getByRole('radio', { name: /按总占用上限/ }));
   expect(screen.getByLabelText('产物占用上限（GB）')).toBeTruthy();
-  const keepCount = choices.getByRole('button', { name: '保留最近 N 个不同的 JAR' });
+  const keepCount = choices.getByRole('radio', { name: /保留最近的 JAR/ }) as HTMLInputElement;
   await user.click(keepCount);
-  expect(keepCount.getAttribute('aria-pressed')).toBe('true');
+  expect(keepCount.checked).toBe(true);
   await user.clear(screen.getByLabelText('保留不同 JAR 的数量'));
   await user.type(screen.getByLabelText('保留不同 JAR 的数量'), '3');
-  await user.clear(screen.getByLabelText('失败或取消任务产物保留天数'));
-  await user.type(screen.getByLabelText('失败或取消任务产物保留天数'), '10');
+  await user.clear(screen.getByLabelText('失败或取消任务的快照保留天数'));
+  await user.type(screen.getByLabelText('失败或取消任务的快照保留天数'), '10');
   expect(onPolicy).not.toHaveBeenCalled();
-  await user.click(screen.getByRole('button', { name: '预览并应用保留策略' }));
+  await user.click(screen.getByRole('button', { name: '预览并应用' }));
   expect(client.previewCleanup).toHaveBeenCalledWith('policy', policy);
   expect(onPolicy).not.toHaveBeenCalled();
   await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: '确认应用' }));
