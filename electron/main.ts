@@ -759,7 +759,12 @@ async function boot() {
     mainWindow.on('unmaximize', onWindowBoundsChange);
     const savePreferences = (value: unknown) => {
       const previous = preferences.preferences;
-      const next: DesktopPreferences = { ...previous, ...preferencesSchema.partial().parse(value) };
+      const changes = preferencesSchema.partial().parse(value);
+      const next: DesktopPreferences = { ...previous, ...changes };
+      if (Object.keys(changes).length === 1 && changes.lastWorkspacePage) {
+        if (next.lastWorkspacePage !== previous.lastWorkspacePage) preferences.save(next);
+        return next;
+      }
       if (next.launchAtLogin !== previous.launchAtLogin) {
         if (!installed || testing) throw new Error('开机启动仅在正式 Windows 安装版中可设置');
         app.setLoginItemSettings({ ...login, openAtLogin: next.launchAtLogin });
@@ -842,6 +847,7 @@ async function boot() {
       'resolve-workbench', 'apply-backups', 'reconcile-backup', 'takeover-lock',
       'operations-run', 'operations-settle', 'image-start-build', 'image-start-import',
       'import-config', 'preview-cleanup', 'apply-cleanup', 'preview-history-retention', 'apply-history-retention',
+      'clear-saved-credentials',
       'migrate-directory', 'switch-directory', 'restart', 'remove-old-data',
       'docker-restore-compose-registration',
     ]);
@@ -1374,11 +1380,12 @@ async function boot() {
     handle('docker-read', async (serverId, supplied, raw) => {
       const server = getServer(serverId);
       const secret = text(supplied, 8192);
+      const credentialUnchanged = storage.credentialSaveGuard(server.id);
       const result = await dockerManagement.read(storage.database(), server, secret, dockerReadSchema.parse(raw));
       if (result.kind !== 'list' || !secret || server.auth === 'alias' || server.credentialMode !== 'windows') return result;
       // 仅在凭据已通过连接验证且服务器身份未变时保存。
       await storage.saveCredential(server.id, secret, () => {
-        if (migrating || pendingRestart) return false;
+        if (migrating || pendingRestart || !credentialUnchanged()) return false;
         const current = storage.database().servers.find((entry) => entry.id === server.id);
         return !!current && current.credentialMode === 'windows' && sameServer(server, current);
       });
@@ -1501,7 +1508,15 @@ async function boot() {
       if (string) await storage.saveCredential(server.id, string);
       else storage.deleteCredential(server.id);
     });
-    handle('delete-credential', (value) => storage.deleteCredential(id(value)));
+    handle('delete-credential', (value) => { storage.deleteCredential(id(value)); });
+    handle('saved-credential-ids', () => storage.credentialIds());
+    handle('clear-saved-credentials', (value) => {
+      if (controller.active()) throw new Error('请等待当前部署任务结束后再清除凭据。');
+      const ids = [...new Set(z.array(z.unknown()).min(1).max(10000).parse(value).map(id))];
+      const result = storage.clearCredentials(ids);
+      publishSchedules();
+      return result;
+    });
     handle('trust', (value, accepted, confirmation) =>
       controller.trust.answer(
         text(value, 100),
@@ -1632,6 +1647,7 @@ async function boot() {
       if (controller.active()) throw new Error('部署期间请等待当前连接步骤结束后再测试其他服务器');
       const server = getServer(value),
         secret = supplied === undefined ? undefined : text(supplied, 8192);
+      const credentialUnchanged = storage.credentialSaveGuard(server.id);
       const credential =
         secret ||
         (server.credentialMode === 'windows' ? await storage.credential(server.id) : undefined);
@@ -1652,7 +1668,7 @@ async function boot() {
             'command -v bash >/dev/null || { printf "命令不可用：bash\\n" >&2; exit 127; }; printf "SSH 连接成功\\n"; uname -a; id',
           ));
         if (server.credentialMode === 'windows' && secret)
-          await storage.saveCredential(server.id, secret);
+          await storage.saveCredential(server.id, secret, credentialUnchanged);
         return output;
       } catch (error) {
         throw new Error(redactor.redact(String(error)));

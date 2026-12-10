@@ -67,6 +67,74 @@ test.afterEach(async () => {
   if (root && root.startsWith(path.resolve('.test-data') + path.sep))
     await fs.rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 150 });
 });
+test('启动页固定选择、恢复上次页面并在菜单隐藏时回退', async () => {
+  let page = await app.firstWindow();
+  const preferences = () => page.evaluate(() => window.deployCenter!.desktopPreferences());
+  const restart = async () => {
+    await app.close();
+    app = await launch();
+    page = await app.firstWindow();
+  };
+  await page.getByRole('tab', { name: '通用', exact: true }).click();
+  await page.getByRole('combobox', { name: '启动页' }).selectOption('schedules');
+  await expect.poll(async () => (await preferences()).startupPage).toBe('schedules');
+  await restart();
+  await expect(page.getByRole('heading', { name: '发布计划', level: 1 })).toBeVisible({ timeout: 15000 });
+  await page.getByRole('button', { name: '设置', exact: true }).click();
+  await page.getByRole('combobox', { name: '启动页' }).selectOption('last');
+  await expect.poll(async () => (await preferences()).startupPage).toBe('last');
+  await page.getByRole('button', { name: '返回应用', exact: true }).click();
+  await page.getByRole('button', { name: '服务器', exact: true }).click();
+  await expect.poll(async () => (await preferences()).lastWorkspacePage).toBe('servers');
+  await restart();
+  await expect(page.getByRole('heading', { name: '服务器', level: 1 })).toBeVisible({ timeout: 15000 });
+  await page.getByRole('button', { name: '发布计划', exact: true }).click();
+  await expect.poll(async () => (await preferences()).lastWorkspacePage).toBe('schedules');
+  await page.evaluate(() => window.deployCenter!.saveDesktopPreferences({ showReleaseSchedules: false }));
+  await restart();
+  await expect(page.getByRole('region', { name: '服务工作台', exact: true })).toBeVisible({ timeout: 15000 });
+});
+
+test('服务器页只列出已保存凭据，单项及全部清除跨重启生效', async () => {
+  let page = await app.firstWindow();
+  await page.evaluate(async () => {
+    const api = window.deployCenter!;
+    const { database } = await api.load();
+    database.servers = ['cred-a', 'cred-b', 'cred-empty'].map((id, index) => ({
+      id, name: ['验收密码', '验收私钥', '验收未保存'][index], host: '127.0.0.1', port: 2222 + index,
+      user: 'fixture', auth: index === 1 ? 'key' : 'password', credentialMode: 'windows',
+      alias: '', keyPath: '', note: '',
+    }));
+    await api.save(database);
+    await api.saveCredential('cred-a', 'fixture-a');
+    await api.saveCredential('cred-b', 'fixture-b');
+  });
+  await page.reload();
+  await expect(page.getByRole('region', { name: '服务工作台', exact: true })).toBeVisible({ timeout: 15000 });
+  await page.getByRole('button', { name: '服务器', exact: true }).click();
+  await page.getByRole('button', { name: '管理凭据', exact: true }).click();
+  let dialog = page.getByRole('dialog', { name: '管理已保存的凭据' });
+  await expect(dialog.getByText('验收密码', { exact: true })).toBeVisible();
+  await expect(dialog.getByText('验收未保存', { exact: true })).toHaveCount(0);
+  await expect(dialog.getByText(/fixture-[ab]/)).toHaveCount(0);
+  await dialog.getByRole('button', { name: '清除 验收密码 的凭据' }).click();
+  await expect(dialog.getByText(/清除「验收密码」/)).toBeVisible();
+  await dialog.getByRole('button', { name: '确认清除' }).click();
+  await expect(dialog.getByText('验收密码', { exact: true })).toHaveCount(0);
+  await expect(dialog.getByText('验收私钥', { exact: true })).toBeVisible();
+  await dialog.getByRole('button', { name: '全部清除' }).click();
+  await dialog.getByRole('button', { name: '确认清除' }).click();
+  await expect(dialog.getByText('暂无已保存的凭据。')).toBeVisible();
+  await app.close();
+  app = await launch();
+  page = await app.firstWindow();
+  await page.getByRole('button', { name: '服务器', exact: true }).click();
+  await page.getByRole('button', { name: '管理凭据', exact: true }).click();
+  dialog = page.getByRole('dialog', { name: '管理已保存的凭据' });
+  await expect(dialog.getByText('暂无已保存的凭据。')).toBeVisible();
+  expect(await page.evaluate(() => window.deployCenter!.savedCredentialIds())).toEqual([]);
+});
+
 test('保留规则分别应用并跨重启显示结果，最小窗口无横向溢出', async ({}, testInfo) => {
   let page = await app.firstWindow();
   await expect(page.getByRole('heading', { name: '存储占用与清理' })).toBeVisible();

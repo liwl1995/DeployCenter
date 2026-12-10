@@ -237,6 +237,8 @@ export interface DesktopAPI {
   trust(id: string, accepted: boolean, confirmation?: string): Promise<void>;
   saveCredential(serverId: string, value: string): Promise<void>;
   deleteCredential(serverId: string): Promise<void>;
+  savedCredentialIds(): Promise<string[]>;
+  clearSavedCredentials(serverIds: string[]): Promise<{ removed: number; remaining: string[] }>;
   exportConfig(): Promise<boolean>;
   importConfig(): Promise<Database | null>;
   readLogs(

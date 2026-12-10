@@ -41,6 +41,7 @@ export class Storage {
   readonly artifacts: ArtifactStore;
   readonly remoteBackups: RemoteBackupCatalog;
   private maintenance: Promise<void> = Promise.resolve();
+  private credentialRevisions = new Map<string, number>();
   private retentionPreview?: {
     token: string;
     policy: HistoryRetentionPolicy;
@@ -735,9 +736,15 @@ export class Storage {
   credentialIds(): string[] {
     return (this.sql.prepare('SELECT id FROM secrets').all() as { id: string }[]).map((x) => x.id);
   }
+  /** 清除前已经发出的连接或加密请求不能把旧口令写回。 */
+  credentialSaveGuard(id: string) {
+    const revision = this.credentialRevisions.get(id);
+    return () => revision === this.credentialRevisions.get(id);
+  }
   async saveCredential(id: string, value: string, isCurrent?: () => boolean) {
+    const remainsCurrent = this.credentialSaveGuard(id);
     const encrypted = await this.crypto.encrypt(value);
-    if (isCurrent && !isCurrent()) throw new Error('服务器配置已变化，请重新连接');
+    if (!remainsCurrent() || (isCurrent && !isCurrent())) throw new Error('服务器配置或已保存凭据已变化，请重新连接');
     this.sql
       .prepare(
         'INSERT INTO secrets VALUES (?,?) ON CONFLICT(id) DO UPDATE SET encrypted=excluded.encrypted',
@@ -755,7 +762,16 @@ export class Storage {
     return row ? createHash('sha256').update(row.encrypted).digest('hex') : '';
   }
   deleteCredential(id: string) {
-    this.sql.prepare('DELETE FROM secrets WHERE id=?').run(id);
+    this.removeCredentials([id]);
+  }
+  clearCredentials(ids: string[]) {
+    return { removed: this.removeCredentials(ids), remaining: this.credentialIds() };
+  }
+  private removeCredentials(ids: string[]) {
+    const remove = this.sql.prepare('DELETE FROM secrets WHERE id=?');
+    const removed = this.sql.transaction(() => ids.reduce((total, id) => total + remove.run(id).changes, 0))();
+    for (const id of ids) this.credentialRevisions.set(id, (this.credentialRevisions.get(id) ?? 0) + 1);
+    return removed;
   }
   logPath(taskId: string, targetId?: string) {
     if (!/^DC-[a-zA-Z0-9-]+$/.test(taskId) || (targetId && !/^[a-zA-Z0-9_-]+$/.test(targetId)))

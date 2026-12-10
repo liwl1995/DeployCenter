@@ -38,6 +38,18 @@ async function fixture() {
   manager.markOwned(source);
   return { root, source, target, settings, store, manager };
 }
+it('清除凭据会作废清除前发起的异步保存', async () => {
+  const { target } = await fixture();
+  let finishEncryption!: (value: Buffer) => void;
+  const storage = new Storage(target, { ...crypto, encrypt: () => new Promise((resolve) => { finishEncryption = resolve; }) });
+  stores.push(storage);
+  const pending = storage.saveCredential('s19', 'fixture-only');
+  const rejected = expect(pending).rejects.toThrow('已保存凭据已变化');
+  storage.clearCredentials(['s19']);
+  finishEncryption(Buffer.from('old-ciphertext'));
+  await rejected;
+  expect(storage.credentialIds()).toEqual([]);
+});
 it('切换已有数据时保留两套数据库，并在启用后只显示返回入口', async () => {
   const f = await fixture();
   const source = new DataDirectory(path.join(f.source, 'Control'), f.source, [], true);

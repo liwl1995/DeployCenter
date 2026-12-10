@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { Rectangle } from 'electron';
 import { z } from 'zod';
-import { desktopPreferenceDefaults, type DesktopPreferences } from '../src/desktop-preferences';
+import { desktopPreferenceDefaults, rememberedWorkspacePages, startupPages, type DesktopPreferences } from '../src/desktop-preferences';
 import { plainPath } from './managed-path';
 
 export const preferencesSchema = z.object({
@@ -12,6 +12,8 @@ export const preferencesSchema = z.object({
   wrapLogs: z.boolean(),
   launchAtLogin: z.boolean(),
   closeToTray: z.boolean(),
+  startupPage: z.enum(startupPages),
+  lastWorkspacePage: z.enum(rememberedWorkspacePages).optional(),
   tutorialInstallId: z.string().regex(/^\d{12,20}-\d{1,10}$/).optional(),
   sortSidebarByDeployment: z.boolean(),
   sidebarServiceOrder: z.array(z.string()),

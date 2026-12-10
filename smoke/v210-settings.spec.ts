@@ -107,7 +107,7 @@ for (const scale of [1, 1.25, 1.5]) {
             })).toBe(true);
           }
           await expect(page.locator('.desktop-page-header svg').first()).toHaveAttribute('class', (await entry.locator('svg').getAttribute('class'))!);
-          await expect(page.getByRole('combobox')).toHaveCount(0);
+          if (name === '通用') await expect(content.getByRole('combobox', { name: '启动页' })).toHaveValue('deploy');
           expect(await page.locator('main').evaluate((main) => main.scrollWidth - main.clientWidth)).toBeLessThanOrEqual(1);
           if (name === '数据与备份') {
             const directory = content.getByRole('textbox', { name: '当前目录', exact: true });

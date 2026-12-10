@@ -3876,6 +3876,7 @@ th {
 .settings-panel:not(.settings-panel-content) > .field > input {
   width: min(208px, 28vw);
 }
+.startup-page-select { width: min(168px, 36vw); }
 .settings-panel:not(.settings-panel-content) > .field > small {
   grid-column: 1 / -1;
 }

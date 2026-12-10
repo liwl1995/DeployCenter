@@ -1,7 +1,7 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import type { WorkspacePage } from './workspace-model';
 
-type View = { page: WorkspacePage; returnPage: WorkspacePage };
+type View = { page: WorkspacePage; returnPage: WorkspacePage; taskSource?: WorkspacePage };
 
 /** 任务是从工作区打开的详情。切换任务时保留原来的返回位置。 */
 export function useWorkspaceNavigation(initialPage: WorkspacePage = 'deploy') {
@@ -13,13 +13,19 @@ export function useWorkspaceNavigation(initialPage: WorkspacePage = 'deploy') {
 
   const navigate = useCallback((page: WorkspacePage, taskSource?: WorkspacePage) => {
     const previous = current.current;
-    if (previous.page === page) return;
+    if (previous.page === page) {
+      if (page === 'task' && previous.taskSource !== taskSource) {
+        current.current = { ...previous, taskSource };
+        setView(current.current);
+      }
+      return;
+    }
     positions.current.set(previous.page, {
       main: mainRef.current?.scrollTop ?? 0,
       service: serviceScrollRef.current?.scrollTop ?? 0,
     });
     const returnPage = page === 'task' ? (taskSource ?? previous.page) : previous.returnPage;
-    current.current = { page, returnPage };
+    current.current = { page, returnPage, taskSource: page === 'task' ? taskSource : undefined };
     setView(current.current);
   }, []);
 

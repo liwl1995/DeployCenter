@@ -58,7 +58,7 @@ import './style.css';
 import { LegacyArtifactReview } from './DataSettings';
 import { SettingsWorkspace, settingsLabels, type SettingsSection } from './SettingsWorkspace';
 import { TutorialGuide } from './TutorialGuide';
-import { desktopPreferenceDefaults } from './desktop-preferences';
+import { desktopPreferenceDefaults, rememberWorkspacePage, startupWorkspacePage, workspacePageVisible } from './desktop-preferences';
 import { newerVersion } from './app-update';
 import { applyDocumentTheme } from './document-theme';
 import { LogWrapContext } from './log-wrap';
@@ -77,6 +77,7 @@ import { PresetShelf, EmptyServiceWorkspace } from './WorkspaceHome';
 import { preparePreset, workspacePages, type WorkspacePage } from './workspace-model';
 import { releaseHistoryView, TaskHistory, type HistoryViewState } from './TaskHistory';
 import { useWorkspaceNavigation } from './workspace-navigation';
+import { ServerCredentials } from './ServerCredentials';
 import { MoreMenu, DeleteEntity } from './EntityActions';
 import { BuildEnvironment, useBuildEnvironmentChecks } from './BuildEnvironment';
 import { DockerWorkspace } from './DockerWorkspace';
@@ -154,7 +155,7 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
   const [failureOverride, setFailureOverride] = useState<
     Database['settings']['failurePolicy'] | null
   >(null);
-  const { page, returnPage: taskReturnPage, navigate: setPage, openTask: navigateToTask, returnFromTask, mainRef, serviceScrollRef } = useWorkspaceNavigation(initialPage);
+  const { page, returnPage: taskReturnPage, taskSource, navigate: setPage, openTask: navigateToTask, returnFromTask, mainRef, serviceScrollRef } = useWorkspaceNavigation(initialPage);
   const [historySnapshot, setHistorySnapshot] = useState<History>();
   const [viewedTask, setViewedTask] = useState<Task>();
   const openTask = (
@@ -184,12 +185,14 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
   }, []);
   const [settingsSection, setSettingsSection] = useState<SettingsSection>('general');
   const [desktopPreferences, setDesktopPreferences] = useState(boot?.preferences ?? desktopPreferenceDefaults);
-  const isWorkspacePageVisible = (id: WorkspacePage) => {
-    if (id === 'schedules') return !!desktop && desktopPreferences.showReleaseSchedules;
-    if (id === 'release-manifest') return !!desktop && desktopPreferences.showReleaseManifest;
-    if (id === 'images') return !!desktop && desktopPreferences.showImageTools;
-    return true;
-  };
+  const isWorkspacePageVisible = (id: WorkspacePage) => workspacePageVisible(id, desktop ? desktopPreferences : {
+    ...desktopPreferenceDefaults, showReleaseSchedules: false, showReleaseManifest: false, showImageTools: false,
+  });
+  const lastWorkspacePage = rememberWorkspacePage(page, taskSource);
+  useEffect(() => {
+    if (!desktop || desktopPreferences.startupPage !== 'last') return;
+    void desktop.saveDesktopPreferences?.({ lastWorkspacePage }).catch(() => {});
+  }, [lastWorkspacePage, desktopPreferences.startupPage]);
   const [tutorialInstallId, setTutorialInstallId] = useState(boot?.tutorialInstallId);
   const [tutorialOpen, setTutorialOpen] = useState(!!boot?.tutorialInstallId);
   const acknowledgedTutorial = useRef<string | undefined>(undefined);
@@ -1841,6 +1844,8 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
               db={db}
               desktop={!!desktop}
               checks={serverChecks}
+              credentialManager={desktop && <ServerCredentials api={desktop} servers={db.servers} saved={saved}
+                schedules={schedules} onSavedChange={setSaved} notify={notify} />}
               onAdd={() =>
                       setDialog({
                         kind: 'server',
@@ -2546,5 +2551,5 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
 
 /** 首次配置与日常工作共用同一外壳，空配置不生成示例服务器。 */
 export default function App({ boot }: { boot?: Startup } = {}) {
-  return <Workspace boot={boot} />;
+  return <Workspace boot={boot} initialPage={boot?.database.services.length ? startupWorkspacePage(boot.preferences) : 'deploy'} />;
 }

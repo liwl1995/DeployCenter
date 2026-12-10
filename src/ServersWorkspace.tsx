@@ -25,6 +25,7 @@ export function ServersWorkspace({
   checks: serverChecks,
   onAdd,
   onPickIcon,
+  credentialManager,
   renderActions: serverActions,
 }: {
   db: Database;
@@ -32,18 +33,20 @@ export function ServersWorkspace({
   checks: Record<string, ServerCheck>;
   onAdd: () => void;
   onPickIcon: (id: string) => void;
+  credentialManager?: ReactNode;
   renderActions: (s: Server) => ReactNode;
 }) {
   const cardTime = (value: string) => (deploymentTime(value) ? fmtTime(value).slice(5, 16) : '—');
   return (
     <>
       <EntityWorkspace
-        actions={
+        actions={<>
+          {credentialManager}
           <Button variant="default" size="compact" onClick={onAdd}>
             <Plus size={17} />
             添加服务器
           </Button>
-        }
+        </>}
         cardActions={serverActions}
         cardState={(s) => ({
           good: serverChecks[s.id]?.identity === serverIdentity(s) && serverChecks[s.id].ok,

@@ -15,7 +15,7 @@ import type { DataUsage } from './features';
 import { pruneHistory } from './records';
 import { Demo, Field, Switch } from './ui';
 import { WorkspaceTabs } from './WorkspaceLayout';
-import { zoomOptions, type DesktopPreferences } from './desktop-preferences';
+import { startupPages, zoomOptions, type DesktopPreferences } from './desktop-preferences';
 
 type Density = 'compact' | 'comfortable';
 export const settingsLabels = {
@@ -193,6 +193,19 @@ export function SettingsWorkspace({
           </SettingsGroup>
           {desktop && (
             <SettingsGroup title="窗口与启动">
+              <Field label="启动页" hint="所选页面在侧栏隐藏时，启动后返回部署页。">
+                <select className="startup-page-select" value={preferences.startupPage ?? 'deploy'} disabled={saving}
+                  onChange={(event) => {
+                    const selection = startupPages.find((page) => page === event.target.value);
+                    if (selection) void changePreferences({ startupPage: selection });
+                  }}>
+                  <option value="deploy">部署</option>
+                  <option value="last">上次停留</option>
+                  <option value="services">服务列表</option>
+                  <option value="schedules">发布计划</option>
+                  <option value="release-manifest">发布清单</option>
+                </select>
+              </Field>
               <Switch label="记住窗口大小和位置" checked={preferences.rememberWindow} disabled={saving}
                 controlRef={rememberWindowRef}
                 labelAction={canResetWindowSize && (
