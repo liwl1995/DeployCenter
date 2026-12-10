@@ -193,7 +193,7 @@ export function SettingsWorkspace({
           </SettingsGroup>
           {desktop && (
             <SettingsGroup title="窗口与启动">
-              <Field label="启动页" hint="所选页面在侧栏隐藏时，启动后返回部署页。">
+              <Field label="启动页">
                 <select className="startup-page-select" value={preferences.startupPage ?? 'deploy'} disabled={saving}
                   onChange={(event) => {
                     const selection = startupPages.find((page) => page === event.target.value);

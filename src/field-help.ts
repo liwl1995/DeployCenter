@@ -82,5 +82,6 @@ export const fieldHelp: Record<string, string> = {
   '本次观察时间（秒）':
     '只覆盖这一次任务的观察时间，不修改目标默认值；观察不会改变已经完成的部署结果。',
   '陈旧锁阈值（分钟）': '超过阈值只允许人工核实并接管，不会自动忽略锁。原任务仍在运行时禁止接管。',
+  启动页: '所选页面在侧栏隐藏时，启动后返回部署页。',
 };
 export const helpFor = (label: string) => fieldHelp[label.replace(/\s/g, '')];
