@@ -77,12 +77,18 @@ export function ServiceSidebar({
         <a
           href="#deploy"
           aria-label="YOTOO 部署中心"
+          aria-description={development ? '开发版' : undefined}
           onClick={(event) => {
             event.preventDefault();
             onPage('deploy');
           }}
         >
-          <span className="sidebar-brand-mark" aria-hidden="true" />
+          <HoverTip content={development ? '开发版' : undefined} disableHoverableContent>
+            <span className="sidebar-brand-icon">
+              <span className="sidebar-brand-mark" aria-hidden="true" />
+              {development && <span className="sidebar-development" aria-hidden="true" />}
+            </span>
+          </HoverTip>
           <strong>YOTOO 部署中心</strong>
         </a>
         <HoverTip content={toggleLabel} side="right">
@@ -91,7 +97,6 @@ export function ServiceSidebar({
           </Button>
         </HoverTip>
       </div>
-      {development && <span className="sidebar-development">开发版</span>}
       <nav aria-label="主导航" className="sidebar-directory">
         {page === 'settings' ? (
           <>
