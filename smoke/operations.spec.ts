@@ -83,6 +83,11 @@ test('运维状态、生产重启确认、完成后翻阅与固定目标日志',
     await expect(page.getByText('运行中', { exact: true })).toBeVisible();
     await expect(page.getByText('通过 · HTTP 204', { exact: true })).toBeVisible();
     await expect(button('启动')).toBeDisabled();
+    await expect(button('停止')).toHaveCSS('background-color', 'rgb(220, 38, 38)');
+    await button('停止').click();
+    await expect(button('确认停止')).toBeDisabled();
+    await expect(button('确认停止')).toHaveCSS('background-color', 'rgb(220, 38, 38)');
+    await button('取消').click();
     await button('重启').click();
     await expect(page.getByRole('dialog')).toContainText('docker stop --time 30');
     await expect(button('确认重启')).toBeDisabled();

@@ -306,6 +306,11 @@ test('服务工作台与目标详情共享日志界面，通过回环 SSH 跟随
     await page.keyboard.press('Escape');
     await expect(page.getByRole('region', { name: '线上应用日志' })).toBeVisible();
     await expect(more).toBeFocused();
+    await more.click();
+    await page.getByRole('menuitem', { name: '连接管理' }).click();
+    const connections = page.getByRole('dialog', { name: '日志连接管理' });
+    await expect(connections.getByRole('button', { name: '断开', exact: true })).toHaveCSS('background-color', 'rgb(220, 38, 38)');
+    await page.keyboard.press('Escape');
     await button('断开').click();
     await expect(button('连接')).toBeEnabled();
     await expect(page.getByText('已断开', { exact: true })).toBeVisible();

@@ -377,8 +377,7 @@ function OnlineLogPanel({
             {following ? '暂停' : '继续'}
           </Button>
           <Button
-            variant={log.active ? 'neutral' : 'default'}
-            className={log.active ? 'online-log-disconnect' : undefined}
+            variant={log.active ? 'stop' : 'default'}
             size="compact"
             busy={log.busy || working === 'stop'}
             disabled={!!working || (!log.active && !configured)}
@@ -637,7 +636,7 @@ function OnlineLogPanel({
                 {item.target} · {item.server}
               </span>
               <Button
-                variant="neutral"
+                variant="stop"
                 size="compact"
                 disabled={!!working}
                 onClick={() =>

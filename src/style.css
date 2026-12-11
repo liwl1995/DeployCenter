@@ -231,6 +231,14 @@ hr {
   background: var(--danger-soft);
   border-color: transparent;
 }
+.button.stop-action {
+  color: var(--action-stop-fg);
+  background: var(--action-stop-bg);
+  border-color: transparent;
+}
+.button.stop-action:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--action-stop-bg) 97%, var(--action-stop-fg));
+}
 .link,
 .icon-button,
 .help-trigger {
@@ -1592,14 +1600,14 @@ p.code,
 .docker-drawer-actions > * { flex: none; }
 .docker-drawer-actions button { white-space: nowrap; }
 [data-docker-lifecycle='start'] { --docker-action-color: var(--docker-start-bg); }
-[data-docker-lifecycle='stop'] { --docker-action-color: var(--docker-stop-bg); }
+[data-docker-lifecycle='stop'] { --docker-action-color: var(--action-stop-bg); }
 [data-docker-lifecycle='restart'] { --docker-action-color: var(--docker-restart-bg); }
-.button[data-docker-lifecycle] {
+.button[data-docker-lifecycle]:not(.stop-action) {
   color: var(--docker-action-fg);
   background: var(--docker-action-color);
   border-color: transparent;
 }
-.button[data-docker-lifecycle]:hover:not(:disabled) {
+.button[data-docker-lifecycle]:not(.stop-action):hover:not(:disabled) {
   background: color-mix(in srgb, var(--docker-action-color) 92%, var(--docker-action-fg));
 }
 .button[data-docker-lifecycle]:disabled {
@@ -3419,14 +3427,6 @@ th {
 }
 .online-log-actions {
   margin-inline-start: auto;
-}
-.button.online-log-disconnect {
-  background: var(--action-stop-bg);
-  color: var(--action-stop-fg);
-  border-color: transparent;
-}
-.button.online-log-disconnect:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--action-stop-bg) 97%, var(--action-stop-fg));
 }
 .docker-log-window { white-space: nowrap; }
 .docker-log-range > label { flex-wrap: wrap; }

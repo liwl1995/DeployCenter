@@ -406,6 +406,7 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
     await expect(page.getByRole('complementary', { name: 'fixture-container-0' })).toBeVisible();
     await button('展开 ' + containerName + ' 详情').click();
     const drawer = page.getByRole('complementary', { name: containerName });
+    await expect(drawer.getByRole('button', { name: '停止', exact: true })).toHaveClass(/\bstop-action\b/);
     await expect(drawer.locator('.docker-detail-tags li')).toHaveCount(4);
     await button('查看全部 5 项').click();
     await expect(drawer.locator('.docker-detail-tags li')).toHaveCount(ports.length);
@@ -550,10 +551,16 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
       return Math.max(...top) - Math.min(...top);
     })).toBeLessThanOrEqual(1);
     await expect(page.getByText('api · 未创建', { exact: true })).toBeVisible();
+    await expect(button('停止项目')).toHaveCSS('background-color', 'rgb(220, 38, 38)');
+    await button('停止项目').click();
+    await expect(page.getByRole('dialog', { name: '停止项目' }).getByRole('button', { name: '确认执行' }))
+      .toHaveCSS('background-color', 'rgb(220, 38, 38)');
+    await page.keyboard.press('Escape');
     await button('服务与日志').click();
     const memberActions = page.getByRole('dialog', { name: '服务与日志 · part-running' });
     await expect(memberActions.getByRole('button', { name: '启动', exact: true })).toBeEnabled();
     await expect(memberActions.getByRole('button', { name: '停止', exact: true })).toBeDisabled();
+    await expect(memberActions.getByRole('button', { name: '停止', exact: true })).toHaveClass(/\bstop-action\b/);
     await expect(memberActions.getByRole('button', { name: '重启', exact: true })).toBeDisabled();
     expect(await memberActions.locator('[data-docker-lifecycle]').evaluateAll((buttons) =>
       new Set(buttons.map((element) => getComputedStyle(element).backgroundColor)).size)).toBe(3);
@@ -590,6 +597,7 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
     await expect(bridgeDrawer.getByRole('button', { name: '连接容器' })).toHaveAccessibleDescription('系统默认网络');
     await button('展开 fixture-net 详情').press('Enter');
     const networkDrawer = page.getByRole('complementary', { name: 'fixture-net' });
+    await expect(networkDrawer.getByRole('button', { name: '断开容器' })).toHaveCSS('background-color', 'rgb(220, 38, 38)');
     await networkDrawer.getByRole('button', { name: '断开容器' }).click();
     const disconnect = page.getByRole('dialog', { name: '断开容器' });
     await expect(disconnect.getByRole('combobox', { name: '容器' }).locator('option').last()).toHaveText('fixture-container-1');
@@ -597,6 +605,7 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
     const disconnectReview = page.getByRole('dialog', { name: '确认断开容器' });
     await expect(disconnectReview.getByText('网络 · fixture-net')).toBeVisible();
     await expect(disconnectReview.getByRole('button', { name: '确认执行' })).toBeDisabled();
+    await expect(disconnectReview.getByRole('button', { name: '确认执行' })).toHaveCSS('background-color', 'rgb(220, 38, 38)');
     await page.keyboard.press('Escape');
     await tab('数据卷').click();
     const volumeFilter = page.getByRole('combobox', { name: '筛选状态' });

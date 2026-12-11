@@ -63,6 +63,9 @@ const lifecycleKind = (label: string) => {
   if (label.startsWith(operationLabels.restart)) return 'restart';
   return undefined;
 };
+const isStopAction = (command: DockerWrite) =>
+  ((command.kind === 'container' || command.kind === 'compose') && command.action === 'stop') ||
+  (command.kind === 'network' && command.action === 'disconnect');
 const shortPath = (path: string) => path.length > 40 ? path.slice(0, 12) + '…' + path.slice(-27) : path;
 const validTime = (time?: string) => time && !time.startsWith('0001-') ? Date.parse(time) : NaN;
 const dateLabel = (time: string) => Number.isFinite(validTime(time)) ? new Date(time).toLocaleString() : '—';
@@ -717,10 +720,15 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
             {drawerReasons.length > 0 && <p className="note docker-detail-footer">{drawerReasons.join(' ')}</p>}
           </div>
           <footer className="row docker-drawer-actions">
-            {drawerPrimary.map((action) => <span key={action.label} title={action.reason}>
-              <Button variant={action.label === '服务与日志' ? 'default' : 'neutral'} data-docker-lifecycle={lifecycleKind(action.label)} size="compact"
-                disabled={action.disabled} aria-description={action.reason} onClick={action.onClick}>{action.label}</Button>
-            </span>)}
+            {drawerPrimary.map((action) => {
+              const lifecycle = lifecycleKind(action.label);
+              const stop = lifecycle === 'stop' || action.label === '断开容器';
+              return <span key={action.label} title={action.reason}>
+                <Button variant={stop ? 'stop' : action.label === '服务与日志' ? 'default' : 'neutral'}
+                  data-docker-lifecycle={lifecycle} size="compact" disabled={action.disabled} aria-description={action.reason}
+                  onClick={action.onClick}>{action.label}</Button>
+              </span>;
+            })}
             {drawerMore.length > 0 && <MoreMenu label="更多操作" actions={drawerMore} iconOnly trigger="···" />}
           </footer>
         </aside>}
@@ -756,7 +764,8 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
         <Button variant="neutral" onClick={() => dialog.command.kind === 'run' ? startForm(dialog.command.config) : dismissConfirmation()} disabled={working}>
           {dialog.returnTo?.kind === 'cleanup' ? '返回清理选择' : dialog.command.kind === 'run' || dialog.returnTo ? '返回编辑' : '取消'}
         </Button>
-        <Button onClick={() => void launch(dialog.command)} disabled={locked || (!!proof && confirmation !== proof)}>
+        <Button variant={isStopAction(dialog.command) ? 'stop' : 'default'}
+          onClick={() => void launch(dialog.command)} disabled={locked || (!!proof && confirmation !== proof)}>
           {dialog.command.kind === 'run' ? '创建并运行' : '确认执行'}
         </Button>
       </>}>
@@ -790,7 +799,7 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
               <span>{row.name} · {row.state}</span>
               <div className="row wrap">
                 <Button variant="neutral" size="compact" data-docker-member-log={row.id} onClick={() => openLogs(row)}>日志</Button>
-                {(['start', 'stop', 'restart'] as const).map((action) => <Button size="compact" variant="neutral" key={action} data-docker-lifecycle={action}
+                {(['start', 'stop', 'restart'] as const).map((action) => <Button size="compact" variant={action === 'stop' ? 'stop' : 'neutral'} key={action} data-docker-lifecycle={action}
                   disabled={locked || !!dialog.row.protected || (action === 'start' ? !!row.running : !row.running)}
                   onClick={() => confirm(operationLabels[action] + '服务', { kind: 'container', id: row.id, project: dialog.row.id, action }, [['容器', row.name]])}>
                   {operationLabels[action]}

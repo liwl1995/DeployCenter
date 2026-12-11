@@ -183,7 +183,7 @@ export function OperationsWorkspace({ api, targets, servers, target, saved, onTa
           <div className="row operation-actions">
             {actions.map((action) => {
               const Icon = icons[action];
-              return <Button key={action} size="compact" variant={action === 'stop' ? 'danger' : 'neutral'}
+              return <Button key={action} size="compact" variant={action === 'stop' ? 'stop' : 'neutral'}
                 disabled={!!actionBlock || pending || reading || !canRun(target, status, action)}
                 onClick={() => {
                   setPending(true);
@@ -222,7 +222,7 @@ export function OperationsWorkspace({ api, targets, servers, target, saved, onTa
       </Modal>}
       {dialog && <Modal title={dialog.plan ? '确认' + operationLabels[dialog.plan.action] + '服务' : '核实运维结果'} onClose={() => setDialog(undefined)}
         footer={<><Button variant="neutral" onClick={() => setDialog(undefined)}>取消</Button><Button
-          variant={dialog.plan && dialog.plan.action !== 'start' ? 'danger' : 'default'}
+          variant={dialog.plan?.action === 'stop' ? 'stop' : dialog.plan?.action === 'restart' ? 'danger' : 'default'}
           disabled={pending || (needsWord && word.trim() !== target.name) || (needsStopped && !confirmedStopped) || (credentialRequired && !credential)}
           onClick={() => {
             const supplied = credential;

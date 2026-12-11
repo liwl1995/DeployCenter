@@ -1,7 +1,7 @@
 import { forwardRef, type ButtonHTMLAttributes } from 'react';
 import { cn } from '../lib/utils';
 
-type Variant = 'default' | 'neutral' | 'quiet' | 'ghost' | 'link' | 'danger';
+type Variant = 'default' | 'neutral' | 'quiet' | 'ghost' | 'link' | 'danger' | 'stop';
 type Size = 'compact' | 'regular' | 'icon-compact';
 
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
@@ -18,6 +18,7 @@ const variants: Record<Variant, string> = {
   ghost: 'button button-quiet',
   link: 'link',
   danger: 'button danger',
+  stop: 'button stop-action',
 };
 
 /** 普通操作共享主次样式，复合控件可保留专用布局和键盘语义。 */
