@@ -9,6 +9,7 @@ import { deploymentLogRows, entryLevel, type DeploymentLog, type DeploymentLogRo
 import { DeploymentLogRowView } from './DeploymentLogRow';
 import { ToastContext } from './Toast';
 const height = 28;
+const isAwayFromEnd = (el: HTMLElement) => el.scrollHeight - el.scrollTop - el.clientHeight > 40;
 type Row = { id: string; kind: 'group' | 'command' | 'line'; step: string; line: LogLine };
 type DisplayRow = Row | { id: string; kind: 'deployment'; row: DeploymentLogRow };
 function rowAt(offsets: number[] | undefined, position: number) {
@@ -29,7 +30,7 @@ export function VirtualLogs({
   initialFollow = true,
   following,
   onFollowingChange,
-  latest,
+  onAwayFromLatestChange,
   showToolbar = true,
   grouped = true,
   label = '任务日志',
@@ -47,7 +48,7 @@ export function VirtualLogs({
   initialFollow?: boolean;
   following?: boolean;
   onFollowingChange?: (follow: boolean) => void;
-  latest?: number;
+  onAwayFromLatestChange?: (away: boolean) => void;
   showToolbar?: boolean;
   grouped?: boolean;
   label?: string;
@@ -212,7 +213,20 @@ export function VirtualLogs({
       jumpTo(line);
     }
   }, [focusError, entries]);
-  const lastJump = useRef(latest);
+  useEffect(() => {
+    const el = viewport.current;
+    if (!el || !active || !onAwayFromLatestChange) return;
+    const report = () => onAwayFromLatestChange(isAwayFromEnd(el));
+    report();
+    el.addEventListener('scroll', report, { passive: true });
+    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(report) : undefined;
+    observer?.observe(el);
+    if (content.current) observer?.observe(content.current);
+    return () => {
+      el.removeEventListener('scroll', report);
+      observer?.disconnect();
+    };
+  }, [active, onAwayFromLatestChange]);
   const previousLayout = useRef({ rows, offsets });
   useLayoutEffect(() => {
     const el = viewport.current;
@@ -233,8 +247,7 @@ export function VirtualLogs({
         scrollTo(Math.min(Math.max(0, rowOffset(index) - (deployment ? height : 0)), end()));
         setJump(undefined);
       }
-    } else if (follow || latest !== lastJump.current) {
-      lastJump.current = latest;
+    } else if (follow) {
       scrollTo(end());
       // 横向滚动条随可见长行出现或消失时，实际视口高度也会变化。
       if (follow && typeof ResizeObserver !== 'undefined') {
@@ -254,7 +267,7 @@ export function VirtualLogs({
     } else {
       setTop(el.scrollTop);
     }
-  }, [rows, offsets, follow, jump, selected, active, !!trailing, level, latest]);
+  }, [rows, offsets, follow, jump, selected, active, !!trailing, level]);
   const copy = async () => {
     const text = entries.map((r) => r.text).join('\n');
     try {
@@ -428,7 +441,7 @@ export function VirtualLogs({
           const next = el.scrollTop;
           setTop(next);
           // 程序跟随和横向滚动都会触发 scroll。只有纵向位置实际离开末尾才暂停跟随。
-          if (next !== automaticTop.current && el.scrollHeight - next - el.clientHeight > 40) {
+          if (next !== automaticTop.current && isAwayFromEnd(el)) {
             automaticTop.current = undefined;
             setFollow(false);
           }
@@ -500,7 +513,7 @@ export function VirtualLogs({
         </div>
       </div>
       {deployment && !follow && unread > 0 && (
-        <Button className="deploy-log-unread" size="compact" onClick={() => {
+        <Button className="log-jump-latest" size="compact" onClick={() => {
           setLevel('all');
           setCollapsed(new Set());
           setJump(undefined);

@@ -106,7 +106,7 @@ test('运维状态、生产重启确认、完成后翻阅与固定目标日志',
     await button('返回运维').click();
     await button('查看线上日志').click();
     await expect(page.getByRole('region', { name: '线上应用日志' })).toBeVisible();
-    await expect(button('连接日志')).toBeVisible();
+    await expect(button('连接')).toBeVisible();
     await expect(page.getByRole('combobox', { name: '日志目标' })).toHaveCount(0);
     await expect(page.getByRole('combobox', { name: '运维目标' })).toHaveCount(0);
     expect(await page.locator('main').evaluate((node) => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);

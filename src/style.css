@@ -3417,13 +3417,16 @@ th {
   color: var(--text-3);
   font-size: var(--fs-caption);
 }
-.online-log-source-tip {
-  max-width: min(440px, 80vw);
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
 .online-log-actions {
   margin-inline-start: auto;
+}
+.button.online-log-disconnect {
+  background: var(--action-stop-bg);
+  color: var(--action-stop-fg);
+  border-color: transparent;
+}
+.button.online-log-disconnect:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--action-stop-bg) 97%, var(--action-stop-fg));
 }
 .docker-log-window { white-space: nowrap; }
 .docker-log-range > label { flex-wrap: wrap; }
@@ -3434,6 +3437,7 @@ th {
   padding: var(--space-1) var(--space-2);
 }
 .online-log-console {
+  position: relative;
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
@@ -3815,7 +3819,7 @@ th {
   background: var(--action-bg);
 }
 .deploy-log-body .terminal-upload { margin: 0; }
-.deploy-execution-log .deploy-log-unread {
+:is(.deploy-execution-log, .online-log-console) > .log-jump-latest {
   position: absolute;
   inset: auto auto var(--space-3) 50%;
   z-index: 3;

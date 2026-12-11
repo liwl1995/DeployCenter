@@ -57,6 +57,8 @@
     --danger: #dc2626;
     --danger-text: #b91c1c;
     --danger-soft: #fee2e2;
+    --action-stop-bg: #dc2626;
+    --action-stop-fg: #ffffff;
     --docker-start-bg: #157638;
     --docker-stop-bg: #c32222;
     --docker-restart-bg: #916200;

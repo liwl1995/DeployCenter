@@ -1,7 +1,6 @@
-import { useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { Ellipsis, Pause, Play, Search } from 'lucide-react';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { Ellipsis, Pause, Play, Plug, Search, Unplug } from 'lucide-react';
 import { Button } from './design/ui/button';
-import { HoverTip } from './design/ui/hover-tip';
 import { SegmentedControl } from './design/ui/segmented-control';
 import { VirtualLogs } from './LogViewer';
 import { LogAccumulator, logLevel, type LogLine } from './log-model';
@@ -148,8 +147,7 @@ function useOnlineConnection(api: DesktopAPI, targetId: string, initialSession?:
       if (mounted.current) setBusy(false);
     }
   };
-  const latestLines = () => [...collector.current.entries];
-  return { source, error, busy, active, notice, endsAt, lines, session, connect, latestLines };
+  return { source, error, busy, active, notice, endsAt, lines, session, connect };
 }
 
 export function OnlineLogsWorkspace({
@@ -215,7 +213,7 @@ function OnlineLogPanel({
   const [filter, setFilter] = useState('');
   const [level, setLevel] = useState('all');
   const [following, setFollowing] = useState(initialFollow);
-  const [latest, setLatest] = useState(0);
+  const [awayFromLatest, setAwayFromLatest] = useState(false);
   const [paused, setPaused] = useState<LogLine[]>();
   const [query, setQuery] = useState('');
   const [regex, setRegex] = useState(false);
@@ -235,15 +233,19 @@ function OnlineLogPanel({
   const configured = !!log.source?.location;
   const selectedRange = range ?? (docker ? '24' : '4');
   const visibleLines = following ? log.lines : (paused ?? log.lines);
-  const shown = useMemo(() => {
-    const literal = filter.toLocaleLowerCase();
-    return visibleLines.filter(
-      (line) =>
-        (!literal || line.text.toLocaleLowerCase().includes(literal)) &&
-        (level === 'all' ||
-          (level === 'error' ? logLevel(line.text) === 'error' : logLevel(line.text) !== 'info')),
-    );
-  }, [visibleLines, filter, level]);
+  const literal = filter.toLocaleLowerCase();
+  const matchesFilter = useCallback((line: LogLine) =>
+    (!literal || line.text.toLocaleLowerCase().includes(literal)) &&
+    (level === 'all' || (level === 'error' ? logLevel(line.text) === 'error' : logLevel(line.text) !== 'info')),
+  [literal, level]);
+  const shown = useMemo(() => visibleLines.filter(matchesFilter), [visibleLines, matchesFilter]);
+  const unread = useMemo(() => {
+    if (following || !paused) return 0;
+    const lastReadId = paused.at(-1)?.id;
+    // 如果缓冲区已淘汰暂停时的最后一行，当前保留的日志都是暂停后收到的。
+    const lastReadIndex = log.lines.findIndex((line) => line.id === lastReadId);
+    return log.lines.slice(lastReadIndex + 1).filter(matchesFilter).length;
+  }, [following, log.lines, matchesFilter, paused]);
   useEffect(() => {
     const off = api.onEvent((event) => {
       if (event.kind === 'online-log-download' && event.token === downloadRef.current)
@@ -272,6 +274,7 @@ function OnlineLogPanel({
     }
   };
   const changeFollow = (value: boolean) => {
+    if (value === following) return;
     setFollowing(value);
     setPaused(value ? undefined : log.lines);
   };
@@ -308,6 +311,8 @@ function OnlineLogPanel({
       setDownload(plan);
     });
   const canChangeTarget = !working && !log.busy;
+  const operationError = error || (!credentials && log.error);
+  const notice = operationError || feedback || (log.notice === '已停止跟随' ? undefined : log.notice);
   const sourceDescription = log.source
     ? [
         log.source.server,
@@ -346,47 +351,42 @@ function OnlineLogPanel({
           <Badge kind={log.source?.production ? 'warn' : undefined}>
             {log.source?.production ? '正式环境 · 只读' : '只读'}
           </Badge>
-          {sourceDescription && (
-            <HoverTip content={<span>{sourceDescription}</span>} align="start" contentClassName="online-log-source-tip">
-              <span className="online-log-source" tabIndex={0}>{sourceDescription}</span>
-            </HoverTip>
-          )}
+          {sourceDescription && <span className="online-log-source">{sourceDescription}</span>}
         </div>
         <div className="online-log-actions">
           <Badge kind={log.active ? 'good' : undefined}>
-            {log.busy
-              ? '连接中'
-              : log.active
-                ? following
-                  ? '正在跟随'
-                  : '已暂停'
-                : log.session
-                  ? '已断开'
-                  : '未连接'}
+            {working === 'stop'
+              ? '断开中'
+              : log.busy
+                ? '连接中'
+                : log.active
+                  ? following
+                    ? '正在跟随'
+                    : '已暂停'
+                  : log.session
+                    ? '已断开'
+                    : '未连接'}
           </Badge>
-          {!log.active ? (
-            <Button size="compact" disabled={log.busy || !configured} onClick={chooseConnection}>
-              <Play size={14} />
-              {log.session ? '重新连接' : '连接日志'}
-            </Button>
-          ) : (
-            <Button variant="neutral" size="compact" onClick={() => changeFollow(!following)}>
-              {following ? <Pause size={14} /> : <Play size={14} />}
-              {following ? '暂停跟随' : '继续跟随'}
-            </Button>
-          )}
-          {view === 'loaded' && !following && log.lines.length > 0 && (
-            <Button
-              variant="neutral"
-              size="compact"
-              onClick={() => {
-                setPaused(log.latestLines());
-                setLatest((value) => value + 1);
-              }}
-            >
-              跳到最新
-            </Button>
-          )}
+          <Button
+            variant="neutral"
+            size="compact"
+            disabled={!log.active || working === 'stop'}
+            onClick={() => changeFollow(!following)}
+          >
+            {following ? <Pause size={14} aria-hidden /> : <Play size={14} aria-hidden />}
+            {following ? '暂停' : '继续'}
+          </Button>
+          <Button
+            variant={log.active ? 'neutral' : 'default'}
+            className={log.active ? 'online-log-disconnect' : undefined}
+            size="compact"
+            busy={log.busy || working === 'stop'}
+            disabled={!!working || (!log.active && !configured)}
+            onClick={log.active ? () => void run('stop', () => stop(log.session)) : chooseConnection}
+          >
+            {log.active ? <Unplug size={14} aria-hidden /> : <Plug size={14} aria-hidden />}
+            {log.active ? '断开' : '连接'}
+          </Button>
           <MoreMenu
             label="更多日志操作"
             iconOnly
@@ -403,15 +403,6 @@ function OnlineLogPanel({
                 onClick: () => void prepareDownload(),
               },
               { label: '连接管理', disabled: !!working, onClick: () => void describeSessions() },
-              ...(log.active
-                ? [
-                    {
-                      label: '断开',
-                      disabled: !!working,
-                      onClick: () => void run('stop', () => stop(log.session)),
-                    },
-                  ]
-                : []),
             ]}
           />
         </div>
@@ -426,14 +417,12 @@ function OnlineLogPanel({
           )}
         </div>
       )}
-      {(log.notice || error || (log.error && !credentials) || feedback) && (
+      {notice && (
         <div
-          className={
-            'notice online-log-notice' + (error || (log.error && !credentials) ? ' warning' : '')
-          }
-          role={error || (log.error && !credentials) ? 'alert' : 'status'}
+          className={'notice online-log-notice' + (operationError ? ' warning' : '')}
+          role={operationError ? 'alert' : 'status'}
         >
-          {error || (credentials ? '' : log.error) || feedback || log.notice}
+          {notice}
         </div>
       )}
       {working === 'size' && (
@@ -540,7 +529,7 @@ function OnlineLogPanel({
               showToolbar={false}
               following={following}
               onFollowingChange={changeFollow}
-              latest={latest}
+              onAwayFromLatestChange={setAwayFromLatest}
               label="应用日志内容"
             />
           ) : (
@@ -590,6 +579,11 @@ function OnlineLogPanel({
               )}
             </div>
           </>
+        )}
+        {view === 'loaded' && !following && (unread > 0 || (shown.length > 0 && awayFromLatest)) && (
+          <Button className="log-jump-latest" size="compact" onClick={() => changeFollow(true)}>
+            {unread > 0 ? `${unread} 条新日志 ↓` : '回到最新 ↓'}
+          </Button>
         )}
       </div>
       {credentials && (

@@ -156,14 +156,15 @@ test('服务工作台与目标详情共享日志界面，通过回环 SSH 跟随
     await expect(page.getByText('正式环境 · 只读', { exact: true })).toBeVisible();
     const source = page.locator('.online-log-source');
     await expect(source).toContainText(/回环夹具 · 127\.0\.0\.1/);
-    await page.keyboard.press('Tab');
-    await source.focus();
-    await expect(page.getByRole('tooltip')).toHaveText((await source.textContent())!);
-    await page.keyboard.press('Escape');
+    await source.hover();
     await expect(page.getByRole('tooltip')).toBeHidden();
-    await expect(button('连接日志')).toHaveCSS('background-color', 'rgb(234, 88, 12)');
-    await expect(button('连接日志')).toHaveCSS('color', 'rgb(255, 255, 255)');
-    await button('连接日志').click();
+    await expect(source).toHaveJSProperty('tabIndex', -1);
+    await expect(button('连接')).toHaveCSS('background-color', 'rgb(234, 88, 12)');
+    await expect(button('连接')).toHaveCSS('color', 'rgb(255, 255, 255)');
+    const pauseSize = await button('暂停').boundingBox();
+    const connectionSize = await button('连接').boundingBox();
+    expect(pauseSize!.x + pauseSize!.width).toBeLessThan(connectionSize!.x);
+    await button('连接').click();
     await page.getByLabel('登录密码', { exact: true }).fill(secret);
     await page
       .getByRole('dialog', { name: '连接日志' })
@@ -172,30 +173,48 @@ test('服务工作台与目标详情共享日志界面，通过回环 SSH 跟随
     await button('信任并继续').click();
     const rawLine = page.getByText(line, { exact: true });
     await expect(rawLine).toBeVisible();
+    await source.hover();
+    await expect(button('断开')).toHaveCSS('background-color', 'rgb(220, 38, 38)');
+    await expect(button('断开')).toHaveCSS('color', 'rgb(255, 255, 255)');
+    const disconnectSize = await button('断开').boundingBox();
+    expect(disconnectSize!.width).toBeCloseTo(connectionSize!.width);
+    expect(disconnectSize!.height).toBeCloseTo(connectionSize!.height);
     await page.evaluate(() => window.deployCenter!.saveDesktopPreferences({ wrapLogs: true }));
     const viewport = page.getByRole('log', { name: '应用日志内容' });
     await expect(viewport).toHaveAttribute('data-wrap', 'true');
     await expect.poll(() => viewport.getByText(longLine).evaluate((row) => row.getBoundingClientRect().height)).toBeGreaterThan(28);
-    await button('暂停跟随').click();
-    sendLine!('实时新输出\n');
-    await expect
-      .poll(() =>
-        page.evaluate(async () => {
-          const [session] = await window.deployCenter!.listOnlineLogSessions();
-          return (await window.deployCenter!.readLogSession(session.id)).chunks
-            .map((chunk) => chunk.text)
-            .join('');
-        }),
-      )
-      .toContain('实时新输出');
-    await expect(page.getByText('实时新输出', { exact: true })).toHaveCount(0);
-    await button('跳到最新').click();
-    await expect(page.getByText('实时新输出', { exact: true })).toBeVisible();
-    await button('继续跟随').click();
-    await page.getByRole('textbox', { name: '过滤已加载日志' }).fill('sync-orders');
+    const filter = page.getByRole('textbox', { name: '过滤已加载日志' });
+    const level = page.getByRole('combobox', { name: '应用日志级别' });
+    await button('暂停').click();
+    await expect(button('继续')).toBeVisible();
+    await filter.fill('实时');
+    await level.selectOption('error');
+    sendLine!('实时普通输出\n[ERROR] 实时新输出\n[ERROR] 另一条输出\n');
+    const newOutput = page.getByText('[ERROR] 实时新输出', { exact: true });
+    await expect(button('1 条新日志 ↓')).toBeVisible();
+    await expect(newOutput).toHaveCount(0);
+    await button('1 条新日志 ↓').click();
+    await expect(newOutput).toBeVisible();
+    await expect(button('暂停')).toBeVisible();
+    await expect(filter).toHaveValue('实时');
+    await expect(level).toHaveValue('error');
+    await button('暂停').click();
+    await button('继续').click();
+    await filter.fill('sync-orders');
     await expect(rawLine).toBeVisible();
     await expect(page.getByText('启动完毕', { exact: true })).toHaveCount(0);
-    await page.getByRole('textbox', { name: '过滤已加载日志' }).clear();
+    await filter.clear();
+    await level.selectOption('all');
+    sendLine!(Array.from({ length: 100 }, (_, index) => `滚动验收 ${index}\n`).join(''));
+    const lastLog = viewport.getByText('滚动验收 99', { exact: true });
+    await expect(lastLog).toBeInViewport();
+    await viewport.hover();
+    await page.mouse.wheel(0, -5000);
+    await expect(lastLog).not.toBeInViewport();
+    await expect(button('继续')).toBeVisible();
+    await button('回到最新 ↓').click();
+    await expect(lastLog).toBeInViewport();
+    await expect(button('暂停')).toBeVisible();
 
     for (const [width, height] of [
       [1000, 620],
@@ -283,13 +302,16 @@ test('服务工作台与目标详情共享日志界面，通过回环 SSH 跟随
     await button('线上日志').click();
     await expect(page.getByRole('region', { name: '线上应用日志' })).toBeVisible();
     await more.click();
-    await expect(page.getByRole('menuitem', { name: '断开' })).toBeVisible();
+    await expect(page.getByRole('menuitem', { name: '断开' })).toHaveCount(0);
     await page.keyboard.press('Escape');
     await expect(page.getByRole('region', { name: '线上应用日志' })).toBeVisible();
     await expect(more).toBeFocused();
-    await more.click();
-    await page.getByRole('menuitem', { name: '断开' }).click();
-    await expect(button('重新连接')).toBeVisible();
+    await button('断开').click();
+    await expect(button('连接')).toBeEnabled();
+    await expect(page.getByText('已断开', { exact: true })).toBeVisible();
+    await expect(page.getByText('已停止跟随', { exact: true })).toHaveCount(0);
+    await expect(button('暂停')).toBeDisabled();
+    await expect(lastLog).toBeInViewport();
 
     await app.evaluate(({ BrowserWindow }) =>
       BrowserWindow.getAllWindows()[0].setContentSize(1000, 620),
@@ -304,10 +326,10 @@ test('服务工作台与目标详情共享日志界面，通过回环 SSH 跟随
     await page.reload();
     await button('查看线上日志 · 正式日志目标').click();
     await expect.poll(() => page.evaluate(() => innerWidth)).toBeLessThan(820);
-    await expect(button('连接日志')).toHaveCSS('background-color', 'rgb(249, 115, 22)');
+    await expect(button('连接')).toHaveCSS('background-color', 'rgb(249, 115, 22)');
     const compact = page.locator('.online-log-workspace');
     expect(await compact.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
-    const connect = (await button('连接日志').boundingBox())!;
+    const connect = (await button('连接').boundingBox())!;
     expect(connect.x + connect.width).toBeLessThan(await page.evaluate(() => innerWidth));
     const logBody = (await page.locator('.online-log-empty').boundingBox())!;
     expect(logBody.height / (await compact.boundingBox())!.height).toBeGreaterThan(0.7);
