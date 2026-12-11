@@ -18,7 +18,7 @@ import { deploymentStage, deploymentStages } from './step-names';
 import { useTaskClock } from './task-clock';
 import type { DesktopAPI } from './platform';
 import type { ReleaseRequest, ReleaseReview, ReleaseRow, ReleaseRun } from './serial-release';
-import { Badge, Card, Field, Modal } from './ui';
+import { Badge, Card, Field, Modal, WorkflowSteps } from './ui';
 
 export type ReleaseDraft = Omit<ReleaseRequest, 'failurePolicy'>[];
 const labels: Record<ReleaseRow['state'], string> = {
@@ -144,13 +144,7 @@ export function ReleaseManifest({ api, db, run, liveTask, showRun, setShowRun, d
 
   return (
     <section className="release-manifest" aria-label="发布清单">
-      <ol className="release-steps" aria-label="发布步骤">
-        {['编排', '确认', '执行'].map((label, index) => (
-          <li key={label} aria-current={step === index ? 'step' : undefined}>
-            <span>{index + 1}</span>{label}
-          </li>
-        ))}
-      </ol>
+      <WorkflowSteps className="release-steps" label="发布步骤" current={step} labels={['编排', '确认', '执行']} />
       <div className="release-board" ref={board}>
         {error && <p className="warning" role="alert">{error}</p>}
         {step === 0 && <>

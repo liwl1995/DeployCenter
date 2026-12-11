@@ -263,7 +263,7 @@ export function Modal({
   onClose: () => void;
   wide?: boolean;
   closeDisabled?: boolean;
-  size?: 'picker' | 'form' | 'detail' | 'directory';
+  size?: 'picker' | 'form' | 'detail' | 'directory' | 'flow';
 }) {
   const id = useId();
   const ref = useRef<HTMLDivElement>(null);
@@ -288,15 +288,16 @@ export function Modal({
       // 原生单选组里只有选中项进入 Tab 顺序（组内全未选中时第一项进入）。未选中的
       // radio 不能 Tab 聚焦，必须排除，否则会把焦点陷阱边界算到不可聚焦的元素上，
       // 在搜索结果为空、radio 组成为最后一组控件时导致 Tab 跳出弹窗。
+      const available = nodes.filter((e) => e.tabIndex >= 0 && !e.matches(':disabled, input[type="hidden"]') &&
+        !e.closest('[hidden], [inert]') && e.checkVisibility?.({ visibilityProperty: true }) !== false);
       const checkedGroups = new Set<string>();
-      for (const node of nodes) {
+      for (const node of available) {
         if (node instanceof HTMLInputElement && node.type === 'radio' && node.checked) {
           checkedGroups.add(node.name);
         }
       }
       const firstInGroup = new Set<string>();
-      return nodes.filter((e) => {
-        if (e.closest('[hidden]') || e.matches('.entity-select-trigger')) return false;
+      return available.filter((e) => {
         if (e instanceof HTMLInputElement && e.type === 'radio') {
           if (checkedGroups.has(e.name)) return e.checked;
           if (firstInGroup.has(e.name)) return false;
@@ -312,16 +313,27 @@ export function Modal({
         );
       });
     };
-    if (isTopModal(panel)) {
+    const focusDefault = () => {
       const items = controls();
       (
         items.find((e) => e.hasAttribute('data-autofocus')) ||
         items.find((e) => e.matches('input,select,textarea')) ||
-        items[0]
-      )?.focus();
-    }
+        items[0] || panel
+      ).focus({ preventScroll: true });
+    };
+    const ownsFocus = (element: Element | null) => {
+      if (panel.contains(element)) return true;
+      // 更多菜单通过 Portal 放在页面末尾，仍属于打开菜单的那个弹窗。
+      const menu = element?.closest('.entity-action-menu[id]');
+      return !!menu && [...panel.querySelectorAll('[aria-haspopup="menu"][aria-expanded="true"]')]
+        .some((trigger) => trigger.getAttribute('aria-controls') === menu.id);
+    };
+    if (isTopModal(panel)) focusDefault();
+    const keepFocus = () => {
+      if (isTopModal(panel) && !ownsFocus(document.activeElement)) focusDefault();
+    };
     const key = (e: KeyboardEvent) => {
-      if (!isTopModal(panel)) return;
+      if (e.defaultPrevented || !isTopModal(panel)) return;
       if (e.key === 'Escape') {
         if (globalThis.CSS?.supports?.('selector(:open)') && panel.querySelector('.entity-select:open')) return;
         e.preventDefault();
@@ -330,22 +342,28 @@ export function Modal({
       if (e.key === 'Tab') {
         const all = controls(),
           first = all[0],
-          last = all.at(-1);
-        if (e.shiftKey && document.activeElement === first) {
+          last = all.at(-1),
+          active = document.activeElement;
+        if (!first || active === panel || !ownsFocus(active)) {
+          e.preventDefault();
+          ((e.shiftKey ? last : first) ?? panel).focus({ preventScroll: true });
+        } else if (e.shiftKey && active === first) {
           e.preventDefault();
           last?.focus();
-        } else if (!e.shiftKey && document.activeElement === last) {
+        } else if (!e.shiftKey && active === last) {
           e.preventDefault();
           first?.focus();
         }
       }
     };
     document.addEventListener('keydown', key);
+    document.addEventListener('focusin', keepFocus);
     return () => {
       const restoreFocus = isTopModal(panel);
       modalPanels.delete(panel);
       if (!modalPanels.size) document.body.style.overflow = modalBodyOverflow;
       document.removeEventListener('keydown', key);
+      document.removeEventListener('focusin', keepFocus);
       if (restoreFocus && previous?.isConnected) previous.focus({ preventScroll: true });
     };
   }, []);
@@ -356,6 +374,7 @@ export function Modal({
         role="dialog"
         aria-modal="true"
         aria-labelledby={id}
+        tabIndex={-1}
         ref={ref}
       >
         <header>
@@ -375,6 +394,22 @@ export function Modal({
         {footer && <footer className="modal-footer">{footer}</footer>}
       </div>
     </div>
+  );
+}
+export function WorkflowSteps({ labels, current, label, className }: {
+  labels: readonly string[];
+  current: number;
+  label: string;
+  className: string;
+}) {
+  return (
+    <ol className={'workflow-steps ' + className} aria-label={label}>
+      {labels.map((name, index) => (
+        <li key={name} aria-current={index === current ? 'step' : undefined} data-done={index < current || undefined}>
+          <span aria-hidden="true">{index < current ? <Check size={12} /> : index + 1}</span>{name}
+        </li>
+      ))}
+    </ol>
   );
 }
 export function Steps({

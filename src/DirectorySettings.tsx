@@ -1,9 +1,9 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { Check, X } from 'lucide-react';
+import { X } from 'lucide-react';
 import type { DesktopAPI } from './platform';
 import type { DataUsage, DirectoryCheck, DirectoryInfo, DirectoryNotice, ExistingDirectoryCheck, MigrationProgress } from './features';
 import { Button } from './design/ui/button';
-import { Field, Modal } from './ui';
+import { Field, Modal, WorkflowSteps } from './ui';
 import { SettingsGroup } from './SettingsGroup';
 import { storageSize } from './DataSettings';
 import { migrationPercent, migrationDestinationPreview, migrationPhase } from './migration-view';
@@ -14,17 +14,6 @@ const counts: [keyof Counts, string][] = [
   ['services', '服务'], ['targets', '部署目标'], ['servers', '服务器'], ['history', '部署历史'],
 ];
 
-function DirectorySteps({ mode, current }: { mode: Mode; current: number }) {
-  return (
-    <ol className="directory-steps" aria-label="更换数据目录步骤">
-      {['方式', '目录', mode === 'migrate' ? '迁移' : '确认', '待重启'].map((label, index) => (
-        <li key={label} aria-current={index === current ? 'step' : undefined} data-done={index < current || undefined}>
-          <span aria-hidden="true">{index < current ? <Check size={12} /> : index + 1}</span>{label}
-        </li>
-      ))}
-    </ol>
-  );
-}
 
 function DirectoryComparison({ current, target }: { current?: Counts; target: ExistingDirectoryCheck }) {
   return (
@@ -301,7 +290,8 @@ export function DirectorySettings({ api, blocked, beforeMigrate, usage, currentC
               </>
             )}
           </>}>
-          <DirectorySteps mode={displayMode} current={index} />
+          <WorkflowSteps className="directory-steps" label="更换数据目录步骤" current={index}
+            labels={['方式', '目录', displayMode === 'migrate' ? '迁移' : '确认', '待重启']} />
           <div className="directory-stage" key={index + ':' + (finished ? progress.state : '')} tabIndex={-1} ref={stageBody}>
             {active ? (
               <>

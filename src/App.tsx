@@ -177,6 +177,16 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
     scheduleView.current = view;
   }, []);
   const [serviceTab, setServiceTab] = useState('deploy');
+  const [buildDrafts, setBuildDrafts] = useState(() => new Map<string, Partial<Service>>());
+  const changeBuildDraft = (id: string, change?: (previous?: Partial<Service>) => Partial<Service>) => {
+    setBuildDrafts((previous) => {
+      const next = new Map(previous);
+      const draft = change?.(next.get(id));
+      if (draft && Object.keys(draft).length) next.set(id, draft);
+      else next.delete(id);
+      return next;
+    });
+  };
   const [logTarget, setLogTarget] = useState('');
   const [showOperationLogs, setShowOperationLogs] = useState(false);
   const [runtime, setRuntime] = useState<Record<string, OperationStatus>>({});
@@ -636,6 +646,7 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
       const data = await desktop!.importConfig();
       if (data) {
         setDb(data);
+        setBuildDrafts(new Map());
         setRecovery(undefined);
         setServiceId(data.services[0]?.id || '');
         setSelected([]);
@@ -894,6 +905,7 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
       return;
     }
     setDb(next);
+    if (entity === 'service') changeBuildDraft(id);
     setServiceId(current.id);
     setSelected((old) => old.filter((tid) => !removed.has(tid)));
     setArtifact((fixture ? artifactFor : initialArtifact)(current));
@@ -1445,7 +1457,7 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
             subtitle={page === 'deploy' && !viewingOperationLogs && service.description ? service.description : undefined}
             actions={viewingOperationLogs ?
               <Button variant="neutral" size="compact" onClick={() => setShowOperationLogs(false)}><ArrowLeft size={15} />返回运维</Button>
-              : page === 'deploy' && !!db.services.length ?
+              : page === 'deploy' && serviceTab === 'deploy' && !!db.services.length ?
               <Button variant="neutral" size="compact" disabled={!db.servers.length} onClick={() => setDialog({ kind: 'target', value: newTarget() })}><Plus size={15} />添加部署目标</Button>
             : page === 'schedules' ? <Button size="compact" onClick={() => { setServiceTab('deploy'); setPage('deploy'); }}>选择发布目标</Button> : undefined}
           />
@@ -1576,10 +1588,13 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
                     }} />
                 </div>}
               </> : serviceTab === 'records' ? <div ref={serviceScrollRef} className="service-workspace-scroll" key={serviceId}>{renderHistory(true)}</div> :
-                serviceTab === 'build' ? <div ref={serviceScrollRef} className="service-workspace-scroll">
-                  <ServiceForm key={service.id} initial={service} db={db} onClose={() => setServiceTab('deploy')} onNotify={notify}
+                serviceTab === 'build' ? (
+                  <ServiceForm key={service.id} initial={service} db={db} draft={buildDrafts.get(service.id)}
+                    scrollRef={serviceScrollRef} onDraftChange={(change) => changeBuildDraft(service.id, change)}
+                    onClose={() => { changeBuildDraft(service.id); setServiceTab('deploy'); }} onNotify={notify}
                     onSave={(value) => {
                       setDb((old) => ({ ...old, services: upsert(old.services, value) }));
+                      changeBuildDraft(value.id);
                       setArtifact((fixture ? artifactFor : initialArtifact)(value));
                       setJarSelection(undefined);
                       setRetrySource(undefined);
@@ -1587,7 +1602,7 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
                       setInfoRefresh((n) => n + 1);
                       notify('success', '服务配置已保存');
                     }} />
-                </div> : <>
+                ) : <>
                   <div ref={serviceScrollRef} className="service-workspace-scroll">
                     <BuildArtifactChoice name={build === 'existing' ? artifact.name || service.jarName : service.jarName}
                       summary={build === 'existing'
@@ -2114,6 +2129,7 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
             const data = JSON.parse(await f.text());
             if (!validDatabase(data)) throw new Error('配置版本或引用关系无效');
             setDb(pruneHistory(JSON.parse(safeConfigJson(data))));
+            setBuildDrafts(new Map());
             setRecovery(undefined);
             setServiceId(data.services[0].id);
             setSelected([]);

@@ -117,8 +117,10 @@ test('服务器页只列出已保存凭据，单项及全部清除跨重启生�
   await expect(dialog.getByText('验收密码', { exact: true })).toBeVisible();
   await expect(dialog.getByText('验收未保存', { exact: true })).toHaveCount(0);
   await expect(dialog.getByText(/fixture-[ab]/)).toHaveCount(0);
+  const sizeBefore = await dialog.boundingBox();
   await dialog.getByRole('button', { name: '清除 验收密码 的凭据' }).click();
   await expect(dialog.getByText(/清除「验收密码」/)).toBeVisible();
+  expect(await dialog.boundingBox()).toEqual(sizeBefore);
   await dialog.getByRole('button', { name: '确认清除' }).click();
   await expect(dialog.getByText('验收密码', { exact: true })).toHaveCount(0);
   await expect(dialog.getByText('验收私钥', { exact: true })).toBeVisible();

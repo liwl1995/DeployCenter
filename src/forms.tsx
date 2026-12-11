@@ -1,5 +1,5 @@
 import { Button } from './design/ui/button';
-import { useContext, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useContext, useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode, type Ref } from 'react';
 import { PageTabs } from './design/ui/page-tabs';
 import type { DiagnosticResult } from './features';
 import { localJar } from './model';
@@ -24,8 +24,12 @@ import { prototype } from './defaults';
 import { mavenInstallations, mavenPathKey } from './maven';
 import { ToastContext, type Notify } from './Toast';
 type SaveProps<T> = { initial: T; db: Database; onSave: (value: T) => void; onClose: () => void };
-const Submit = ({ onClose, children }: { onClose: () => void; children?: ReactNode }) => (
-  <footer className="modal-actions">
+const Submit = ({ onClose, children, className = 'modal-actions' }: {
+  onClose: () => void;
+  children?: ReactNode;
+  className?: string;
+}) => (
+  <footer className={className}>
     <Button type="button" variant="neutral" size="compact" onClick={onClose}>
       取消
     </Button>
@@ -46,11 +50,26 @@ function relativeProjectDirectory(root: string, directory: string) {
     : directory;
 }
 
-export function ServiceForm({ initial, db, onSave, onClose, onNotify, inDialog = false }: SaveProps<Service> & {
+export function ServiceForm({ initial, db, onSave, onClose, onNotify, inDialog = false, draft,
+  onDraftChange, scrollRef }: SaveProps<Service> & {
   onNotify: Notify;
   inDialog?: boolean;
+  draft?: Partial<Service>;
+  onDraftChange?: (change: (previous?: Partial<Service>) => Partial<Service>) => void;
+  scrollRef?: Ref<HTMLDivElement>;
 }) {
-  const [v, set] = useState(structuredClone(initial));
+  const [local, setLocal] = useState(() => structuredClone(initial));
+  const controlled = !!onDraftChange;
+  const v = useMemo(() => controlled ? { ...initial, ...draft } : local, [controlled, initial, draft, local]);
+  const set = (change: (previous: Service) => Service) => {
+    if (!onDraftChange) {
+      setLocal(change);
+      return;
+    }
+    // 草稿只覆盖用户编辑过的字段，后台刷新仍可更新 Git 信息和图标。
+    onDraftChange((previous) => Object.fromEntries(Object.entries(change({ ...initial, ...previous }))
+      .filter(([key, value]) => !Object.is(value, initial[key as keyof Service]))));
+  };
   const [probing, setProbing] = useState(false);
   const revision = useRef(0);
   const update = (key: keyof Service, value: string) => set((old) => ({ ...old, [key]: value }));
@@ -76,13 +95,13 @@ export function ServiceForm({ initial, db, onSave, onClose, onNotify, inDialog =
   }
   return (
     <form
-      className={inDialog ? 'modal-form' : undefined}
+      className={inDialog ? 'modal-form' : 'service-build-form'}
       onSubmit={(e) => {
         e.preventDefault();
         onSave(v);
       }}
     >
-      <div className={inDialog ? 'modal-form-scroll' : undefined}>
+      <div className={inDialog ? 'modal-form-scroll' : 'service-workspace-scroll'} ref={scrollRef}>
       <div className="form-grid">
         <Field label="服务名称">
           <input required value={v.name} onChange={(e) => update('name', e.target.value)} />
@@ -194,7 +213,7 @@ export function ServiceForm({ initial, db, onSave, onClose, onNotify, inDialog =
         <ShieldCheck size={16} /> JAVA_HOME 和 PATH 只作用于本次构建进程，不修改系统环境变量。
       </p>
       </div>
-      <Submit onClose={onClose}>
+      <Submit onClose={onClose} className={inDialog ? undefined : 'deployment-footer service-build-actions'}>
         {desktop && <Button type="button" variant="neutral" size="compact" busy={probing}
           onClick={() => void verify()}>验证</Button>}
       </Submit>

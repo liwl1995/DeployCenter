@@ -53,7 +53,7 @@ export function ServerCredentials({ api, servers, saved, schedules, onSavedChang
     <Button variant="neutral" size="compact" onClick={() => void openManager()}>
       <KeyRound size={15} />管理凭据
     </Button>
-    {open && <Modal title="管理已保存的凭据" onClose={() => setOpen(false)} closeDisabled={busy} footer={<>
+    {open && <Modal title="管理已保存的凭据" size="flow" onClose={() => setOpen(false)} closeDisabled={busy} footer={<>
       {selection.length ? <>
         <Button variant="neutral" size="compact" disabled={busy} onClick={() => { setSelection([]); setError(''); }}>返回</Button>
         <Button variant="danger" size="compact" busy={busy} onClick={() => void clear()}>确认清除</Button>

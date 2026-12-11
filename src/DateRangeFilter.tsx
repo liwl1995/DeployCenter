@@ -57,7 +57,7 @@ export function DateRangeFilter({
           {statistics ? '日期范围' : '自定义'}
         </Button>
       </div>
-      {!statistics && (value.from || value.to) && (
+      {(!statistics || activePreset === undefined) && (value.from || value.to) && (
         <p className="note" role="status">
           {value.from} 至 {value.to}
         </p>

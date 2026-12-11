@@ -259,7 +259,7 @@ test('启动直接部署，三个配置页列表与详情在三种尺寸下可�
       await expect(page.locator('.entity-detail')).toHaveCount(0);
       const toolbar = page.locator('.entity-toolbar');
       const search = toolbar.getByRole('textbox');
-      const add = toolbar.getByRole('button');
+      const add = toolbar.getByRole('button', { name: /^添加/ });
       expect((await search.boundingBox())!.y).toBeGreaterThanOrEqual(
         (await toolbar.boundingBox())!.y,
       );
@@ -461,6 +461,30 @@ test('界面收尾统一各主页面标题、卡片间距和正式环境标记',
   await expect(iconList.locator('[tabindex="0"]')).toHaveCount(1);
   await page.keyboard.press('Escape');
   await expect(iconList).toBeHidden();
+});
+
+test('服务页头长备注不会挤掉名称，完整标题可查看', async () => {
+  const page = await app.firstWindow();
+  const name = '长服务名称'.repeat(14);
+  const description = '用于验收的长备注'.repeat(14);
+  await page.evaluate(async (values) => {
+    const api = window.deployCenter!;
+    const { database } = await api.load();
+    Object.assign(database.services[0], values);
+    await api.save(database);
+  }, { name, description });
+  await page.reload();
+  await size(1000, 650);
+  const title = page.getByRole('heading', { name, level: 1, exact: true });
+  await expect(title).toHaveAttribute('title', name);
+  const boxes = await title.evaluate((heading) => {
+    const subtitle = heading.parentElement!.querySelector('.page-header-subtitle')!;
+    const action = heading.closest('header')!.querySelector('button')!;
+    return { title: heading.getBoundingClientRect().width, subtitle: subtitle.getBoundingClientRect().width,
+      subtitleRight: subtitle.getBoundingClientRect().right, actionLeft: action.getBoundingClientRect().left };
+  });
+  expect(boxes.title).toBeGreaterThan(boxes.subtitle);
+  expect(boxes.subtitleRight).toBeLessThan(boxes.actionLeft);
 });
 
 test('部署目标工具栏切换长短服务名时保持稳定', async () => {
@@ -1042,6 +1066,17 @@ test('部署统计筛选、热力图和表格可交互，两种主题与高缩�
   await expect(range.getByRole('button', { name: '应用日期范围' })).toBeEnabled();
   await page.keyboard.press('Escape');
   await expect(range).toHaveCount(0);
+  await panel.getByRole('button', { name: '日期范围' }).click();
+  await range.getByRole('button', { name: '上个月' }).click();
+  const first = (await startDay.getAttribute('aria-label'))!;
+  await startDay.press('Enter');
+  await page.keyboard.press('ArrowLeft');
+  const second = (await startDay.getAttribute('aria-label'))!;
+  await page.keyboard.press('Enter');
+  await range.getByRole('button', { name: '应用日期范围' }).click();
+  await expect(panel.getByText([first, second].sort().join(' 至 '), { exact: true })).toBeVisible();
+  await panel.getByRole('button', { name: '近 7 天' }).click();
+  await expect(panel.getByText([first, second].sort().join(' 至 '), { exact: true })).toHaveCount(0);
   const table = panel.getByRole('table', { name: '按服务统计' });
   await expect(panel.getByRole('heading', { name: '平均目标耗时' })).toBeVisible();
   await table.getByRole('button', { name: '最长耗时' }).click();
@@ -1437,9 +1472,9 @@ test('日志优先任务页的八种状态与连续输出在三个尺寸下可�
         await page.keyboard.press('Escape');
       }
       for (const [width, height] of [
+        [900, 600],
         [1000, 620],
         [1280, 800],
-        [1600, 900],
       ]) {
         await app.evaluate(
           ({ BrowserWindow }, [w, h]) => BrowserWindow.getAllWindows()[0].setContentSize(w, h),
@@ -1450,6 +1485,7 @@ test('日志优先任务页的八种状态与连续输出在三个尺寸下可�
           el.scrollTop = 0;
         });
         await expectViewport(page, width, height);
+        await expect(taskPage.locator('.task-duration')).toBeInViewport({ ratio: 1 });
         if (primary)
           await expect(taskPage.getByRole('button', { name: primary, exact: true })).toBeInViewport(
             { ratio: 1 },
@@ -1893,7 +1929,32 @@ test('服务构建验证在表单底部并以提醒显示结果', async () => {
   });
   await page.getByRole('tab', { name: '构建配置', exact: true }).press('Enter');
   const workspace = page.getByRole('region', { name: '服务工作台' });
-  await expect(workspace.locator('.modal-actions button')).toHaveText(['取消', '验证', '保存配置']);
+  const footer = workspace.locator('.service-build-actions');
+  await expect(footer.getByRole('button')).toHaveText(['取消', '验证', '保存配置']);
+  await expect(page.getByRole('button', { name: '添加部署目标', exact: true })).toHaveCount(0);
+  await expect(footer.getByRole('button', { name: '保存配置' })).toBeInViewport({ ratio: 1 });
+  expect(await footer.evaluate((el) => {
+    const before = el.getBoundingClientRect().top;
+    const content = el.previousElementSibling!;
+    content.scrollTop = content.scrollHeight;
+    return Math.abs(el.getBoundingClientRect().top - before);
+  })).toBeLessThan(1);
+  const buildArgs = workspace.getByLabel('构建参数', { exact: true });
+  const savedArgs = await buildArgs.inputValue();
+  await buildArgs.fill('clean package -Pfixture');
+  await workspace.getByRole('tab', { name: '发布记录' }).click();
+  await workspace.getByRole('tab', { name: '构建配置' }).click();
+  await expect(buildArgs).toHaveValue('clean package -Pfixture');
+  expect(await page.evaluate(async () => (await window.deployCenter!.load()).database.services[0].args)).toBe(savedArgs);
+  await page.getByRole('button', { name: '中文空格项目1', exact: true }).click();
+  await workspace.getByRole('tab', { name: '构建配置' }).click();
+  await expect(buildArgs).not.toHaveValue('clean package -Pfixture');
+  await page.getByRole('button', { name: '中文空格项目0', exact: true }).click();
+  await workspace.getByRole('tab', { name: '构建配置' }).click();
+  await expect(buildArgs).toHaveValue('clean package -Pfixture');
+  await footer.getByRole('button', { name: '取消' }).click();
+  await workspace.getByRole('tab', { name: '构建配置' }).click();
+  await expect(buildArgs).toHaveValue(savedArgs);
   const verify = workspace.getByRole('button', { name: '验证', exact: true });
   await verify.scrollIntoViewIfNeeded();
   await verify.press('Enter');
@@ -2208,11 +2269,11 @@ test('进入设置通用页不扫描数据，数据页首次打开时只统计�
   await expect(general).toHaveAttribute('aria-selected', 'true');
   expect(await calls()).toEqual([]);
   await data.click();
-  await expect(page.getByText(/当前占用 2\.0 KB/)).toBeVisible();
+  await expect(page.locator('.storage-overview-total strong')).toHaveText('2.0 KB');
   expect(await calls()).toEqual([['usage'], ['directory', false]]);
   await general.click();
   await data.click();
-  await expect(page.getByText(/当前占用 2\.0 KB/)).toBeVisible();
+  await expect(page.locator('.storage-overview-total strong')).toHaveText('2.0 KB');
   expect(await calls()).toHaveLength(2);
   await general.click();
   await page.getByRole('button', { name: '返回应用', exact: true }).click();

@@ -3,6 +3,8 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import userEvent from '@testing-library/user-event';
 import App from '../src/App';
 import { seed } from '../src/model';
+import { Modal } from '../src/ui';
+import { MoreMenu } from '../src/EntityActions';
 beforeEach(() => {
   localStorage.clear();
 });
@@ -48,6 +50,31 @@ describe('组件交互', () => {
     await user.keyboard('{Escape}');
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(document.activeElement).toBe(button);
+  });
+  it('弹窗所有控件暂时禁用时保留焦点，并允许自己的更多菜单接管焦点', async () => {
+    const user = userEvent.setup();
+    const content = (loading: boolean) => <>
+      <button>背景操作</button>
+      <Modal title="加载" onClose={() => {}} closeDisabled={loading}>
+        {loading ? <button disabled>加载中</button> :
+          <MoreMenu label="弹窗操作" actions={[{ label: '内部操作', onClick: () => {} }]} />}
+      </Modal>
+    </>;
+    const view = render(content(true));
+    const dialog = screen.getByRole('dialog');
+    expect(document.activeElement).toBe(dialog);
+    await user.tab();
+    await user.tab({ shift: true });
+    screen.getByRole('button', { name: '背景操作' }).focus();
+    expect(document.activeElement).toBe(dialog);
+    view.rerender(content(false));
+    await user.tab();
+    expect(document.activeElement).toBe(within(dialog).getByRole('button', { name: '关闭弹窗' }));
+    const more = within(dialog).getByRole('button', { name: '弹窗操作' });
+    await user.click(more);
+    expect(document.activeElement).toBe(screen.getByRole('menuitem', { name: '内部操作' }));
+    await user.keyboard('{Escape}');
+    expect(document.activeElement).toBe(more);
   });
   it('部署目标有独立远程文件名与健康检查配置', async () => {
     const user = userEvent.setup();

@@ -31,6 +31,8 @@ test('镜像紧凑列表、返回位置、输入控件与固定操作栏', async
     await page.getByLabel('服务名称', { exact: true }).fill('镜像界面验收服务');
     await page.getByLabel('服务标识', { exact: true }).fill('image-fixture');
     await page.getByLabel('项目根目录', { exact: true }).fill(dir);
+    await page.getByLabel('产物目录', { exact: true }).fill('target');
+    await page.getByLabel('本地 JAR 文件名', { exact: true }).fill('fixture.jar');
     await button('保存配置').click();
     await button('服务器').click();
     await button('添加服务器').click();

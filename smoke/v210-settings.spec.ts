@@ -113,7 +113,10 @@ for (const scale of [1, 1.25, 1.5]) {
             const directory = content.getByRole('textbox', { name: '当前目录', exact: true });
             expect(await directory.evaluate((input) => {
               const panel = input.closest('.settings-panel')!.getBoundingClientRect();
-              return input.getBoundingClientRect().width >= panel.width - 40;
+              const frame = input.closest('.directory-path')!;
+              const button = frame.querySelector('button')!.getBoundingClientRect();
+              const rect = frame.getBoundingClientRect();
+              return rect.width >= panel.width - 40 && button.right < rect.right;
             })).toBe(true);
           }
           if (name === '关于') {

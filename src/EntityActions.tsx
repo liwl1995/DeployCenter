@@ -1,5 +1,5 @@
 import { Button } from './design/ui/button';
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Check } from 'lucide-react';
 import { Field, Modal } from './ui';
@@ -23,6 +23,7 @@ export function MoreMenu({
   iconOnly?: boolean;
 }) {
   const [open, setOpen] = useState(false);
+  const menuId = useId();
   const [position, setPosition] = useState<{ left: number; top: number }>();
   const trigger = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
@@ -73,6 +74,7 @@ export function MoreMenu({
         aria-label={label}
         aria-haspopup="menu"
         aria-expanded={open}
+        aria-controls={open ? menuId : undefined}
         onClick={() => setOpen(!open)}
         onKeyDown={(event) => {
           if (iconOnly && ['ArrowDown', 'ArrowUp'].includes(event.key)) {
@@ -87,6 +89,7 @@ export function MoreMenu({
         createPortal(
           <div
             ref={menu}
+            id={menuId}
             role="menu"
             tabIndex={-1}
             aria-label={label}

@@ -1,13 +1,19 @@
 import { Button } from './design/ui/button';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import type { Database } from './model';
 import type { DesktopAPI } from './platform';
 import { MavenInstallations } from './MavenInstallations';
 import { Card } from './ui';
 import { MoreMenu } from './EntityActions';
 import { BuildToolTable, type BuildToolCheck } from './BuildToolTable';
-import { WorkspaceTabs } from './WorkspaceLayout';
+import { PageTabs } from './design/ui/page-tabs';
 import type { Notify } from './Toast';
+
+const buildEnvironmentTabs = [
+  { value: 'jdk', label: 'JDK 管理' },
+  { value: 'maven', label: 'Maven 管理' },
+] as const;
+type BuildEnvironmentTab = (typeof buildEnvironmentTabs)[number]['value'];
 
 async function readJdk(api: DesktopAPI, path: string): Promise<BuildToolCheck> {
   try {
@@ -93,6 +99,8 @@ export function BuildEnvironment({
   onDelete: (name: string) => void;
   deletionReason: (name: string) => string;
 }) {
+  const [tab, setTab] = useState<BuildEnvironmentTab>('jdk');
+  const tabsId = useId();
   const { jdks, checking, error, running, refresh, checkJdk } = checks;
   const refreshAction = {
     label: '重新检测',
@@ -102,61 +110,48 @@ export function BuildEnvironment({
   };
   return (
     <>
+      <PageTabs className="service-workspace-tabs" aria-label="构建环境分类" value={tab} onValueChange={setTab}
+        items={[...buildEnvironmentTabs]} idPrefix={tabsId} controls={(value) => tabsId + '-panel-' + value} />
       <div className="service-workspace-scroll">
-      <WorkspaceTabs
-        label="构建环境分类"
-        sections={[
-          {
-            id: 'jdk',
-            label: 'JDK 管理',
-            content: (
-              <Card
-                className="compact-records tools-records"
-                title="本机 JDK"
-                action={
-                  <div className="row">
-                    {onScan && <MoreMenu
-                      label="更多 JDK 管理操作"
-                      actions={[{ label: '扫描本机 JDK', onClick: onScan }, refreshAction]}
-                    />}
-                    <Button variant="default" size="compact" onClick={onAdd}>
-                      添加 JDK
-                    </Button>
-                  </div>
-                }
-              >
-                {db.jdks.length > 0 && <BuildToolTable kind="jdk" onCopy={onCopy}
-                  onOpen={api && ((path) => { void api.openBuildToolDirectory('jdk', path).catch((failure) => onNotify('error', '无法打开 JDK 安装目录', String(failure))); })}
-                  rows={db.jdks.map((jdk) => {
-                    const reason = deletionReason(jdk.name);
-                    return {
-                      ...jdk, id: jdk.name, check: jdks[jdk.name],
-                      checking: checking === jdk.name, waiting: running,
-                      references: db.services.filter((service) => service.jdk === jdk.name).map((service) => service.name),
-                      actions: [
-                        ...(api ? [{ label: '检测版本', disabled: running, onClick: () => void checkJdk(jdk) }] : []),
-                        { label: '删除 JDK 配置', disabled: !!reason, reason, destructive: true, onClick: () => onDelete(jdk.name) },
-                      ],
-                    };
-                  })} />}
-                {!db.jdks.length && (
-                  <p className="empty">尚未配置 JDK。添加完整 JDK 后，服务才能重新构建。</p>
-                )}
-              </Card>
-            ),
-          },
-          {
-            id: 'maven',
-            label: 'Maven 管理',
-            content: <MavenInstallations api={api} db={db} onChange={onChangeMaven} onCopy={onCopy} onNotify={onNotify} />,
-          },
-        ]}
-      />
-      {error && (
-        <p className="warning" role="alert">
-          {error}
-        </p>
-      )}
+        <section role="tabpanel" aria-labelledby={tabsId + '-jdk'} id={tabsId + '-panel-jdk'} hidden={tab !== 'jdk'}>
+          <Card
+            className="compact-records tools-records"
+            title="本机 JDK"
+            action={
+              <div className="row">
+                {onScan && <MoreMenu
+                  label="更多 JDK 管理操作"
+                  actions={[{ label: '扫描本机 JDK', onClick: onScan }, refreshAction]}
+                />}
+                <Button variant="default" size="compact" onClick={onAdd}>
+                  添加 JDK
+                </Button>
+              </div>
+            }
+          >
+            {db.jdks.length > 0 && <BuildToolTable kind="jdk" onCopy={onCopy}
+              onOpen={api && ((path) => { void api.openBuildToolDirectory('jdk', path).catch((failure) => onNotify('error', '无法打开 JDK 安装目录', String(failure))); })}
+              rows={db.jdks.map((jdk) => {
+                const reason = deletionReason(jdk.name);
+                return {
+                  ...jdk, id: jdk.name, check: jdks[jdk.name],
+                  checking: checking === jdk.name, waiting: running,
+                  references: db.services.filter((service) => service.jdk === jdk.name).map((service) => service.name),
+                  actions: [
+                    ...(api ? [{ label: '检测版本', disabled: running, onClick: () => void checkJdk(jdk) }] : []),
+                    { label: '删除 JDK 配置', disabled: !!reason, reason, destructive: true, onClick: () => onDelete(jdk.name) },
+                  ],
+                };
+              })} />}
+            {!db.jdks.length && (
+              <p className="empty">尚未配置 JDK。添加完整 JDK 后，服务才能重新构建。</p>
+            )}
+          </Card>
+          {error && <p className="warning" role="alert">{error}</p>}
+        </section>
+        <section role="tabpanel" aria-labelledby={tabsId + '-maven'} id={tabsId + '-panel-maven'} hidden={tab !== 'maven'}>
+          <MavenInstallations api={api} db={db} onChange={onChangeMaven} onCopy={onCopy} onNotify={onNotify} />
+        </section>
       </div>
       <footer className="deployment-footer">
         <p className="note">JAVA_HOME 和 PATH 仅作用于本次构建，不修改系统环境；版本检测不会执行项目构建。</p>

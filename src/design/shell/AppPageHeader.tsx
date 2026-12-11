@@ -32,6 +32,7 @@ export function AppPageHeader({
   truncateTitle = false,
   className,
 }: AppPageHeaderProps) {
+  const fullTitle = truncateTitle && typeof title === 'string' ? title : undefined;
   return (
     <header
       className={cn(
@@ -54,13 +55,17 @@ export function AppPageHeader({
           </span>
         )}
         <h1
-          className={cn('m-0 whitespace-nowrap', 'text-page', truncateTitle && 'min-w-0 truncate')}
+          className={cn('m-0 whitespace-nowrap', 'text-page', truncateTitle && 'min-w-0 truncate',
+            subtitle && 'page-header-title-with-subtitle')}
+          title={fullTitle}
+          style={fullTitle ? NO_DRAG : undefined}
         >
           {title}
         </h1>
         {(subtitle || titleExtra) && (
           <div className="flex min-w-0 items-center gap-1" style={NO_DRAG}>
-            {subtitle && <span className="whitespace-nowrap text-body text-fg-3">{subtitle}</span>}
+            {subtitle && <span className="page-header-subtitle truncate text-body text-fg-3"
+              title={typeof subtitle === 'string' ? subtitle : undefined}>{subtitle}</span>}
             {titleExtra}
           </div>
         )}
