@@ -3,6 +3,7 @@ import { ArrowLeft, Download, FileText, RefreshCw } from 'lucide-react';
 import { AppPageHeader } from './design/shell/AppPageHeader';
 import { Button } from './design/ui/button';
 import { Field, Modal } from './ui';
+import { useDiscardChanges } from './UnsavedChanges';
 import { VirtualLogs } from './LogViewer';
 import { composeDiff } from './compose-diff';
 import { plainLogText } from './terminal-output';
@@ -23,22 +24,25 @@ export type TextField = {
   yaml?: boolean;
 };
 
-export function DockerActionForm({ title, fields, note, draft, onClose, onSubmit }: {
+export function DockerActionForm({ title, fields, note, draft, guardChanges, onClose, onSubmit }: {
   title: string;
   fields: TextField[];
   note?: string;
   draft?: Record<string, string>;
+  guardChanges?: boolean;
   onClose: () => void;
   onSubmit: (values: Record<string, string>) => void;
 }) {
   const id = useId();
-  const [values, setValues] = useState<Record<string, string>>(() =>
-    draft ?? Object.fromEntries(fields.map((field) => [field.name, field.value ?? field.options?.[0]?.value ?? ''])));
+  const [baseline] = useState(() =>
+    Object.fromEntries(fields.map((field) => [field.name, field.value ?? field.options?.[0]?.value ?? ''])));
+  const [values, setValues] = useState(draft ?? baseline);
   const [error, setError] = useState('');
   const update = (key: string, value: string) => setValues((previous) => ({ ...previous, [key]: value }));
-  return (
-    <Modal title={title} wide={fields.some((field) => field.yaml)} onClose={onClose} footer={<>
-      <Button variant="neutral" onClick={onClose}>取消</Button>
+  const discard = useDiscardChanges(!!guardChanges && fields.some(({ name }) => values[name] !== baseline[name]), onClose);
+  return (<>
+    <Modal title={title} wide={fields.some((field) => field.yaml)} onClose={discard.requestClose} inactive={discard.confirming} footer={<>
+      <Button variant="neutral" onClick={discard.requestClose}>取消</Button>
       <Button type="submit" form={id}>下一步</Button>
     </>}>
       <form id={id} className="docker-modal-stack" onSubmit={(event) => { event.preventDefault(); onSubmit(values); }}>
@@ -63,6 +67,8 @@ export function DockerActionForm({ title, fields, note, draft, onClose, onSubmit
         {error && <p className="warning" role="alert">{error}</p>}
       </form>
     </Modal>
+    {discard.confirmation}
+    </>
   );
 }
 
@@ -312,9 +318,10 @@ export function DockerComposeEditor({ name, files, read, locked, draft, onClose,
     } finally { if (alive.current) setPending(false); }
   };
   const edited = yaml !== initialYaml;
-  return (
-    <Modal title={'Compose 配置 · ' + name} wide size="detail" onClose={onClose} footer={<>
-      <Button variant="neutral" onClick={onClose}>关闭</Button>
+  const discard = useDiscardChanges(edited, onClose);
+  return (<>
+    <Modal title={'Compose 配置 · ' + name} wide size="detail" onClose={discard.requestClose} inactive={discard.confirming} footer={<>
+      <Button variant="neutral" onClick={discard.requestClose}>关闭</Button>
       <Button variant="neutral" onClick={() => void validate()} disabled={(!revision && !canValidateGroup) || pending}>校验配置</Button>
       {!locked && !manifestOnly && <Button variant={edited ? 'default' : 'neutral'} onClick={() => onSave(value)} disabled={!edited || !yaml.trim() || !revision || pending}>保存配置</Button>}
       <Button variant={edited ? 'neutral' : 'default'} onClick={() => onApply(revision ? value : undefined)}
@@ -339,6 +346,8 @@ export function DockerComposeEditor({ name, files, read, locked, draft, onClose,
         {edited && <p className="note">请先保存修改，再应用配置。</p>}
       </div>
     </Modal>
+    {discard.confirmation}
+    </>
   );
 }
 

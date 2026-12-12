@@ -1,5 +1,5 @@
 import { Button } from './design/ui/button';
-import { useContext, useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode, type Ref } from 'react';
+import { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode, type Ref } from 'react';
 import { PageTabs } from './design/ui/page-tabs';
 import type { DiagnosticResult } from './features';
 import { localJar } from './model';
@@ -23,7 +23,30 @@ import { healthTiming } from './health-timing';
 import { prototype } from './defaults';
 import { mavenInstallations, mavenPathKey } from './maven';
 import { ToastContext, type Notify } from './Toast';
-type SaveProps<T> = { initial: T; db: Database; onSave: (value: T) => void; onClose: () => void };
+import { useDiscardChanges } from './UnsavedChanges';
+type SaveProps<T> = { initial: T; db: Database; onSave: (value: T) => void; onClose: () => void; onDirtyChange?: (changed: boolean) => void };
+
+function sameDraft(a: object, b: object) {
+  const encode = (value: object) => JSON.stringify(value, (_, item: unknown) =>
+    item && typeof item === 'object' && !Array.isArray(item)
+      ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => a.localeCompare(b)))
+      : item);
+  return encode(a) === encode(b);
+}
+
+const serviceDraft = (service: Service) => ({
+  ...service, buildTimeout: service.buildTimeout || 1800, logEncoding: service.logEncoding || 'auto',
+});
+const serverDraft = (server: Server) => ({ ...server, sshConfigFile: server.sshConfigFile || '' });
+const targetDraft = (target: Target) => ({
+  ...target,
+  commandTimeout: target.commandTimeout || 120,
+  stabilitySeconds: target.stabilitySeconds || 5,
+  appLogPath: target.appLogPath || '',
+  observation: target.observation ?? { enabled: false, duration: 60 },
+  health: { ...target.health, location: target.health.location || 'remote' },
+  backup: { ...target.backup, keepLast: target.backup.keepLast ?? 0 },
+});
 const Submit = ({ onClose, children, className = 'modal-actions' }: {
   onClose: () => void;
   children?: ReactNode;
@@ -50,7 +73,7 @@ function relativeProjectDirectory(root: string, directory: string) {
     : directory;
 }
 
-export function ServiceForm({ initial, db, onSave, onClose, onNotify, inDialog = false, draft,
+export function ServiceForm({ initial, db, onSave, onClose, onDirtyChange, onNotify, inDialog = false, draft,
   onDraftChange, scrollRef }: SaveProps<Service> & {
   onNotify: Notify;
   inDialog?: boolean;
@@ -61,6 +84,9 @@ export function ServiceForm({ initial, db, onSave, onClose, onNotify, inDialog =
   const [local, setLocal] = useState(() => structuredClone(initial));
   const controlled = !!onDraftChange;
   const v = useMemo(() => controlled ? { ...initial, ...draft } : local, [controlled, initial, draft, local]);
+  const changed = !sameDraft(serviceDraft(initial), serviceDraft(v));
+  useLayoutEffect(() => onDirtyChange?.(changed), [changed, onDirtyChange]);
+  const discard = useDiscardChanges(!inDialog && changed, onClose);
   const set = (change: (previous: Service) => Service) => {
     if (!onDraftChange) {
       setLocal(change);
@@ -93,7 +119,7 @@ export function ServiceForm({ initial, db, onSave, onClose, onNotify, inDialog =
     if (failure === undefined) onNotify('success', '构建配置验证通过');
     else onNotify('error', '构建配置验证失败', failure || '请检查项目目录、JDK 和 Maven 配置');
   }
-  return (
+  return (<>
     <form
       className={inDialog ? 'modal-form' : 'service-build-form'}
       onSubmit={(e) => {
@@ -213,11 +239,13 @@ export function ServiceForm({ initial, db, onSave, onClose, onNotify, inDialog =
         <ShieldCheck size={16} /> JAVA_HOME 和 PATH 只作用于本次构建进程，不修改系统环境变量。
       </p>
       </div>
-      <Submit onClose={onClose} className={inDialog ? undefined : 'deployment-footer service-build-actions'}>
+      <Submit onClose={inDialog ? onClose : discard.requestClose} className={inDialog ? undefined : 'deployment-footer service-build-actions'}>
         {desktop && <Button type="button" variant="neutral" size="compact" busy={probing}
           onClick={() => void verify()}>验证</Button>}
       </Submit>
     </form>
+    {discard.confirmation}
+    </>
   );
 }
 export function ServerForm({
@@ -225,6 +253,7 @@ export function ServerForm({
   db,
   onSave,
   onClose,
+  onDirtyChange,
   encryptionAvailable = true,
   saved = [],
   onTestResult,
@@ -235,6 +264,8 @@ export function ServerForm({
 }) {
   const notify = useContext(ToastContext);
   const [v, set] = useState(structuredClone(initial));
+  const changed = !sameDraft(serverDraft(initial), serverDraft(v));
+  useLayoutEffect(() => onDirtyChange?.(changed), [changed, onDirtyChange]);
   const [candidate, setCandidate] = useState<{ hosts: string[]; warnings: string[] }>({
     hosts: [],
     warnings: [],
@@ -492,9 +523,9 @@ function CommandInput({ id, label, value, onChange, onGenerate }: {
   </div>;
 }
 
-export function TargetForm({ initial, db, onSave, onClose, initialTab }: SaveProps<Target> & { initialTab?: "健康检查" }) {
+export function TargetForm({ initial, db, onSave, onClose, onDirtyChange, initialTab }: SaveProps<Target> & { initialTab?: "健康检查" }) {
   const notify = useContext(ToastContext);
-  const [v, set] = useState(() => ({
+  const [baseline] = useState(() => ({
     ...structuredClone(initial),
     health: {
       ...initial.health,
@@ -502,6 +533,9 @@ export function TargetForm({ initial, db, onSave, onClose, initialTab }: SavePro
       maxWait: healthTiming(initial.health).window,
     },
   }));
+  const [v, set] = useState(baseline);
+  const changed = !sameDraft(targetDraft(baseline), targetDraft(v));
+  useLayoutEffect(() => onDirtyChange?.(changed), [changed, onDirtyChange]);
   const [tab, setTab] = useState<(typeof targetTabs)[number]>(initialTab ?? targetTabs[0]);
   const [error, setError] = useState('');
   const tabId = useId();

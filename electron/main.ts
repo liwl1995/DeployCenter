@@ -1290,6 +1290,14 @@ async function boot() {
           ? { name: mavenInstallationName(file), path: file } : undefined));
       return found.filter((item) => item !== undefined);
     });
+    handle('open-project-directory', async (value) => {
+      const service = storage.database().services.find((entry) => entry.id === id(value));
+      if (!service) throw new Error('服务配置已不存在');
+      const directory = service.root.trim();
+      if (!path.isAbsolute(directory) || !(await fsp.stat(directory).catch(() => undefined))?.isDirectory())
+        throw new Error('项目根目录未配置或不存在');
+      if (await shell.openPath(directory)) throw new Error('资源管理器无法打开该目录');
+    });
     handle('open-build-tool-directory', async (kind, value) => {
       const tool = z.enum(['jdk', 'maven']).parse(kind);
       const db = storage.database();

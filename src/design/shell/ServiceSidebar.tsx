@@ -110,10 +110,11 @@ export function ServiceSidebar({
           <>
             <div className="sidebar-service-heading">
               <span>服务</span>
-              <Button variant="ghost" size="icon-compact" aria-label="搜索服务" onClick={onSearch}
-                disabled={!services.length} aria-description={!services.length ? '添加或导入服务后可搜索' : undefined}>
-                <Search size={14} />
-              </Button>
+              <HoverTip content="全局搜索（Ctrl+K）" side="right">
+                <Button variant="ghost" size="icon-compact" aria-label="全局搜索" aria-keyshortcuts="Control+K" onClick={onSearch}>
+                  <Search size={14} />
+                </Button>
+              </HoverTip>
             </div>
             <div className="sidebar-services">
               {services.map((service, index) => (

@@ -19,8 +19,8 @@ import { useImageJobs } from './use-image-jobs';
 
 type Page = DockerTab | 'tools';
 type EditableDialog =
-  | { kind: 'form'; title: string; fields: TextField[]; build: (values: Record<string, string>) => DockerWrite; note?: string; draft?: Record<string, string> }
   | { kind: 'config'; row: DockerRow; draft?: DockerComposeDraft }
+  | { kind: 'form'; title: string; fields: TextField[]; build: (values: Record<string, string>) => DockerWrite; note?: string; draft?: Record<string, string>; guardChanges?: boolean }
   | { kind: 'cleanup'; selectedKeys?: string[] };
 type Dialog = EditableDialog
   | { kind: 'credential' }
@@ -273,8 +273,8 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
     if (dialog?.kind === 'confirm' && dialog.returnTo) open(dialog.returnTo);
     else close();
   };
-  const form = (title: string, fields: TextField[], build: (values: Record<string, string>) => DockerWrite, note?: string) =>
-    open({ kind: 'form', title, fields, build, note });
+  const form = (title: string, fields: TextField[], build: (values: Record<string, string>) => DockerWrite, note?: string, guardChanges = false) =>
+    open({ kind: 'form', title, fields, build, note, guardChanges });
   const inspect = (title: string, request: DockerRead) => open({ kind: 'read', title, request });
   const openLogs = (row: DockerRow) => {
     if (!logServerKey) return;
@@ -337,7 +337,7 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
     { name: 'directory', label: '服务器项目目录', placeholder: '/srv/compose/web-demo' },
     ...(importing ? [{ name: 'yaml', label: 'compose.yaml', yaml: true }] : []),
   ], (values) => ({ kind: 'compose-register', name: values.name.trim(), directory: values.directory.trim(), yaml: importing ? values.yaml : undefined }),
-  importing ? '服务器校验通过后保存到项目目录。导入后可在项目列表应用配置。' : '使用服务器目录中已有的 Compose 配置。');
+  importing ? '服务器校验通过后保存到项目目录。导入后可在项目列表应用配置。' : '使用服务器目录中已有的 Compose 配置。', true);
 
   const getMenu = (tab: DockerTab, row: DockerRow): MenuAction[] => {
     const protect = !!row.protected || locked;
@@ -753,7 +753,7 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
           onPreview={(config) => confirm('确认运行容器', { kind: 'run', config }, runDetails(config),
             config.ports.some((row) => !row.address) ? dockerDefaultPortBinding : undefined)} />
       </Suspense>}
-      {dialog?.kind === 'form' && <DockerActionForm title={dialog.title} fields={dialog.fields} note={dialog.note} draft={dialog.draft} onClose={close}
+      {dialog?.kind === 'form' && <DockerActionForm title={dialog.title} fields={dialog.fields} note={dialog.note} draft={dialog.draft} guardChanges={dialog.guardChanges} onClose={close}
         onSubmit={(values) => {
           const command = dialog.build(values);
           const details = dialog.fields.filter((field) => !field.yaml).map((field): [string, string] => [

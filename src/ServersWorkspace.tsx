@@ -4,7 +4,7 @@ import { Button } from './design/ui/button';
 import { Badge } from './ui';
 import { serverAddress, fmtTime, type Database, type Server } from './model';
 import { deploymentTime } from './presentation';
-import { EntityDetail, EntityWorkspace } from './WorkspaceLayout';
+import { EntityDetail, EntityWorkspace, type EntityLocation } from './WorkspaceLayout';
 import { EntityIcon } from './entity-icons';
 
 export const serverIdentity = (server: Server) =>
@@ -27,6 +27,7 @@ export function ServersWorkspace({
   onPickIcon,
   credentialManager,
   renderActions: serverActions,
+  location,
 }: {
   db: Database;
   desktop: boolean;
@@ -35,6 +36,7 @@ export function ServersWorkspace({
   onPickIcon: (id: string) => void;
   credentialManager?: ReactNode;
   renderActions: (s: Server) => ReactNode;
+  location?: EntityLocation;
 }) {
   const cardTime = (value: string) => (deploymentTime(value) ? fmtTime(value).slice(5, 16) : '—');
   return (
@@ -81,6 +83,7 @@ export function ServersWorkspace({
         )}
         label="服务器"
         items={db.servers}
+        location={location}
         entityKind="server"
         iconOf={(s) => s.icon}
         onPickIcon={(s) => onPickIcon(s.id)}

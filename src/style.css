@@ -237,7 +237,7 @@ hr {
   border-color: transparent;
 }
 .button.stop-action:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--action-stop-bg) 97%, var(--action-stop-fg));
+  background: color-mix(in srgb, var(--action-stop-bg) 90%, var(--action-stop-fg));
 }
 .link,
 .icon-button,
@@ -1911,6 +1911,7 @@ p.code,
 .modal-wide {
   width: min(100%, 650px);
 }
+.modal-size-compact { width: min(100%, 384px); }
 .modal-size-picker { height: 420px; }
 .modal-size-flow { height: 400px; }
 .modal-size-form { height: 560px; }
@@ -1946,6 +1947,26 @@ p.code,
   padding: 4px 24px 16px;
 }
 .service-picker-results { align-content: start; }
+.workspace-search-group {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  width: 100%;
+  color: var(--text-2);
+  font-size: var(--fs-caption);
+  border-radius: var(--radius-control);
+  padding: var(--space-2) var(--space-2) var(--space-1);
+}
+.workspace-search-group:hover { background: var(--bg-subtle); }
+.workspace-search .service-result {
+  border: 0;
+  border-radius: var(--radius-control);
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-2);
+}
+.workspace-search .service-result[aria-selected='true'] { background: var(--bg-selected); }
+.workspace-search .service-result .grow { min-width: 0; overflow-wrap: anywhere; }
+.workspace-search .service-result > svg { flex: none; }
 .modal-form > .modal-form-tabs,
 .service-picker > .field {
   flex: none;

@@ -559,13 +559,13 @@ test('弹窗固定底栏、路径浏览、服务器提醒和带图标下拉', as
     };
   }, dir);
 
-  await button('搜索服务').click();
-  const picker = dialog('选择服务');
-  const search = picker.getByRole('textbox', { name: '搜索服务' });
+  await button('全局搜索').click();
+  const picker = dialog('全局搜索');
+  const search = picker.getByRole('combobox', { name: '搜索工作区' });
   const searchBox = await search.boundingBox();
   const pickerBox = await picker.boundingBox();
   await search.fill('找不到该服务');
-  await expect(picker.getByRole('status')).toContainText('没有匹配的服务');
+  await expect(picker.getByRole('status')).toContainText('没有匹配的结果');
   expect(await search.boundingBox()).toEqual(searchBox);
   expect(await picker.boundingBox()).toEqual(pickerBox);
   await page.keyboard.press('Escape');
@@ -614,6 +614,20 @@ test('弹窗固定底栏、路径浏览、服务器提醒和带图标下拉', as
   expect(scrolled).toBeGreaterThan(0);
   expect(await serverFooter.boundingBox()).toEqual(footerBox);
   await server.getByRole('button', { name: '取消', exact: true }).click();
+  const discard = dialog('放弃本次修改？');
+  await expect(discard).toHaveCSS('width', '384px');
+  const discardButton = discard.getByRole('button', { name: '放弃修改' });
+  await expect(discardButton).toHaveCSS('background-color', 'rgb(220, 38, 38)');
+  await expect(discardButton).toHaveCSS('color', 'rgb(255, 255, 255)');
+  await discardButton.hover();
+  await expect(discardButton).not.toHaveCSS('background-color', 'rgb(220, 38, 38)');
+  await discard.getByRole('button', { name: '继续编辑' }).click();
+  await expect(server.getByLabel('认证方式', { exact: true })).toHaveValue('key');
+  await expect(server.locator('.modal-form-scroll')).toHaveJSProperty('scrollTop', scrolled);
+  await server.getByLabel('认证方式', { exact: true }).selectOption('alias');
+  await expect(server.getByLabel('SSH 配置文件（可选）', { exact: true })).toHaveValue(dir + '\\ssh-config');
+  await server.getByRole('button', { name: '关闭弹窗' }).click();
+  await dialog('放弃本次修改？').getByRole('button', { name: '放弃修改' }).click();
 
   await button('服务管理').click();
   await button('添加服务').click();
@@ -637,6 +651,7 @@ test('弹窗固定底栏、路径浏览、服务器提醒和带图标下拉', as
   await service.getByRole('button', { name: '浏览… 产物目录' }).click();
   await expect(service.getByLabel('产物目录', { exact: true })).toHaveValue('module');
   await service.getByRole('button', { name: '取消', exact: true }).click();
+  await dialog('放弃本次修改？').getByRole('button', { name: '放弃修改' }).click();
 
   await page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: '部署目标', exact: true }).click();
   const filter = page.getByRole('combobox', { name: '筛选服务' });
@@ -690,6 +705,7 @@ test('弹窗固定底栏、路径浏览、服务器提醒和带图标下拉', as
   await expect.poll(() => page.evaluate(() => window.devicePixelRatio)).toBeCloseTo(1.5);
   await expect(target.getByRole('button', { name: '下一步' })).toBeInViewport({ ratio: 1 });
   await target.getByRole('button', { name: '取消', exact: true }).click();
+  await dialog('放弃本次修改？').getByRole('button', { name: '放弃修改' }).click();
   await button('构建环境').click();
   const note = page.getByRole('main').locator('footer').getByText(/JAVA_HOME 和 PATH/);
   const noteBox = await note.boundingBox();
@@ -701,6 +717,91 @@ test('弹窗固定底栏、路径浏览、服务器提醒和带图标下拉', as
   await page.getByRole('tab', { name: 'Maven 管理' }).press('Enter');
   expect(await note.boundingBox()).toEqual(noteBox);
   await boundaries();
+});
+
+test('全局搜索定位实体，复制服务器与打开本机项目目录', async () => {
+  const page = await app.firstWindow();
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  const search = page.getByRole('dialog', { name: '全局搜索' });
+  const query = search.getByRole('combobox', { name: '搜索工作区' });
+  const editedRoot = path.join(dir, '中文 项目目录');
+  await fs.mkdir(editedRoot);
+  await app.evaluate(({ shell }) => {
+    shell.openPath = async (directory) => {
+      Reflect.set(globalThis, 'openedProjectDirectory', directory);
+      return '';
+    };
+  });
+
+  await page.keyboard.press('Control+k');
+  await expect(query).toBeFocused();
+  const serviceGroup = search.getByRole('button', { name: '服务', exact: true });
+  await expect(serviceGroup).toHaveAttribute('aria-expanded', 'true');
+  await serviceGroup.press('Enter');
+  await expect(serviceGroup).toHaveAttribute('aria-expanded', 'false');
+  await expect(search.getByRole('listbox', { name: '服务', exact: true })).toHaveCount(0);
+  await query.press('ArrowDown');
+  await expect(search.getByRole('listbox', { name: '服务器', exact: true })
+    .getByRole('option', { selected: true })).toBeVisible();
+  await serviceGroup.click();
+  await expect(search.getByRole('listbox', { name: '服务', exact: true })).toBeVisible();
+  await query.fill('环境0');
+  await expect(search.getByRole('option', { name: /环境0.*中文空格项目0.*仅配置不连接0/ })).toBeVisible();
+  await query.press('Enter');
+  await expect(page.getByRole('heading', { name: /环境0/ })).toBeVisible();
+  await expect(page.getByLabel('部署目标详情')).toBeFocused();
+
+  await page.keyboard.press('Control+k');
+  await query.fill('fixture-do-not-connect');
+  await query.press('ArrowDown');
+  await query.press('Enter');
+  await expect(page.getByRole('heading', { name: '仅配置不连接1' })).toBeVisible();
+  await button('更多服务器仅配置不连接1操作').click();
+  await page.getByRole('menuitem', { name: '复制新增' }).click();
+  const copy = page.getByRole('dialog', { name: '复制新增服务器' });
+  await expect(copy.getByLabel('SSH 别名', { exact: true })).toHaveValue('fixture-do-not-connect');
+  await expect(copy.getByLabel('服务器名称')).toHaveValue('仅配置不连接1 副本');
+  await copy.getByLabel('服务器名称').fill('复制验收服务器');
+  await page.keyboard.press('Control+k');
+  await expect(search).toHaveCount(0);
+  await copy.getByRole('button', { name: '保存配置' }).click();
+  await expect(page.getByRole('heading', { name: '复制验收服务器' })).toBeVisible();
+  await expect.poll(async () => page.evaluate(async () => {
+    const { database, savedCredentials } = await window.deployCenter!.load();
+    const server = database.servers.find((entry) => entry.name === '复制验收服务器');
+    return server && {
+      newId: !server.id.startsWith('offline'),
+      sameAlias: server.alias === 'fixture-do-not-connect',
+      original: database.servers.some((entry) => entry.id === 'offline-1' && entry.name === '仅配置不连接1'),
+      used: database.targets.some((target) => target.serverId === server.id),
+      credentialMode: server.credentialMode,
+      saved: savedCredentials?.includes(server.id) ?? false,
+    };
+  })).toEqual({ newId: true, sameAlias: true, original: true, used: false, credentialMode: 'ask', saved: false });
+
+  await button('服务管理').click();
+  const serviceRow = page.locator('.entity-record').filter({ hasText: '中文空格项目0' });
+  await serviceRow.getByRole('button', { name: '编辑', exact: true }).click();
+  const form = page.getByRole('dialog', { name: '服务与构建配置' });
+  const root = form.getByLabel('项目根目录', { exact: true });
+  await root.fill(editedRoot);
+  await form.getByLabel('服务标识', { exact: true }).fill('workspace-smoke');
+  await form.getByRole('button', { name: '保存配置' }).click();
+  await serviceRow.getByRole('button', { name: '更多服务中文空格项目0操作' }).click();
+  await page.getByRole('menuitem', { name: '打开项目目录' }).click();
+  await expect.poll(() => app.evaluate(() => Reflect.get(globalThis, 'openedProjectDirectory'))).toBe(editedRoot);
+
+  await serviceRow.getByRole('button', { name: '编辑', exact: true }).click();
+  await root.fill(editedRoot + '-missing');
+  await root.fill(editedRoot);
+  await form.getByRole('button', { name: '取消' }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await serviceRow.getByRole('button', { name: '编辑', exact: true }).click();
+  await root.fill(editedRoot + '-missing');
+  await form.getByRole('button', { name: '保存配置' }).click();
+  await serviceRow.getByRole('button', { name: '更多服务中文空格项目0操作' }).click();
+  await page.getByRole('menuitem', { name: '打开项目目录' }).click();
+  await expect(page.locator('.toast')).toContainText('项目根目录未配置或不存在');
 });
 
 test('历史默认优先记录，筛选弹层支持应用取消与日期嵌套弹窗', async () => {
@@ -1955,6 +2056,7 @@ test('服务构建验证在表单底部并以提醒显示结果', async () => {
   await workspace.getByRole('tab', { name: '构建配置' }).click();
   await expect(buildArgs).toHaveValue('clean package -Pfixture');
   await footer.getByRole('button', { name: '取消' }).click();
+  await page.getByRole('dialog', { name: '放弃本次修改？' }).getByRole('button', { name: '放弃修改' }).click();
   await workspace.getByRole('tab', { name: '构建配置' }).click();
   await expect(buildArgs).toHaveValue(savedArgs);
   const verify = workspace.getByRole('button', { name: '验证', exact: true });

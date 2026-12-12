@@ -7,6 +7,8 @@ import { EntityIcon, type EntityIconKind } from './entity-icons';
 import type { EntityIcon as EntityIconType } from './model';
 import { settingsIcons, workspaceIcons } from './design/shell/workspace-icons';
 
+export type EntityLocation = { id: string; onOpened: () => void };
+
 /** 卡片入口和单项详情共用状态，返回时恢复列表位置与键盘焦点。 */
 export function EntityWorkspace<T extends { id: string }>({
   label,
@@ -23,6 +25,7 @@ export function EntityWorkspace<T extends { id: string }>({
   entityKind,
   iconOf,
   onPickIcon,
+  location,
   children,
 }: {
   label: string;
@@ -39,6 +42,7 @@ export function EntityWorkspace<T extends { id: string }>({
   entityKind?: EntityIconKind;
   iconOf?: (item: T) => EntityIconType | undefined;
   onPickIcon?: (item: T) => void;
+  location?: EntityLocation;
   children: (item: T) => ReactNode;
 }) {
   const [query, setQuery] = useState('');
@@ -50,6 +54,16 @@ export function EntityWorkspace<T extends { id: string }>({
   const returning = useRef(false);
   const searchId = useId();
   const current = items.find((item) => item.id === selected);
+  useLayoutEffect(() => {
+    if (!location) return;
+    if (items.some((item) => item.id === location.id)) {
+      if (!selected) position.current = root.current?.closest('main')?.scrollTop || 0;
+      origin.current = location.id;
+      setSelected(location.id);
+      if (selected === location.id) root.current?.querySelector<HTMLElement>('.entity-detail')?.focus({ preventScroll: true });
+    }
+    location.onOpened();
+  }, [items, location, selected]);
   useEffect(() => {
     const added = items.find((item) => !previous.current.has(item.id));
     previous.current = new Set(items.map((item) => item.id));

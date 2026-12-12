@@ -2,7 +2,7 @@ import { Plus } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { Button } from './design/ui/button';
 import { EntitySelect } from './EntitySelect';
-import { EntityDetail, EntityWorkspace } from './WorkspaceLayout';
+import { EntityDetail, EntityWorkspace, type EntityLocation } from './WorkspaceLayout';
 import { Badge, Field } from './ui';
 import { fmtTime, modeLabel, remoteJar, type Database, type Target } from './model';
 import { deploymentTime } from './presentation';
@@ -19,6 +19,7 @@ export function TargetsWorkspace({
   onPickIcon,
   renderActions: targetActions,
   runtime,
+  location,
 }: {
   db: Database;
   serviceId: string;
@@ -28,6 +29,7 @@ export function TargetsWorkspace({
   onPickIcon: (id: string) => void;
   renderActions: (target: Target, detail?: boolean) => ReactNode;
   runtime?: Record<string, OperationStatus>;
+  location?: EntityLocation;
 }) {
   const targets = db.targets.filter((target) => target.serviceId === serviceId);
   const prerequisite = !db.services.length ? 'services' : !db.servers.length ? 'servers' : undefined;
@@ -85,6 +87,7 @@ export function TargetsWorkspace({
         key={serviceId}
         label="部署目标"
         items={targets}
+        location={location}
         entityKind="target"
         iconOf={(t) => t.icon}
         onPickIcon={(t) => onPickIcon(t.id)}

@@ -254,6 +254,7 @@ export function Modal({
   onClose,
   wide = false,
   closeDisabled = false,
+  inactive = false,
   size,
 }: {
   title: string;
@@ -263,7 +264,8 @@ export function Modal({
   onClose: () => void;
   wide?: boolean;
   closeDisabled?: boolean;
-  size?: 'picker' | 'form' | 'detail' | 'directory' | 'flow';
+  inactive?: boolean;
+  size?: 'compact' | 'picker' | 'form' | 'detail' | 'directory' | 'flow';
 }) {
   const id = useId();
   const ref = useRef<HTMLDivElement>(null);
@@ -368,7 +370,7 @@ export function Modal({
     };
   }, []);
   return (
-    <div className="overlay">
+    <div className="overlay" inert={inactive || undefined}>
       <div
         className={['modal', wide && 'modal-wide', size && 'modal-size-' + size].filter(Boolean).join(' ')}
         role="dialog"

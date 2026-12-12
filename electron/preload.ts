@@ -70,6 +70,7 @@ const api: DesktopAPI = {
   checkTool: (kind, value) => invoke('check-tool', kind, value),
   detectMavens: () => invoke('detect-mavens'),
   openBuildToolDirectory: (kind, path) => invoke('open-build-tool-directory', kind, path),
+  openProjectDirectory: (serviceId) => invoke('open-project-directory', serviceId),
   resolveAlias: (id) => invoke('resolve-alias', id),
   inspectWorkbench: (id, credential) => invoke('inspect-workbench', id, credential),
   resolveWorkbench: (token, confirmation) => invoke('resolve-workbench', token, confirmation),

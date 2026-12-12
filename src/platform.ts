@@ -224,6 +224,7 @@ export interface DesktopAPI {
   checkTool(kind: 'jdk' | 'maven', value: string): Promise<string>;
   detectMavens(): Promise<NonNullable<Database['mavens']>>;
   openBuildToolDirectory(kind: 'jdk' | 'maven', path: string): Promise<void>;
+  openProjectDirectory(serviceId: string): Promise<void>;
   resolveAlias(serverId: string): Promise<{ host: string; user: string; port: number }>;
   inspectWorkbench(targetId: string, credential?: string): Promise<import('./features').WorkbenchReview>;
   resolveWorkbench(token: string, confirmation: string): Promise<string>;

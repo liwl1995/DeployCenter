@@ -572,6 +572,11 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
     await page.keyboard.press('Escape');
     await expect(importForm).toBeVisible();
     await importForm.getByRole('button', { name: '取消' }).click();
+    const discardDraft = page.getByRole('dialog', { name: '放弃本次修改？' });
+    await discardDraft.getByRole('button', { name: '继续编辑' }).click();
+    await expect(importForm.getByLabel('compose.yaml', { exact: true })).toHaveValue(composeYaml);
+    await importForm.getByRole('button', { name: '取消' }).click();
+    await discardDraft.getByRole('button', { name: '放弃修改' }).click();
     await button('展开 all-running 详情').click();
     await button('查看配置').click();
     const editableConfig = page.getByRole('dialog', { name: 'Compose 配置 · all-running' });
@@ -591,6 +596,7 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
     await expect(editableConfig.getByRole('textbox', { name: '配置文件' })).toHaveValue(composeYaml);
     await expect(editableConfig.getByRole('button', { name: '保存配置', exact: true })).toBeEnabled();
     await page.keyboard.press('Escape');
+    await discardDraft.getByRole('button', { name: '放弃修改' }).click();
     await button('展开 part-running 详情').click();
     await expect.poll(() => page.locator('.docker-drawer-actions').evaluate((footer) => {
       const top = [...footer.querySelectorAll('button')].map((button) => button.getBoundingClientRect().top);
@@ -792,6 +798,7 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
       await composeReview.getByRole('button', { name: '返回编辑' }).press('Enter');
       await expect(editableConfig.getByRole('textbox', { name: '配置文件' })).toHaveValue(composeYaml);
       await page.keyboard.press('Escape');
+      await discardDraft.getByRole('button', { name: '放弃修改' }).click();
       await tab('容器').click();
       await expect(button('运行容器')).toBeInViewport({ ratio: 1 });
       await button('运行容器').press('Enter');

@@ -4,7 +4,7 @@ import { DeployFailurePolicy } from './DeployFailurePolicy';
 import { ArtifactInfo, niceSize } from './ArtifactInfo';
 import { Confirm } from './Confirm';
 import { HistoryDetail } from './HistoryDetail';
-import { ServicePicker } from './ServicePicker';
+import { WorkspaceSearch, type SearchDestination } from './WorkspaceSearch';
 import { ReleaseSchedules, type ScheduleViewState } from './ReleaseSchedules';
 import { ReleaseManifest, type ReleaseDraft } from './ReleaseManifest';
 import type { ReleaseRun } from './serial-release';
@@ -52,6 +52,7 @@ import { recordTask, pruneHistory, canRollback as rollbackAllowed, historyLogs }
 import { CredentialSession } from './credentials';
 import { Badge, Card, Field, Modal, Demo, PathInput, download, hasOpenModal } from './ui';
 import { ServiceForm, ServerForm, TargetForm } from './forms';
+import { DraftModal } from './UnsavedChanges';
 import { IconPicker } from './IconPicker';
 import { EntityIcon as EntityIconView, type EntityIconKind } from './entity-icons';
 import './style.css';
@@ -66,6 +67,7 @@ import type { SnapshotAvailability } from './features';
 import {
   knownCommit,
   cloneService,
+  cloneServer,
   cloneTarget,
   deletionReason,
 } from './presentation';
@@ -87,7 +89,7 @@ import { ServicesWorkspace } from './ServicesWorkspace';
 import { DateRangeFilter } from './DateRangeFilter';
 import { withinDateRange, type DateRange } from './date-range';
 import { taskProgress, readExpandedTargets, saveExpandedTargets } from './layout-state';
-import { Disclosure } from './WorkspaceLayout';
+import { Disclosure, type EntityLocation } from './WorkspaceLayout';
 import { DiagnosticPanel } from './TaskExtras';
 import { TaskView } from './TaskView';
 import type { DiagnosticKind } from './features';
@@ -124,9 +126,9 @@ type Page = WorkspacePage;
 const fixture = prototype && !desktop;
 type Dialog =
   | { kind: 'service'; value: Service }
-  | { kind: 'server'; value: Server }
+  | { kind: 'server'; value: Server; copying?: boolean }
   | { kind: 'target'; value: Target; initialTab?: '健康检查' }
-  | { kind: 'picker' | 'presets' }
+  | { kind: 'search' | 'presets' }
   | { kind: 'confirm'; task: Task; token?: string; returnFocus?: HTMLElement; schedule?: boolean; plan?: ReleaseSchedule; reschedule?: boolean }
   | { kind: 'cancel' }
   | { kind: 'history'; value: History }
@@ -273,6 +275,17 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
   }, [page, refreshSchedules]);
   const [deployNote, setDeployNote] = useState<string>();
   const [dialog, setDialog] = useState<Dialog>(null);
+  const [entityLocation, setEntityLocation] = useState<EntityLocation & { page: 'targets' | 'servers' }>();
+  useEffect(() => {
+    const search = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || !event.ctrlKey || event.altKey || event.shiftKey || event.metaKey ||
+        event.isComposing || event.key.toLowerCase() !== 'k' || hasOpenModal()) return;
+      event.preventDefault();
+      setDialog({ kind: 'search' });
+    };
+    document.addEventListener('keydown', search);
+    return () => document.removeEventListener('keydown', search);
+  }, []);
   const [jdkPath, setJdkPath] = useState('');
   const [iconPicker, setIconPicker] = useState<{ kind: EntityIconKind; id: string } | null>(null);
   const iconPickerEntity = iconPicker
@@ -686,6 +699,29 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
     setServiceTab('ops');
     setPage('deploy');
   }
+  function chooseSearch(destination: SearchDestination) {
+    setDialog(null);
+    if (destination.kind === 'page') {
+      if (destination.page === 'task') openTask();
+      else {
+        if (destination.page === 'deploy') setServiceTab('deploy');
+        setPage(destination.page);
+      }
+    } else if (destination.kind === 'service') {
+      if (destination.id !== serviceId) selectService(destination.id);
+      setServiceTab('deploy');
+      setPage('deploy');
+    } else {
+      const page = destination.kind === 'target' ? 'targets' : 'servers';
+      if (destination.kind === 'target') {
+        const target = db.targets.find((entry) => entry.id === destination.id);
+        if (!target) return;
+        if (target.serviceId !== serviceId) selectService(target.serviceId);
+      }
+      setEntityLocation({ page, id: destination.id, onOpened: () => setEntityLocation(undefined) });
+      setPage(page);
+    }
+  }
   traySelectService.current = (id) => {
     if (id !== serviceId) selectService(id);
     setServiceTab('deploy');
@@ -948,6 +984,17 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
       <MoreMenu
         label={'更多服务' + s.name + '操作'}
         actions={[
+          ...(desktop ? [{
+            label: '打开项目目录',
+            onClick: async () => {
+              try {
+                await desktop!.save(db);
+                await desktop!.openProjectDirectory(s.id);
+              } catch (error) {
+                notify('error', '无法打开项目目录', shortReason(String(error)) + '。请在服务配置中检查项目根目录。');
+              }
+            },
+          }] : []),
           {
             label: '配置目标',
             onClick: () => {
@@ -1095,6 +1142,10 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
       <MoreMenu
         label={'更多服务器' + s.name + '操作'}
         actions={[
+          {
+            label: '复制新增',
+            onClick: () => setDialog({ kind: 'server', value: cloneServer(s), copying: true }),
+          },
           ...(desktop && s.auth === 'alias'
             ? [
                 {
@@ -1419,7 +1470,7 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
           setServiceTab('deploy');
           setPage('deploy');
         }}
-        onSearch={() => db.services.length && setDialog({ kind: 'picker' })}
+        onSearch={() => setDialog({ kind: 'search' })}
         settingsNavigation={<div id="settings-directory" className="settings-directory" />}
         task={taskRunning && currentTask && <button className="sidebar-link sidebar-task"
           aria-current={page === 'task' && !historySnapshot && task?.id === currentTask.id ? 'page' : undefined}
@@ -1853,12 +1904,14 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
             />
           )}
           {page === 'services' && <ServicesWorkspace db={db} taskRows={taskRows} onAdd={openNewService} onPickIcon={(id) => pickIcon('service', id)} renderActions={serviceActions} />}
-          {page === 'targets' && <TargetsWorkspace db={db} serviceId={serviceId} runtime={runtime} onService={selectService} onConfigure={setPage} onAdd={() => setDialog({ kind: 'target', value: newTarget() })} onPickIcon={(id) => pickIcon('target', id)} renderActions={targetActions} />}
+          {page === 'targets' && <TargetsWorkspace db={db} serviceId={serviceId} runtime={runtime} onService={selectService} onConfigure={setPage} onAdd={() => setDialog({ kind: 'target', value: newTarget() })} onPickIcon={(id) => pickIcon('target', id)} renderActions={targetActions}
+            location={entityLocation?.page === 'targets' ? entityLocation : undefined} />}
           {page === 'servers' && (
             <ServersWorkspace
               db={db}
               desktop={!!desktop}
               checks={serverChecks}
+              location={entityLocation?.page === 'servers' ? entityLocation : undefined}
               credentialManager={desktop && <ServerCredentials api={desktop} servers={db.servers} saved={saved}
                 schedules={schedules} onSavedChange={setSaved} notify={notify} />}
               onAdd={() =>
@@ -2177,12 +2230,12 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
         />
       )}
       {dialog?.kind === 'service' && (
-        <Modal title="服务与构建配置" onClose={() => setDialog(null)} wide size="form">
-          <ServiceForm
+        <DraftModal title="服务与构建配置" onClose={() => setDialog(null)} wide size="form" key={dialog.value.id}>
+          {(closeProps) => <ServiceForm
+            {...closeProps}
             inDialog
             initial={dialog.value}
             db={db}
-            onClose={() => setDialog(null)}
             onNotify={notify}
             onSave={(s) => {
               const apply = () => {
@@ -2204,12 +2257,13 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
                 });
               else apply();
             }}
-          />
-        </Modal>
+          />}
+        </DraftModal>
       )}
       {dialog?.kind === 'server' && (
-        <Modal title="服务器配置" onClose={() => setDialog(null)} wide size="form">
-          <ServerForm
+        <DraftModal title={dialog.copying ? '复制新增服务器' : '服务器配置'} onClose={() => setDialog(null)} wide size="form" key={dialog.value.id}>
+          {(closeProps) => <ServerForm
+            {...closeProps}
             initial={dialog.value}
             db={db}
             saved={saved}
@@ -2220,41 +2274,39 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
                 [server.id]: { ok: result.ok, time: result.time, identity: serverIdentity(server) },
               }))
             }
-            onClose={() => setDialog(null)}
             onSave={(s) => {
               setDb((old) => ({ ...old, servers: upsert(old.servers, s) }));
               setDialog(null);
               notify('success', '服务器配置已保存', '选择本机加密时，口令将在下次认证后保存。');
             }}
-          />
-        </Modal>
+          />}
+        </DraftModal>
       )}
       {dialog?.kind === 'target' && (
-        <Modal title="部署目标配置" onClose={() => setDialog(null)} wide size="form">
-          <TargetForm
+        <DraftModal title="部署目标配置" onClose={() => setDialog(null)} wide size="form" key={dialog.value.id}>
+          {(closeProps) => <TargetForm
+            {...closeProps}
             initialTab={dialog.initialTab}
             initial={dialog.value}
             db={db}
-            onClose={() => setDialog(null)}
             onSave={desktop && viewingOperationLogs ? saveLogTarget : saveTarget}
-          />
-        </Modal>
+          />}
+        </DraftModal>
       )}
       {dialog?.kind === 'presets' && (
         <Modal title="部署预设" onClose={() => setDialog(null)} wide>
           {presetShelf()}
         </Modal>
       )}
-      {dialog?.kind === 'picker' && (
-        <Modal title="选择服务" onClose={() => setDialog(null)} size="picker">
-          <ServicePicker
+      {dialog?.kind === 'search' && (
+        <Modal title="全局搜索" onClose={() => setDialog(null)} size="picker" footer={
+          <small className="note">↑ ↓ 选择 · Enter 打开 · Esc 关闭</small>
+        }>
+          <WorkspaceSearch
             db={db}
-            onChoose={(id) => {
-              selectService(id);
-              setServiceTab('deploy');
-              setPage('deploy');
-              setDialog(null);
-            }}
+            visiblePages={workspacePages.map(({ page }) => page).filter((page) => isWorkspacePageVisible(page) &&
+              (page !== 'task' || !!(taskRunning && currentTask)) && (page !== 'deploy' || !!db.services.length))}
+            onChoose={chooseSearch}
           />
         </Modal>
       )}

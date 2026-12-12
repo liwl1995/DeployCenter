@@ -1,4 +1,4 @@
-import type { Database, Service, Target, Task, TargetStatus } from './model';
+import type { Database, Server, Service, Target, Task, TargetStatus } from './model';
 
 // Record 的键覆盖类型联合；新增内部枚举而未补中文时，类型检查和覆盖测试都会失败。
 export const taskLabels: Record<Task['status'], string> = {
@@ -122,6 +122,9 @@ export function cloneService(service: Service, id: string = crypto.randomUUID())
     code: service.code + '-copy',
     git: { branch: '未检查', commit: '未记录', time: new Date(0).toISOString() },
   };
+}
+export function cloneServer(server: Server, id: string = crypto.randomUUID()): Server {
+  return { ...structuredClone(server), id, name: server.name + ' 副本', credentialMode: 'ask' };
 }
 export function cloneTarget(target: Target, id: string = crypto.randomUUID()): Target {
   return {
