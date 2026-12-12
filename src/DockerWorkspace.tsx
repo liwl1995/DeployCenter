@@ -8,7 +8,7 @@ import { DockerActionForm, DockerCleanup, DockerComposeDiff, DockerComposeEditor
 import type { Notify } from './Toast';
 import { EntitySelect } from './EntitySelect';
 import { DockerPortSummary, DockerResourceDetails, shortDockerId } from './DockerResourceDetails';
-import { dockerConfirmation, dockerDefaultPortBinding, dockerLogServerKey, dockerTabs, imageIdValue, type DockerJob, type DockerLogRead, type DockerRead, type DockerRow, type DockerRun, type DockerSnapshot, type DockerTab, type DockerWrite } from './docker-management';
+import { dockerConfirmation, dockerDefaultPortBinding, dockerJobTabs, dockerLogServerKey, dockerTabs, imageIdValue, type DockerJob, type DockerLogRead, type DockerRead, type DockerRow, type DockerRun, type DockerTab, type DockerWrite } from './docker-management';
 import { MoreMenu, type MenuAction } from './EntityActions';
 import { DockerTaskHistory, type DockerTaskKey } from './DockerTaskHistory';
 import { operationLabels } from './operations';
@@ -16,6 +16,8 @@ import type { Database } from './model';
 import type { DesktopAPI } from './platform';
 import { Badge, Field, Modal } from './ui';
 import { useImageJobs } from './use-image-jobs';
+import { useDockerInventory } from './use-docker-inventory';
+import { useDockerJobs } from './use-docker-jobs';
 
 type Page = DockerTab | 'tools';
 type EditableDialog =
@@ -114,23 +116,14 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
   const [toolsOpened, setToolsOpened] = useState(false);
   const [importRequest, setImportRequest] = useState<{ server: string; id: number }>();
   const [dialog, setDialog] = useState<Dialog>();
-  const [result, setResult] = useState<Record<string, DockerSnapshot>>({});
-  const [error, setError] = useState('');
   const [working, setWorking] = useState(false);
-  const [refreshing, setRefreshing] = useState(false);
-  const [updated, setUpdated] = useState<Record<string, number>>({});
   const [composeServices, setComposeServices] = useState<{ key: string; names?: string[]; error?: string }>();
-  const [jobs, setJobs] = useState<DockerJob[]>([]);
-  const [jobError, setJobError] = useState<string>();
   const imageHistory = useImageJobs(api);
   const [dialogError, setDialogError] = useState('');
   const [confirmation, setConfirmation] = useState('');
   const [credentials, setCredentials] = useState('');
   const [aliasAddresses, setAliasAddresses] = useState<Record<string, string>>({});
   const [view, setView] = useState<Record<string, { query: string; filter: string; expanded?: string; grouped?: boolean; folded?: string[] }>>({});
-  const secrets = useRef(new Map<string, string>());
-  const refreshAfterJob = useRef(new Map<string, string>());
-  const requestId = useRef(0);
   const [logs, setLogs] = useState<{ name: string; serverKey: string; request: DockerLogRead & { viewId: string } }>();
   const resources = useRef<HTMLDivElement>(null);
   const scrollPositions = useRef(new Map<string, number>());
@@ -150,15 +143,24 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
   }, [api, logViewId]);
   useEffect(() => { if (logs && !activeLogs) setLogs(undefined); }, [logs, activeLogs]);
   const auth = server?.auth;
-  const credentialMode = server?.credentialMode;
-  const snapshot = currentId ? result[currentId] : undefined;
+  const { snapshot, error, refreshing, secrets, requiresPassword, load } =
+    useDockerInventory(api, server, page === 'tools' ? 'images' : page, onCredentialSaved);
+  const refreshFinishedJob = (job: DockerJob) => {
+    if (currentId && job.serverId === currentId && !requiresPassword && job.status !== 'cancelled' && job.refreshTabs?.length)
+      void load(currentId, secrets.current.get(currentId), job.refreshTabs);
+  };
+  const { jobs, error: jobError, recordStarted } = useDockerJobs(api, refreshFinishedJob);
+  const tabState = page === 'tools' ? undefined : snapshot?.inventory?.[page];
+  const ready = (...tabs: DockerTab[]) => tabs.every((tab) => snapshot?.inventory?.[tab]?.state === 'ready');
+  const canRun = ready('containers', 'images', 'networks', 'volumes');
   const isProduction = !!server && (snapshot?.production || db.targets.some((target) => target.serverId === currentId && target.production));
   const busy = jobs.some((job) => job.status === 'running');
   const taskRunning = busy || imageHistory.jobs?.some((job) => job.status === 'running');
-  const locked = working || busy || !!error || !!snapshot?.registrationWarning;
+  const locked = working || busy || !!error || !!snapshot?.registrationWarning || tabState?.state !== 'ready';
   const lockReason = working ? '正在读取或提交，请稍候。' : busy ? '请等待当前容器任务完成。'
-    : error ? '请先刷新服务器资源。' : snapshot?.registrationWarning ? '请修复 Compose 登记后刷新。' : undefined;
-  const hasVolumeHelper = snapshot?.resources.images.some((row) => row.id === 'busybox:1.37');
+    : error ? '请先刷新服务器资源。' : snapshot?.registrationWarning ? '请修复 Compose 登记后刷新。'
+      : tabState?.state !== 'ready' ? '请先刷新并核实当前资源。' : undefined;
+  const hasVolumeHelper = ready('images') && snapshot?.resources.images.some((row) => row.id === 'busybox:1.37');
   const activeViewKey = currentId + ':' + page;
   const activeView = view[activeViewKey] || { query: '', filter: '' };
   const setActiveView = (patch: Partial<(typeof view)[string]>) =>
@@ -172,50 +174,23 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
     if (!currentId) return Promise.reject(new Error('请选择服务器'));
     return api.dockerRead(currentId, secrets.current.get(currentId) || '', request);
   }, [api, currentId]);
-  const load = useCallback(async (target: string, supplied = '') => {
-    const sequence = ++requestId.current;
-    setWorking(true);
-    setRefreshing(true);
-    setError('');
-    try {
-      const response = await api.dockerRead(target, supplied, { kind: 'list' });
-      if (response.kind === 'list' && response.credentialSaved) onCredentialSaved(target);
-      if (sequence === requestId.current && response.kind === 'list') {
-        if (response.credentialSaved) secrets.current.delete(target);
-        else if (supplied) secrets.current.set(target, supplied);
-        setResult((previous) => ({ ...previous, [target]: response.snapshot }));
-        setUpdated((previous) => ({ ...previous, [target]: Date.now() }));
-        setView((previous) => {
-          let next = previous;
-          for (const { value } of dockerTabs) {
-            const key = target + ':' + value;
-            const filter = previous[key]?.filter;
-            if (filter && !response.snapshot.resources[value].some((row) => resourceFilters(value, row).includes(filter))) {
-              next = { ...next, [key]: { ...previous[key], filter: '' } };
-            }
-          }
-          return next;
-        });
-      }
-    } catch (reason) {
-      if (sequence === requestId.current) setError(dockerError(reason));
-    } finally {
-      if (sequence === requestId.current) { setWorking(false); setRefreshing(false); }
-    }
-  }, [api, onCredentialSaved]);
-  const requiresPassword = auth === 'password' && credentialMode === 'ask' && !!currentId && !secrets.current.has(currentId);
   const credentialError = /请输入 SSH 登录密码|已存凭据无法解密|认证失败|private\s*key|passphrase/i.test(error);
-  const allowCredential = server && auth !== 'alias' && !working &&
+  const allowCredential = server && auth !== 'alias' && !working && !refreshing &&
     (requiresPassword || credentialError || (!snapshot && auth === 'key' && !!error));
   useEffect(() => {
-    setError('');
-    setWorking(false);
-    setRefreshing(false);
-    if (currentId && (auth !== 'password' || credentialMode === 'windows' || secrets.current.has(currentId)))
-      void load(currentId, secrets.current.get(currentId));
-    return () => { requestId.current++; };
-  }, [currentId, load, auth, credentialMode]);
-  useEffect(() => () => { secrets.current.clear(); }, []);
+    if (!snapshot || !currentId) return;
+    setView((previous) => {
+      let next = previous;
+      for (const { value } of dockerTabs) {
+        if (snapshot.inventory?.[value]?.state !== 'ready') continue;
+        const key = currentId + ':' + value;
+        const filter = previous[key]?.filter;
+        if (filter && !snapshot.resources[value].some((row) => resourceFilters(value, row).includes(filter)))
+          next = { ...next, [key]: { ...previous[key], filter: '' } };
+      }
+      return next;
+    });
+  }, [snapshot, currentId]);
   useEffect(() => {
     let active = true;
     const aliases = db.servers.filter((item) => item.auth === 'alias');
@@ -227,36 +202,9 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
     return () => { active = false; };
   }, [api, db.servers]);
 
-  useEffect(() => {
-    let alive = true;
-    let running = '';
-    let timer: ReturnType<typeof setTimeout>;
-    const check = async () => {
-      try {
-        const items = await api.dockerJobs();
-        if (!alive) return;
-        setJobs(items);
-        setJobError('');
-        let refreshCurrent = !!running && !items.some((job) => job.id === running && job.status === 'running');
-        for (const job of items) if (job.status !== 'running' && refreshAfterJob.current.has(job.id)) {
-          refreshCurrent ||= refreshAfterJob.current.get(job.id) === currentId;
-          refreshAfterJob.current.delete(job.id);
-        }
-        if (refreshCurrent) {
-          if (currentId && (secrets.current.has(currentId) || !requiresPassword)) void load(currentId, secrets.current.get(currentId));
-        }
-        running = items.find((job) => job.status === 'running')?.id || '';
-      } catch (reason) {
-        if (alive) setJobError(dockerError(reason));
-      }
-      if (alive) timer = setTimeout(check, running ? 700 : 1400);
-    };
-    void check();
-    return () => { alive = false; clearTimeout(timer); };
-  }, [api, currentId, load, requiresPassword]);
   useEffect(() => api.onEvent((event) => {
     if (event.kind === 'image-job' && event.job.kind === 'import' && event.job.status === 'success' &&
-        currentId && !requiresPassword && event.job.server === server?.name) void load(currentId, secrets.current.get(currentId));
+        currentId && !requiresPassword && event.job.server === server?.name) void load(currentId, secrets.current.get(currentId), ['images']);
   }), [api, currentId, load, requiresPassword, server?.name]);
 
   const open = (next: Dialog) => { setDialogError(''); setDialog(next); };
@@ -307,8 +255,7 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
     setDialogError('');
     try {
       const job = await api.dockerStart(currentId, secrets.current.get(currentId) || '', command, confirmation);
-      refreshAfterJob.current.set(job.id, currentId);
-      setJobs((previous) => [job, ...previous.filter((entry) => entry.id !== job.id)]);
+      recordStarted({ ...job, serverId: job.serverId ?? currentId, refreshTabs: job.refreshTabs ?? dockerJobTabs(command) });
       open({ kind: 'jobs', key: `docker:${job.id}` });
     } catch (reason) {
       setDialogError(dockerError(reason));
@@ -367,7 +314,7 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
           startForm({ name: row.name + '-copy', image: source.id,
             ...(restart && ['no', 'always', 'unless-stopped', 'on-failure'].includes(restart) ? { restart } : {}),
             ...(snapshot?.resources.networks.some((item) => item.name === network && item.protected !== '由 Compose 项目管理') ? { network } : {}) });
-        }, protect || !source),
+        }, protect || !source || !canRun, !canRun ? '等待运行容器所需的资源清单。' : undefined),
         command('删除容器', { kind: 'container', action: 'rm', id: row.id }, locked || !row.removable,
           { message: '删除容器可写层，保留镜像和数据卷。', destructive: true }),
       ];
@@ -376,7 +323,7 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
       const imageId = row.facts.find(([label]) => label === '镜像 ID')?.[1];
       const untag = row.id !== imageId && (row.imageTagCount || 0) > 1;
       return [
-        label('运行容器', () => startForm({ image: row.id }), locked, lockReason),
+        label('运行容器', () => startForm({ image: row.id }), locked || !canRun, lockReason || (!canRun ? '等待运行容器所需的资源清单。' : undefined)),
         label('添加标签', () => form('添加镜像标签', [{ name: 'name', label: '仓库名与新标签', placeholder: 'nginx:review' }],
           (values) => ({ kind: 'image', id: row.id, action: 'tag', name: values.name.trim() })), locked, lockReason),
         command('推送至仓库', { kind: 'image', action: 'push', id: row.id }, locked || row.id.startsWith('sha256:'),
@@ -456,7 +403,7 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
   };
 
   const items = page === 'tools' ? [] : snapshot?.resources[page] || [];
-  const availableFilters = new Set(items.flatMap((row) => resourceFilters(page, row)));
+  const availableFilters = new Set(tabState?.state === 'unverified' ? [] : items.flatMap((row) => resourceFilters(page, row)));
   const filterOptions = page === 'networks' || page === 'volumes'
     ? ['有引用', '无引用', '受保护'].filter((option) => availableFilters.has(option)) : [...availableFilters];
   const activeFilter = availableFilters.has(activeView.filter) ? activeView.filter : '';
@@ -482,8 +429,8 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
   const drawerReasons = page === 'networks' || page === 'volumes'
     ? [...new Set(drawerPrimary.flatMap((action) => action.reason ? [action.reason] : []))].filter((reason) => reason !== selected?.protected)
     : [];
-  const composeId = page === 'compose' && selected?.configFiles?.length ? selected.id : '';
-  const composeKey = currentId + ':' + composeId + ':' + (currentId ? updated[currentId] : 0);
+  const composeId = page === 'compose' && ready('compose') && selected?.configFiles?.length ? selected.id : '';
+  const composeKey = currentId + ':' + composeId + ':' + snapshot?.inventory?.compose?.updated;
   useEffect(() => {
     if (!composeId) return;
     let active = true;
@@ -513,7 +460,9 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
     else groups.set(key, [row]);
   }
   const version = snapshot ? 'Docker ' + snapshot.engine + (snapshot.compose ? ' · Compose ' + snapshot.compose : '') : '';
-  const lastUpdated = currentId && updated[currentId] ? new Date(updated[currentId]).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+  const lastUpdated = tabState?.updated ? new Date(tabState.updated).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+  const tabPending = tabState?.state === 'pending';
+  const tabError = tabState?.state === 'error' || tabState?.state === 'unverified' ? tabState : undefined;
   const proof = dialog?.kind === 'confirm' && server ? dockerConfirmation(dialog.command, server.name, !!isProduction) : '';
   const configDiff = dialog?.kind === 'confirm' && dialog.command.kind === 'compose' && dialog.command.action === 'save'
     && dialog.returnTo?.kind === 'config' ? dialog.returnTo.draft : undefined;
@@ -538,7 +487,7 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
             </small>}
         </div>}
         actions={<>
-          {page !== 'tools' && snapshot && <Button variant="ghost" size="icon-compact" title="存储与清理" aria-label="存储与清理" onClick={() => open({ kind: 'cleanup' })}><DatabaseIcon size={16} /></Button>}
+          {page !== 'tools' && snapshot && <Button variant="ghost" size="icon-compact" title="存储与清理" aria-label="存储与清理" disabled={!ready('containers', 'images', 'networks', 'volumes') || !!error} onClick={() => open({ kind: 'cleanup' })}><DatabaseIcon size={16} /></Button>}
           <Button variant="ghost" size="icon-compact" className="docker-jobs-button" title={taskRunning ? '任务记录 · 执行中' : '任务记录'} aria-label="任务记录"
             aria-description={taskRunning ? '有任务执行中' : undefined}
             onClick={() => open({ kind: 'jobs' })}><Clock3 size={16} />{taskRunning && <i />}</Button>
@@ -557,12 +506,12 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
         {server ? <>
           {error && <div className="warning row spread wrap" role="alert"><span>{error}</span>
             <Button variant="neutral" size="compact" disabled={working} onClick={() => allowCredential ? open({ kind: 'credential' }) : void load(server.id, secrets.current.get(server.id))}>{allowCredential ? '输入 SSH 凭据' : '重试'}</Button></div>}
-          {!snapshot && <p className="empty" role="status">{working ? '正在连接服务器并读取 Docker 资源…' : requiresPassword ? '请输入 SSH 登录密码后读取 Docker 资源。' : error ? '检查连接和服务器 Docker 权限后重试。' : '正在准备读取 Docker 资源…'}</p>}
+          {!snapshot && <p className="empty" role="status">{refreshing ? '正在连接服务器并读取 Docker 资源…' : requiresPassword ? '请输入 SSH 登录密码后读取 Docker 资源。' : error ? '检查连接和服务器 Docker 权限后重试。' : '正在准备读取 Docker 资源…'}</p>}
           {allowCredential && !error && <div className="row docker-credential-action"><Button variant="neutral" size="compact" onClick={() => open({ kind: 'credential' })}><KeyRound size={14} />输入 SSH 凭据</Button></div>}
           {snapshot && <>
             {snapshot.registrationWarning && <div className="warning row spread wrap" role="alert">
               <span>{snapshot.registrationWarning}{!snapshot.registrationCanRestore && ' 未找到可用备份，请检查数据目录中的原文件。'}</span>
-              {snapshot.registrationCanRestore && <Button variant="neutral" size="compact" disabled={working || busy}
+              {snapshot.registrationCanRestore && <Button variant="neutral" size="compact" disabled={working || busy || refreshing}
                 onClick={() => open({ kind: 'restore-compose' })}>恢复 Compose 登记</Button>}
             </div>}
             {snapshot.registrationRebindWarning && <div className="warning" role="alert">{snapshot.registrationRebindWarning}</div>}
@@ -589,10 +538,11 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
                   onChange={(e) => setActiveView({ grouped: e.target.checked })} />按项目分组</label>}
               </div>
               <div className="row wrap">
-                {lastUpdated && <small className="docker-updated" aria-live="polite">更新于 {lastUpdated}</small>}
+                <small className="docker-updated" aria-live="polite">{tabPending && !error ? '正在读取…'
+                  : lastUpdated ? (tabError || error ? '上次更新 ' : '更新于 ') + lastUpdated : ''}</small>
                 <Button variant="ghost" size="icon-compact" aria-label="刷新" title={refreshing ? '正在刷新' : '刷新'} aria-busy={refreshing} disabled={working}
                   onClick={() => void load(server.id, secrets.current.get(server.id))}><RefreshCw size={15} className={refreshing ? 'docker-refreshing' : undefined} /></Button>
-                {page === 'containers' && <Button size="compact" disabled={locked || !snapshot.resources.images.length} onClick={() => startForm()}><Plus size={14} />运行容器</Button>}
+                {page === 'containers' && <Button size="compact" disabled={locked || !canRun || !snapshot.resources.images.length} onClick={() => startForm()}><Plus size={14} />运行容器</Button>}
                 {page === 'images' && <>
                   <Button variant="neutral" size="compact" onClick={() => {
                     setImportRequest((old) => ({ server: server.id, id: (old?.id || 0) + 1 }));
@@ -614,8 +564,13 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
                   (value) => ({ kind: 'volume-create', name: value.name.trim() }))}><Plus size={14} />创建数据卷</Button>}
               </div>
             </div>
-            {page === 'compose' && !snapshot.compose && <p className="notice">该服务器未检测到 Docker Compose V2。</p>}
-            <div className="docker-table-wrap" ref={resources} aria-busy={refreshing}
+            {tabError && <div className="warning row spread wrap" role="alert">
+              <span>{tabError.reason}{tabError.state === 'error' && lastUpdated && ' 正在显示上次读取的清单。'}</span>
+              <Button variant="neutral" size="compact" disabled={working || refreshing}
+                onClick={() => void load(server.id, secrets.current.get(server.id), [page])}>重试此页</Button>
+            </div>}
+            {page === 'compose' && tabState?.state === 'ready' && !snapshot.compose && <p className="notice">该服务器未检测到 Docker Compose V2。</p>}
+            <div className="docker-table-wrap" ref={resources} aria-busy={tabPending && !error}
               onScroll={(event) => scrollPositions.current.set(activeViewKey, event.currentTarget.scrollTop)}>
               <table className="docker-table" data-resource={page} aria-label={dockerTabs.find((item) => item.value === page)?.label + '列表'}>
                 <colgroup>
@@ -677,7 +632,10 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
                   </tbody>;
                 })}
               </table>
-              {!filtered.length ? <p className="empty">{items.length ? '没有匹配的资源，请调整搜索或筛选。' : '当前服务器暂无资源。'}</p>
+              {!filtered.length ? <p className="empty"> {items.length ? '没有匹配的资源，请调整搜索或筛选。'
+                : error || tabError?.state === 'error' ? '当前清单读取失败，请重试。'
+                : tabError ? '容器引用尚未确认，请刷新后重试。'
+                : tabPending ? '正在读取当前清单…' : '当前服务器暂无资源。'}</p>
               : <p className="note docker-count">共 {filtered.length} 项</p>}
             </div>
           </>}
@@ -704,7 +662,7 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
                   ...(selected.name.length > 28 ? [['卷名', selected.name] as [string, string]] : []),
                   ...(selected.createdAt ? [['创建时间', dateLabel(selected.createdAt)] as [string, string]] : []),
                 ] : []} />
-            {page === 'compose' && <section className="docker-detail-group">
+              {page === 'compose' && tabState?.state !== 'unverified' && <section className="docker-detail-group">
               <h3>{selectedServices?.names ? '服务' : '已创建的服务'}</h3>
               <ul className="docker-detail-tags">
                 {missingServices.map((name) => <li key={name} className="docker-detail-tag docker-member-warn">{name} · 未创建</li>)}

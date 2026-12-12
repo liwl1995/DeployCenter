@@ -9,6 +9,10 @@ export const dockerTabs = [
 ] as const;
 
 export type DockerTab = (typeof dockerTabs)[number]['value'];
+export type DockerInventoryState =
+  | { state: 'pending'; updated?: number }
+  | { state: 'ready'; updated: number }
+  | { state: 'error' | 'unverified'; reason: string; updated?: number };
 export const imageIdValue = (value: string) => value.replace(/^sha256:/, '');
 export const dockerImageIdPattern = /^sha256:[a-f0-9]{64}$/;
 export const dockerDefaultPortBinding = '监听地址留空时使用 Docker 默认绑定，通常会将端口开放到服务器的所有网络接口。';
@@ -47,6 +51,7 @@ export type DockerSnapshot = {
   registrationCanRestore?: boolean;
   registrationRebind?: { revision: string; projects: { name: string; files: string[] }[] };
   registrationRebindWarning?: string;
+  inventory?: Partial<Record<DockerTab, DockerInventoryState>>;
   resources: Record<DockerTab, DockerRow[]>;
 };
 
@@ -89,7 +94,8 @@ export function dockerLogServerKey(server: Server) {
 }
 
 export type DockerRead =
-  | { kind: 'list' | 'storage' }
+  | { kind: 'list'; requestId?: string; priority?: DockerTab; tabs?: DockerTab[] }
+  | { kind: 'storage' }
   | DockerLogRead
   | { kind: 'stats' | 'top'; id: string }
   | { kind: 'compose-services'; id: string }
@@ -110,16 +116,44 @@ export type DockerVolumeTransfer = { kind: 'backup' | 'restore'; bytes: number; 
 export type DockerJob = {
   id: string;
   server: string;
+  serverId?: string;
+  refreshTabs?: DockerTab[];
   title: string;
   status: 'running' | 'done' | 'failed' | 'unknown' | 'cancelled';
   started: number;
   finished?: number;
   target?: string;
   lines: string[];
+  /** 与日志逐行对应。旧任务缺少时间的行保留为空。 */
+  lineTimes?: (number | null)[];
   canCancel: boolean;
   volumeTransfer?: DockerVolumeTransfer;
 };
 export const dockerJobLimit = 80;
+
+/** 刷新受影响的资源及其引用关系。 */
+export function dockerJobTabs(command: DockerWrite): DockerTab[] {
+  switch (command.kind) {
+    case 'image': return command.action === 'save' || command.action === 'push' ? [] : ['images'];
+    case 'image-pull': return ['images'];
+    case 'volume-create': return ['volumes'];
+    case 'volume': return command.action === 'backup' || command.action === 'backup-compose' ? [] : ['volumes'];
+    case 'network-create': return ['networks'];
+    case 'network': return command.action === 'rm' ? ['networks'] : ['containers', 'networks'];
+    case 'compose-rebind':
+    case 'compose-register': return ['compose'];
+    case 'compose':
+      if (command.action === 'save') return ['compose'];
+      if (command.action === 'pull') return ['images'];
+      if (command.action === 'up' || command.action === 'rm') return dockerTabs.map(({ value }) => value);
+      return ['containers', 'compose', 'volumes'];
+    case 'container':
+      if (command.action === 'rm' || command.action === 'rename') return dockerTabs.map(({ value }) => value);
+      return ['containers', 'compose', 'volumes'];
+    case 'run':
+    case 'cleanup': return dockerTabs.map(({ value }) => value);
+  }
+}
 
 /** 正式服务器及不可逆操作要求明确核对对象。 */
 export function dockerConfirmation(command: DockerWrite, server: string, production: boolean) {

@@ -8,7 +8,7 @@ import { dockerCommand, dockerExec, dockerReadSchema, dockerRunArgs, dockerWrite
 import { DockerManagement } from '../electron/docker-management';
 import { SshOutputLimitError, type Transport } from '../electron/ssh';
 import { seed } from '../src/model';
-import type { DockerRun } from '../src/docker-management';
+import type { DockerRun, DockerSnapshot } from '../src/docker-management';
 import { dockerRunFormSchema } from '../src/docker-run-validation';
 
 const config: DockerRun = {
@@ -104,6 +104,72 @@ describe('容器管理命令', () => {
     await expect(dockerExec(transport, ['version'])).rejects.toThrow(
       /^Docker 操作失败，请核对资源状态和服务器权限。当前 SSH 用户没有所需的服务器或 Docker 权限$/,
     );
+  });
+
+  it('优先推送选中页签，慢查询和失败隔离在各自清单', async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'deploy-docker-inventory-'));
+    const db = seed();
+    const image = 'sha256:' + 'b'.repeat(64);
+    let releaseNetwork!: () => void;
+    const gate = new Promise<void>((resolve) => { releaseNetwork = resolve; });
+    let concurrent = 0, peak = 0;
+    const exec = vi.fn(async (command: string) => {
+      peak = Math.max(peak, ++concurrent);
+      try {
+        if (command.startsWith("docker 'network' 'ls'")) {
+          await gate;
+          return { code: 1, stdout: '', stderr: 'permission denied' };
+        }
+        const stdout = command.startsWith("docker 'version'") ? '29.0.0'
+          : command.startsWith("docker 'image' 'ls'") ? JSON.stringify({ ID: image, Repository: 'nginx', Tag: 'latest', Size: '12MB' }) : '';
+        return { code: 0, stdout, stderr: '' };
+      } finally { concurrent--; }
+    });
+    const transport = { connect: vi.fn(), exec, close: vi.fn() } as unknown as Transport;
+    const manager = new DockerManagement(dir, async () => ({ transport }), async () => undefined, () => undefined);
+    const seen: DockerSnapshot[] = [];
+    const result = manager.read(db, db.servers[0], '', { kind: 'list', requestId: randomUUID(), priority: 'images' }, (snapshot) => seen.push(snapshot));
+    try {
+      await vi.waitFor(() => expect(seen.at(-1)?.inventory?.images?.state).toBe('ready'));
+      expect(seen.at(-1)?.inventory?.networks?.state).toBe('pending');
+      expect(seen.at(-1)?.resources.images[0]?.name).toBe('nginx:latest');
+      releaseNetwork();
+      await expect(result).resolves.toMatchObject({ snapshot: {
+        inventory: { images: { state: 'ready' }, networks: { state: 'error' }, containers: { state: 'ready' } },
+        resources: { images: [expect.objectContaining({ name: 'nginx:latest' })] },
+      } });
+      expect(peak).toBeLessThanOrEqual(3);
+      exec.mockClear();
+      await manager.read(db, db.servers[0], '', { kind: 'list', requestId: randomUUID(), tabs: ['images'] }, () => {});
+      expect(exec.mock.calls.map(([command]) => command)).not.toContainEqual(expect.stringContaining("'network' 'ls'"));
+      expect(exec.mock.calls.map(([command]) => command)).not.toContainEqual(expect.stringContaining("'volume' 'ls'"));
+    } finally {
+      releaseNetwork();
+      await result.catch(() => {});
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('容器引用读取失败时仍展示镜像，删除资格必须重新核对', async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'deploy-docker-inventory-'));
+    const db = seed();
+    const image = 'sha256:' + 'b'.repeat(64);
+    const exec = vi.fn(async (command: string) => {
+      if (command.startsWith("docker 'container' 'ls'")) return { code: 1, stdout: '', stderr: 'permission denied' };
+      const stdout = command.startsWith("docker 'image' 'ls'") ? JSON.stringify({ ID: image, Repository: 'nginx', Tag: 'latest', Size: '12MB' }) : '';
+      return { code: 0, stdout, stderr: '' };
+    });
+    const transport = { connect: vi.fn(), exec, close: vi.fn() } as unknown as Transport;
+    const manager = new DockerManagement(dir, async () => ({ transport }), async () => undefined, () => undefined);
+    try {
+      await expect(manager.read(db, db.servers[0], '', { kind: 'list', requestId: randomUUID() }, () => {})).resolves.toMatchObject({
+        snapshot: { inventory: { containers: { state: 'error' }, images: { state: 'unverified' } },
+          resources: { images: [expect.objectContaining({ state: '待确认', removable: false })] } },
+      });
+      await expect(manager.read(db, db.servers[0], '', { kind: 'list' })).rejects.toThrow('权限');
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 
   it.each(['untag', 'last-tag', 'retagged', 'last-unused', 'last-used', 'tagged-cleanup', 'dangling-cleanup', 'candidate-retagged'] as const)(

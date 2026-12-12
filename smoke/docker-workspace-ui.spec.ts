@@ -20,6 +20,10 @@ test('容器管理仅保存验证成功的 SSH 密码，重新进入自动连接
   const clients = new Set<ssh2.Connection>();
   let authenticated = 0;
   let logReads = 0;
+  let networkGate: Promise<void> | undefined;
+  let releaseNetwork: (() => void) | undefined;
+  let failNetworks = false;
+  let imageReads = 0;
   const ssh = new ssh2.Server({ hostKeys: [ssh2.utils.generateKeyPairSync('ed25519').private] }, (client) => {
     clients.add(client);
     client.on('error', () => {});
@@ -29,15 +33,26 @@ test('容器管理仅保存验证成功的 SSH 密码，重新进入自动连接
       authenticated++;
       request.accept();
     });
-    client.on('ready', () => client.on('session', (accept) => accept().on('exec', (open, _reject, info) => {
+    client.on('ready', () => client.on('session', (accept) => accept().on('exec', async (open, _reject, info) => {
       const stream = open();
       stream.on('error', () => {});
       if (info.command.startsWith("docker 'container' 'logs'")) logReads++;
+      if (info.command.startsWith("docker 'image' 'ls'")) imageReads++;
+      if (info.command.startsWith("docker 'network' 'ls'")) {
+        await networkGate;
+        if (failNetworks) {
+          stream.stderr.write('permission denied');
+          stream.exit(1);
+          stream.end();
+          return;
+        }
+      }
       const output = info.command.startsWith("docker 'version'") ? '29.1.3\n'
         : info.command === 'docker compose version --short' ? '2.40.3+ds1-0ubuntu1~24.04.1\n'
         : info.command === 'docker compose ls --all --format json' ? '[]\n'
         : info.command.startsWith("docker 'container' 'ls'") ? logContainerId
         : info.command.startsWith("docker 'container' 'inspect'") ? JSON.stringify({ Id: logContainerId, Name: '/log-fixture', Image: 'sha256:test' })
+        : info.command.startsWith("docker 'network' 'ls'") ? JSON.stringify({ ID: 'bridge-fixture-id', Name: 'bridge-fixture', Driver: 'bridge', Scope: 'local' })
         : info.command.startsWith("docker 'container' 'logs'") ? '2026-12-02T01:02:03.000000000Z 回环日志' : '';
       stream.write(output);
       stream.exit(0);
@@ -53,7 +68,7 @@ test('容器管理仅保存验证成功的 SSH 密码，重新进入自动连接
     const db = seed();
     const server = { ...db.servers[0], host: '127.0.0.1', user: 'fixture', alias: '', port: (ssh.address() as AddressInfo).port,
       auth: 'password' as const, credentialMode: 'windows' as const };
-    db.servers = [server];
+    db.servers = [server, { ...server, id: 'docker-switch-fixture', name: '切换验收服务器', credentialMode: 'ask' }];
     db.targets = [];
     await page.evaluate((config) => window.deployCenter!.save(config), db);
     await page.reload();
@@ -73,10 +88,34 @@ test('容器管理仅保存验证成功的 SSH 密码，重新进入自动连接
     await button('信任并继续').click();
     await expect(page.getByText(/认证失败/)).toBeVisible();
     expect(await saved()).toBe(false);
+    networkGate = new Promise<void>((resolve) => { releaseNetwork = resolve; });
     await supply(password);
-    await expect(page.locator('.docker-server-status')).toBeVisible();
-    expect(await saved()).toBe(true);
+    await expect(button('展开 log-fixture 详情')).toBeVisible();
+    await page.getByRole('tab', { name: '网络', exact: true }).click();
+    await expect(page.getByRole('table', { name: '网络列表' })).toHaveCount(1);
+    await expect(page.getByText('正在读取当前清单…', { exact: true })).toBeVisible();
+    releaseNetwork?.();
+    networkGate = undefined;
+    await expect(button('展开 bridge-fixture 详情')).toBeVisible();
+    await expect.poll(saved).toBe(true);
+    failNetworks = true;
+    await button('刷新').click();
+    await expect(page.getByRole('alert')).toContainText('正在显示上次读取的清单');
+    await expect(button('展开 bridge-fixture 详情')).toBeVisible();
+    await expect(button('创建网络')).toBeDisabled();
+    await page.getByRole('tab', { name: '容器', exact: true }).click();
+    await expect(button('展开 log-fixture 详情')).toBeVisible();
+    failNetworks = false;
     await expect(button('输入 SSH 凭据')).toHaveCount(0);
+    networkGate = new Promise<void>((resolve) => { releaseNetwork = resolve; });
+    await button('刷新').click();
+    await expect(button('刷新')).toHaveAttribute('aria-busy', 'true');
+    await page.getByRole('combobox', { name: '选择服务器' }).selectOption('docker-switch-fixture');
+    await expect(button('输入 SSH 凭据')).toBeVisible();
+    releaseNetwork?.();
+    networkGate = undefined;
+    await expect.poll(() => clients.size).toBe(0);
+    await expect(button('展开 log-fixture 详情')).toHaveCount(0);
     await page.reload();
     await enter();
     await expect(page.locator('.docker-server-status')).toBeVisible();
@@ -128,12 +167,25 @@ test('容器管理仅保存验证成功的 SSH 密码，重新进入自动连接
     await button('返回列表').click();
     await expect.poll(() => clients.size).toBe(0);
     await page.getByRole('tab', { name: '网络', exact: true }).click();
+    await expect(button('创建网络')).toBeEnabled();
+    const beforeJobImages = imageReads;
     await button('创建网络').click();
     await page.getByLabel('网络名称', { exact: true }).fill('history-fixture');
     await button('下一步').click();
     await button('确认执行').click();
     const networkJob = page.getByRole('dialog', { name: '创建网络 · history-fixture' });
     await expect(networkJob.getByRole('status').filter({ hasText: '已完成' })).toBeVisible();
+    const completed = networkJob.locator('[data-log-line]').filter({ hasText: '操作完成' }).locator('time');
+    await expect(completed).toHaveText(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
+    const completedTime = await completed.textContent();
+    await expect.poll(() => networkJob.locator('.log-viewport').evaluate((log) => {
+      const content = log.closest('.modal-content')!.getBoundingClientRect();
+      const viewport = log.getBoundingClientRect();
+      return viewport.height / content.height > 0.65 && content.bottom - viewport.bottom <= 20;
+    })).toBe(true);
+    // 写操作自身仍完整核对。结束后的页面重读只读取网络及容器引用。
+    await expect.poll(() => page.getByRole('button', { name: '刷新', exact: true }).getAttribute('aria-busy')).toBe('false');
+    expect(imageReads - beforeJobImages).toBe(1);
     await app.close();
     app = await electron.launch({ executablePath: path.resolve('node_modules/electron/dist/electron.exe'), args: [path.resolve('.')],
       env: { ...process.env, DEPLOY_CENTER_DATA_DIR: dir, DEPLOY_CENTER_TESTING: '1' } });
@@ -145,7 +197,9 @@ test('容器管理仅保存验证成功的 SSH 密码，重新进入自动连接
     await history.getByRole('button', { name: '查看详情' }).click();
     const detail = reopened.getByRole('dialog', { name: '创建网络 · history-fixture' });
     await expect(detail.getByText('操作完成', { exact: true })).toBeVisible();
+    await expect(detail.locator('[data-log-line]').filter({ hasText: '操作完成' }).locator('time')).toHaveText(completedTime!);
   } finally {
+    releaseNetwork?.();
     await app?.close();
     for (const client of clients) client.end();
     ssh.close();
@@ -229,7 +283,7 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
       let retriedConfig = false;
       const records: DockerJob[] = [
         { id: 'recent-done', server: 'Docker 验收服务器', title: '拉取验收镜像', status: 'done', started: 1, canCancel: false, lines: [] },
-        { id: 'recent-volume', server: 'Docker 验收服务器', title: '恢复验收数据卷', status: 'done', started: 2, canCancel: false, lines: [],
+        { id: 'recent-volume', server: 'Docker 验收服务器', title: '恢复验收数据卷', status: 'done', started: 2, canCancel: false, lines: ['旧版日志'],
           volumeTransfer: { kind: 'restore', bytes: 2 * 1024 * 1024, total: 2 * 1024 * 1024 } },
         { id: 'recent-unknown', server: 'Docker 验收服务器', title: '验收应用配置', target: 'fixture-stack', status: 'unknown', started: 1, canCancel: false, lines: [] },
         { id: 'other-unknown', server: '已移除的验收服务器', title: '另一台服务器的任务', status: 'unknown', started: 1, canCancel: false, lines: [] },
@@ -396,6 +450,7 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
     await viewJob.press('Enter');
     const volumeTransfer = page.getByRole('dialog', { name: '恢复验收数据卷' });
     await expect(volumeTransfer.getByText('2.0 MB / 2.0 MB', { exact: true })).toBeVisible();
+    await expect(volumeTransfer.locator('[data-log-line]').filter({ hasText: '旧版日志' }).locator('time')).toHaveText('—');
     await expect(volumeTransfer.getByRole('progressbar')).toHaveCount(0);
     await backToJobs.press('Enter');
     await jobList.getByRole('button', { name: '清空筛选' }).click();
@@ -942,12 +997,14 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
       const window = BrowserWindow.getAllWindows()[0];
       window.setContentSize(900, 600);
       window.webContents.setZoomFactor(1.5);
-      ipcMain.removeHandler('deploy:docker-jobs');
-      ipcMain.handle('deploy:docker-jobs', () => [{
+      const job: DockerJob = {
         id: 'restore-progress', server: 'Docker 验收服务器', title: '恢复发送夹具', status: 'running', started: 1,
         canCancel: false, lines: [],
         volumeTransfer: { kind: 'restore', bytes: (sent ? 2 : 1) * 1024 * 1024, total: 2 * 1024 * 1024, awaitingConfirmation: sent },
-      }]);
+      };
+      ipcMain.removeHandler('deploy:docker-jobs');
+      ipcMain.handle('deploy:docker-jobs', () => [job]);
+      window.webContents.send('deploy:event', { kind: 'docker-job', job });
     }, finishedSending);
     await setRestoreProgress(false);
     await expectViewport(page, 600, 400);

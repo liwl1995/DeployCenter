@@ -1,5 +1,5 @@
 import type { Database, Server } from '../src/model';
-import type { DockerRow, DockerSnapshot } from '../src/docker-management';
+import { dockerTabs, type DockerInventoryState, type DockerRow, type DockerSnapshot, type DockerTab } from '../src/docker-management';
 import type { Transport } from './ssh';
 import { dockerCommand, dockerExec } from './docker-command';
 import { dockerFailureReason } from './docker-output';
@@ -80,60 +80,10 @@ async function inspectContainerList(transport: Transport) {
   return result;
 }
 
-export async function readDockerSnapshot(transport: Transport, db: Database, server: Server, linked: ComposeProject[],
-  { includeVolumeDates = false, retryMissingContainer = false } = {}) {
-  const engine = (await dockerExec(transport, ['version', '--format', '{{.Server.Version}}'], {
-    message: '无法读取服务器 Docker 版本，请检查 Docker 服务及 SSH 用户权限',
-  })).stdout.trim();
-  const composeResult = await transport.exec("docker compose version --short", { timeout: 10000 });
-  const compose = composeResult.code === 0 ? composeResult.stdout.trim() : '';
-  const containers = await inspectContainerList(transport).catch((error) => {
-    // 只读清单重新列举一次，写操作始终拒绝使用存在竞态的快照。
-    if (retryMissingContainer && error instanceof StaleContainerList) return inspectContainerList(transport);
-    throw error;
-  });
-  const images = lines<Image>((await dockerExec(transport, ['image', 'ls', '--no-trunc', '--format', format])).stdout);
-  const networks = lines<Network>((await dockerExec(transport, ['network', 'ls', '--no-trunc', '--format', format])).stdout);
-  const subnets = new Map<string, string>();
-  for (let at = 0; at < networks.length; at += 50) {
-    const batch = await transport.exec(dockerCommand(['network', 'inspect', '--format', '{"id":{{json .Id}},"config":{{json .IPAM.Config}}}',
-      '--', ...networks.slice(at, at + 50).map((network) => network.ID)]), { timeout: 10000 });
-    // 列表生成期间网络可能被其他 Docker 客户端删除，保留其余可用信息。
-    for (const row of lines<{ id: string; config: { Subnet?: string }[] | null }>(batch.stdout))
-      subnets.set(row.id, row.config?.map((item) => item.Subnet).filter(Boolean).join('、') || '—');
-  }
-  const volumes = lines<Volume>((await dockerExec(transport, ['volume', 'ls', '--format', format])).stdout);
-  const volumeDates = new Map<string, string>();
-  for (let at = 0; includeVolumeDates && at < volumes.length; at += 50) {
-    const batch = await transport.exec(dockerCommand(['volume', 'inspect', '--format', '{"name":{{json .Name}},"date":{{json .CreatedAt}}}',
-      '--', ...volumes.slice(at, at + 50).map((volume) => volume.Name)]), { timeout: 10000 });
-    for (const row of lines<{ name: string; date?: string }>(batch.stdout)) {
-      if (row.date) volumeDates.set(row.name, row.date);
-    }
-  }
-  const targets = protectedTargetNames(db, server);
-  const projects = new Map(linked.map((entry) => [entry.name, entry]));
-  if (compose) {
-    const listing = await transport.exec("docker compose ls --all --format json", { timeout: 20000 });
-    if (listing.code === 0 && listing.stdout.trim()) {
-      const entries = JSON.parse(listing.stdout) as { Name: string; ConfigFiles?: string }[];
-      for (const entry of entries) {
-        if (isComposeProject(entry.Name) && !projects.has(entry.Name))
-          projects.set(entry.Name, { name: entry.Name, files: entry.ConfigFiles?.split(',').filter(Boolean) || [] });
-      }
-    }
-    for (const item of containers) {
-      const name = label(item, 'project');
-      if (!name || !isComposeProject(name)) continue;
-      const files = label(item, 'project.config_files')?.split(',').filter(Boolean) || [];
-      const directory = label(item, 'project.working_dir');
-      const found = projects.get(name);
-      if (!found?.files.length) projects.set(name, { name, files, directory });
-      else if (!found.directory && directory) projects.set(name, { ...found, directory });
-    }
-  }
-  const reason = '由部署目标管理';
-  const resourceContainers = containers.map((item): DockerRow => {
+const reason = '由部署目标管理';
+
+function containerRows(containers: Container[], targets: Set<string>) {
+  return containers.map((item): DockerRow => {
     const name = containerName(item);
     const project = label(item, 'project') || undefined;
     const running = item.State?.Status === 'running';
@@ -160,6 +110,9 @@ export async function readDockerSnapshot(transport: Transport, db: Database, ser
         ...(project ? [['Compose 服务', label(item, 'service') || '—'] as [string, string]] : [])],
     };
   });
+}
+
+function imageRows(images: Image[], containers: Container[]) {
   const imageRows = new Map(images.map((item) => [
     item.Repository === '<none>' || item.Tag === '<none>' ? item.ID : item.Repository + ':' + item.Tag, item,
   ]));
@@ -167,7 +120,7 @@ export async function readDockerSnapshot(transport: Transport, db: Database, ser
   for (const [reference, item] of imageRows) {
     if (reference !== item.ID) tagCounts.set(item.ID, (tagCounts.get(item.ID) || 0) + 1);
   }
-  const resourceImages = [...imageRows].map(([reference, item]): DockerRow => {
+  return [...imageRows].map(([reference, item]): DockerRow => {
     const members = containers.filter((container) => container.Image === item.ID).map(containerName);
     const imageTagCount = tagCounts.get(item.ID) || 0;
     return {
@@ -178,7 +131,10 @@ export async function readDockerSnapshot(transport: Transport, db: Database, ser
       facts: [['镜像 ID', item.ID], ['大小', item.Size], ['引用容器', members.join('、') || '—']],
     };
   });
-  const resourceProjects = [...projects.values()].map((project): DockerRow => {
+}
+
+function projectRows(projects: Map<string, ComposeProject>, containers: Container[], resourceContainers: DockerRow[]) {
+  return [...projects.values()].map((project): DockerRow => {
     const members = resourceContainers.filter((item) => item.project === project.name);
     const services = new Set(containers.filter((item) => label(item, 'project') === project.name)
       .map((item) => label(item, 'service')).filter((service): service is string => !!service));
@@ -195,9 +151,13 @@ export async function readDockerSnapshot(transport: Transport, db: Database, ser
       containerCounts: { running: active, total: members.length },
     };
   });
-  const resourceNetworks = networks.map((network): DockerRow => {
-    const members = containers.filter((item) => Object.values(item.NetworkSettings?.Networks || {}).some((entry) => entry.NetworkID === network.ID)).map((item) => item.Id);
-    const connected = resourceContainers.filter((item) => members.includes(item.id)).map((item) => item.name);
+}
+
+function networkRows(networks: Network[], subnets: Map<string, string>, containers: Container[]) {
+  return networks.map((network): DockerRow => {
+    const consumers = containers.filter((item) => Object.values(item.NetworkSettings?.Networks || {}).some((entry) => entry.NetworkID === network.ID));
+    const members = consumers.map((item) => item.Id);
+    const connected = consumers.map(containerName);
     const ownership = ['bridge', 'none', 'host'].includes(network.Name) ? '系统默认网络'
       : network.Labels?.includes('com.docker.compose.project=') ? '由 Compose 项目管理' : undefined;
     return {
@@ -208,7 +168,10 @@ export async function readDockerSnapshot(transport: Transport, db: Database, ser
       facts: [['网络 ID', network.ID], ['驱动', network.Driver], ['子网', subnets.get(network.ID) || '—'], ['范围', network.Scope], ['连接容器', connected.join('、') || '—']],
     };
   });
-  const resourceVolumes = volumes.map((volume): DockerRow => {
+}
+
+function volumeRows(volumes: Volume[], volumeDates: Map<string, string>, containers: Container[]) {
+  return volumes.map((volume): DockerRow => {
     const consumers = containers.filter((item) => item.Mounts?.some((mount) => mount.Type === 'volume' && mount.Name === volume.Name));
     const members = consumers.map((item) => item.Id);
     const names = consumers.map(containerName);
@@ -227,9 +190,185 @@ export async function readDockerSnapshot(transport: Transport, db: Database, ser
       facts: [['驱动', volume.Driver], ['引用容器', names.join('、') || '—']],
     };
   });
+}
+
+async function readNetworks(transport: Transport) {
+  const networks = lines<Network>((await dockerExec(transport, ['network', 'ls', '--no-trunc', '--format', format])).stdout);
+  const subnets = new Map<string, string>();
+  for (let at = 0; at < networks.length; at += 50) {
+    const batch = await transport.exec(dockerCommand(['network', 'inspect', '--format', '{"id":{{json .Id}},"config":{{json .IPAM.Config}}}',
+      '--', ...networks.slice(at, at + 50).map((network) => network.ID)]), { timeout: 10000 });
+    if (batch.code < 0 || batch.code === 255) throw new Error('读取网络子网时连接中断或超时');
+    // 列表生成期间网络可能被其他 Docker 客户端删除，保留其余可用信息。
+    for (const row of lines<{ id: string; config: { Subnet?: string }[] | null }>(batch.stdout))
+      subnets.set(row.id, row.config?.map((item) => item.Subnet).filter(Boolean).join('、') || '—');
+  }
+  return { networks, subnets };
+}
+
+async function readVolumes(transport: Transport, includeVolumeDates: boolean) {
+  const volumes = lines<Volume>((await dockerExec(transport, ['volume', 'ls', '--format', format])).stdout);
+  const volumeDates = new Map<string, string>();
+  for (let at = 0; includeVolumeDates && at < volumes.length; at += 50) {
+    const batch = await transport.exec(dockerCommand(['volume', 'inspect', '--format', '{"name":{{json .Name}},"date":{{json .CreatedAt}}}',
+      '--', ...volumes.slice(at, at + 50).map((volume) => volume.Name)]), { timeout: 10000 });
+    if (batch.code < 0 || batch.code === 255) throw new Error('读取数据卷信息时连接中断或超时');
+    for (const row of lines<{ name: string; date?: string }>(batch.stdout)) {
+      if (row.date) volumeDates.set(row.name, row.date);
+    }
+  }
+  return { volumes, volumeDates };
+}
+
+function mergeComposeContainers(projects: Map<string, ComposeProject>, containers: Container[]) {
+  for (const item of containers) {
+    const name = label(item, 'project');
+    if (!name || !isComposeProject(name)) continue;
+    const files = label(item, 'project.config_files')?.split(',').filter(Boolean) || [];
+    const directory = label(item, 'project.working_dir');
+    const found = projects.get(name);
+    if (!found?.files.length) projects.set(name, { name, files, directory });
+    else if (!found.directory && directory) projects.set(name, { ...found, directory });
+  }
+}
+
+function unverifiedRows(tab: DockerTab, rows: DockerRow[]): DockerRow[] {
+  return rows.map((row) => ({
+    ...row,
+    removable: false,
+    tone: undefined,
+    state: tab === 'images' || tab === 'compose' ? '待确认' : row.state,
+    columns: tab === 'volumes' ? ['待确认', row.columns[1]]
+      : tab === 'networks' ? [row.columns[0], '—']
+        : tab === 'compose' ? ['—', '—'] : row.columns,
+    members: undefined,
+    containerCounts: undefined,
+    composeVolume: undefined,
+    lists: row.lists?.filter((entry) => entry.label === '配置文件'),
+    facts: row.facts.filter(([name]) => !['引用容器', '连接容器', '服务'].includes(name)),
+  }));
+}
+
+type InventoryOptions = {
+  includeVolumeDates?: boolean;
+  retryMissingContainer?: boolean;
+  priority?: DockerTab;
+  tabs?: DockerTab[];
+  signal?: AbortSignal;
+  onProgress?: (snapshot: DockerSnapshot) => void;
+};
+
+export async function readDockerSnapshot(transport: Transport, db: Database, server: Server, linked: ComposeProject[],
+  { includeVolumeDates = false, retryMissingContainer = false, priority, tabs, signal, onProgress }: InventoryOptions = {}) {
+  const engine = (await dockerExec(transport, ['version', '--format', '{{.Server.Version}}'], {
+    message: '无法读取服务器 Docker 版本，请检查 Docker 服务及 SSH 用户权限',
+  })).stdout.trim();
+  const targets = protectedTargetNames(db, server);
   const snapshot: DockerSnapshot = {
-    engine, compose, production: dockerTargets(db, server).some((target) => target.production),
-    resources: { containers: resourceContainers, images: resourceImages, compose: resourceProjects, networks: resourceNetworks, volumes: resourceVolumes },
+    engine, compose: '', production: dockerTargets(db, server).some((target) => target.production),
+    resources: { containers: [], images: [], compose: [], networks: [], volumes: [] },
   };
+  const selected = [...new Set(tabs ?? dockerTabs.map(({ value }) => value))];
+  const state: Partial<Record<DockerTab, DockerInventoryState>> = {};
+  if (onProgress) {
+    for (const tab of selected) state[tab] = { state: 'pending' };
+    snapshot.inventory = state;
+  }
+  const projects = new Map(linked.map((entry) => [entry.name, entry]));
+  const ready = new Map<DockerTab, () => DockerRow[]>();
+  let containers: Container[] = [];
+  let containerRowsCache: DockerRow[] = [];
+  let containerStatus: 'pending' | 'ready' | 'error' = 'pending';
+  const message = (error: unknown) => error instanceof Error ? error.message : '无法读取资源，请重试。';
+  const publish = () => {
+    if (signal?.aborted) return;
+    // 镜像引用、项目归属、网络和卷的使用情况均依赖同一份容器快照。
+    for (const [tab, build] of ready) {
+      if (tab !== 'containers' && containerStatus === 'pending') continue;
+      try {
+        const rows = build();
+        snapshot.resources[tab] = containerStatus === 'error' ? unverifiedRows(tab, rows) : rows;
+        if (onProgress) state[tab] = containerStatus === 'error'
+          ? { state: 'unverified', reason: '容器清单读取失败，资源引用和归属待确认。' }
+          : { state: 'ready', updated: Date.now() };
+      } catch (error) {
+        if (!onProgress) throw error;
+        state[tab] = { state: 'error', reason: message(error) };
+      }
+      ready.delete(tab);
+    }
+    onProgress?.({ ...snapshot, resources: { ...snapshot.resources }, inventory: { ...state } });
+  };
+  const collect: Record<DockerTab, () => Promise<() => DockerRow[]>> = {
+    containers: async () => {
+      containers = await inspectContainerList(transport).catch((error) => {
+        // 写操作拒绝使用存在竞态的快照。只读查询允许重新列举一次。
+        if (retryMissingContainer && error instanceof StaleContainerList) return inspectContainerList(transport);
+        throw error;
+      });
+      containerRowsCache = containerRows(containers, targets);
+      return () => containerRowsCache;
+    },
+    images: async () => {
+      const images = lines<Image>((await dockerExec(transport, ['image', 'ls', '--no-trunc', '--format', format])).stdout);
+      return () => imageRows(images, containers);
+    },
+    compose: async () => {
+      const version = await transport.exec('docker compose version --short', { timeout: 10000 });
+      snapshot.compose = version.code === 0 ? version.stdout.trim() : '';
+      if (onProgress && (version.code < 0 || version.code === 255)) throw new Error('读取 Compose 版本时连接中断或超时');
+      if (snapshot.compose) {
+        const listing = await transport.exec('docker compose ls --all --format json', { timeout: 20000 });
+        if (onProgress && listing.code !== 0) throw new Error('无法列出 Compose 项目，请检查连接和权限');
+        if (listing.code === 0 && listing.stdout.trim()) {
+          const entries = JSON.parse(listing.stdout) as { Name: string; ConfigFiles?: string }[];
+          for (const entry of entries) {
+            if (isComposeProject(entry.Name) && !projects.has(entry.Name))
+              projects.set(entry.Name, { name: entry.Name, files: entry.ConfigFiles?.split(',').filter(Boolean) || [] });
+          }
+        }
+      }
+      return () => {
+        if (snapshot.compose) mergeComposeContainers(projects, containers);
+        return projectRows(projects, containers, containerRowsCache);
+      };
+    },
+    networks: async () => {
+      const { networks, subnets } = await readNetworks(transport);
+      return () => networkRows(networks, subnets, containers);
+    },
+    volumes: async () => {
+      const { volumes, volumeDates } = await readVolumes(transport, includeVolumeDates);
+      return () => volumeRows(volumes, volumeDates, containers);
+    },
+  };
+  const order = [...new Set<DockerTab>(['containers', ...(priority && selected.includes(priority) ? [priority] : []), ...selected])];
+  const run = async (tab: DockerTab) => {
+    signal?.throwIfAborted();
+    try {
+      const build = await collect[tab]();
+      if (tab === 'containers') containerStatus = 'ready';
+      if (selected.includes(tab)) ready.set(tab, build);
+    } catch (error) {
+      if (!onProgress || signal?.aborted) throw error;
+      if (tab === 'containers') containerStatus = 'error';
+      if (selected.includes(tab)) state[tab] = { state: 'error', reason: message(error) };
+    }
+    publish();
+  };
+
+  if (onProgress) {
+    publish();
+    let next = 0;
+    const workers = Array.from({ length: Math.min(3, order.length) }, async () => {
+      while (next < order.length && !signal?.aborted) await run(order[next++]);
+    });
+    const settled = await Promise.allSettled(workers);
+    signal?.throwIfAborted();
+    const failed = settled.find((item) => item.status === 'rejected');
+    if (failed) throw failed.reason;
+  } else {
+    for (const tab of order) await run(tab);
+  }
   return { snapshot, projects, containers, targets };
 }

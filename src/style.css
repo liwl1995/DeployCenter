@@ -1685,7 +1685,16 @@ p.code,
   background: var(--bg-subtle);
   border-radius: var(--radius-control);
 }
-.docker-log-body { height: min(360px, 44vh); display: flex; min-width: 0; }
+.modal-content:has(> .docker-task-log-detail) { display: flex; flex-direction: column; }
+.docker-task-log-detail {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.docker-task-log-detail > .note { margin: 0; }
+.docker-log-body { display: flex; flex: 1; min-width: 0; min-height: 96px; }
 .docker-log-body > .log-viewer {
   display: flex;
   flex: 1;

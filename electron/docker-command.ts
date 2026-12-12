@@ -1,7 +1,7 @@
 import { isIP } from 'node:net';
 import { z } from 'zod';
 import { shellQuote as quote } from '../src/model';
-import { dockerImageIdPattern, dockerLogWindows, type DockerRun } from '../src/docker-management';
+import { dockerImageIdPattern, dockerLogWindows, dockerTabs, type DockerRun } from '../src/docker-management';
 import { createDockerRunSchema, dockerAbsolutePath as absolute, dockerName as name, dockerReference as reference, dockerResource as resource } from '../src/docker-run-validation';
 import type { Transport } from './ssh';
 import { dockerFailureReason } from './docker-output';
@@ -14,9 +14,11 @@ const run = createDockerRunSchema((value) => isIP(value) !== 0);
 const logTime = z.iso.datetime({ precision: 3 });
 const logRange = z.object({ from: logTime, to: logTime })
   .refine(({ from, to }) => Date.parse(from) < Date.parse(to), '开始时间须早于结束时间');
+const inventoryTab = z.enum(dockerTabs.map(({ value }) => value));
 
 export const dockerReadSchema = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('list') }),
+  z.object({ kind: z.literal('list'), requestId: z.uuid().optional(), priority: inventoryTab.optional(),
+    tabs: z.array(inventoryTab).min(1).max(dockerTabs.length).optional() }),
   z.object({ kind: z.literal('storage') }),
   z.object({ kind: z.literal('logs'), id: containerId, since: z.enum(dockerLogWindows).optional(), range: logRange.optional(), viewId: z.uuid().optional() })
     .refine(({ since, range }) => !since || !range, '请选择一种日志时间范围'),

@@ -16,7 +16,7 @@ import type {
 import type { Artifact, Backup, Database, History, Recovery, Task } from './model';
 import type { ImageBuild, ImageCheck, ImageEngine, ImageJob, ImageLogChunk, ImagePackage, ImageSource } from './images';
 import type { ReleaseRequest, ReleaseReview, ReleaseRun } from './serial-release';
-import type { DockerJob, DockerRead, DockerReadResult, DockerWrite } from './docker-management';
+import type { DockerJob, DockerRead, DockerReadResult, DockerSnapshot, DockerWrite } from './docker-management';
 
 export type PathKind = 'directory' | 'jar' | 'key' | 'ssh-config' | 'maven' | 'dockerfile' | 'image-archive';
 
@@ -108,6 +108,8 @@ export type DesktopEvent =
   | { kind: 'operation'; record: import('./operations').OperationRecord }
   | { kind: 'native-theme'; dark: boolean }
   | { kind: 'image-job'; job: ImageJob }
+  | { kind: 'docker-job'; job: DockerJob }
+  | { kind: 'docker-inventory'; requestId: string; snapshot: DockerSnapshot }
   | { kind: 'online-log-download'; token: string; bytes: number }
   | { kind: 'image-log'; id: string; chunks: ImageLogChunk[] }
   | { kind: 'desktop-preferences'; preferences: import('./desktop-preferences').DesktopPreferences }
@@ -177,6 +179,7 @@ export interface DesktopAPI {
   cancelImageUpload(id: string): Promise<void>;
   cancelImageBuild(id: string): Promise<void>;
   dockerRead(serverId: string, credential: string, request: DockerRead): Promise<DockerReadResult>;
+  dockerCancelInventory(requestId: string): Promise<void>;
   dockerCloseLog(viewId: string): Promise<void>;
   dockerExportLoadedLogs(name: string, content: string): Promise<boolean>;
   dockerRestoreComposeRegistration(): Promise<string>;

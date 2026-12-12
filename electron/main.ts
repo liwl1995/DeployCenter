@@ -201,6 +201,7 @@ let migrating = false,
   directorySwitchError: string | undefined;
 const readOnlyDuringMigration = new Set([
   'docker-close-log',
+  'docker-cancel-inventory',
   'load',
   'release-state',
   'operations-list',
@@ -1377,19 +1378,27 @@ async function boot() {
         storage.pins()[endpoint]?.key || '',
         !supplied && server.credentialMode === 'windows' ? storage.credentialVersion(server.id) : '',
       ]);
-    }, storage);
+    }, storage, (job) => emit({ kind: 'docker-job', job }));
+    const closeDockerReads = () => {
+      dockerManagement.closeLogConnection();
+      dockerManagement.cancelInventory();
+    };
     win.webContents.on('did-start-navigation', (details) => {
-      if (details.isMainFrame && !details.isSameDocument) dockerManagement.closeLogConnection();
+      if (details.isMainFrame && !details.isSameDocument) closeDockerReads();
     });
-    win.webContents.on('render-process-gone', () => dockerManagement.closeLogConnection());
-    win.once('closed', () => dockerManagement.closeLogConnection());
+    win.webContents.on('render-process-gone', closeDockerReads);
+    win.once('closed', closeDockerReads);
     handle('docker-close-log', (value) => dockerManagement.closeLogConnection(z.uuid().parse(value)));
+    handle('docker-cancel-inventory', (value) => dockerManagement.cancelInventory(z.uuid().parse(value)));
     handle('docker-export-loaded-logs', (name, content) => exportDockerLoadedLogs(name, content, chooseLogExportFile));
     handle('docker-read', async (serverId, supplied, raw) => {
       const server = getServer(serverId);
       const secret = text(supplied, 8192);
       const credentialUnchanged = storage.credentialSaveGuard(server.id);
-      const result = await dockerManagement.read(storage.database(), server, secret, dockerReadSchema.parse(raw));
+      const request = dockerReadSchema.parse(raw);
+      const result = await dockerManagement.read(storage.database(), server, secret, request, (snapshot) => {
+        if (request.kind === 'list' && request.requestId) emit({ kind: 'docker-inventory', requestId: request.requestId, snapshot });
+      });
       if (result.kind !== 'list' || !secret || server.auth === 'alias' || server.credentialMode !== 'windows') return result;
       // 仅在凭据已通过连接验证且服务器身份未变时保存。
       await storage.saveCredential(server.id, secret, () => {

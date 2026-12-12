@@ -36,6 +36,7 @@ export function VirtualLogs({
   showToolbar = true,
   grouped = true,
   label = '任务日志',
+  missingTimeLabel = '时间未记录',
   trailing,
   entries,
   focusStep,
@@ -55,6 +56,7 @@ export function VirtualLogs({
   showToolbar?: boolean;
   grouped?: boolean;
   label?: string;
+  missingTimeLabel?: string;
   trailing?: ReactNode;
   focusLine?: { id: string; nonce: number };
   focusStep?: { name: string; nonce: number };
@@ -504,10 +506,10 @@ export function VirtualLogs({
                       (row.line.id === located ? ' log-match' : '')
                     }
                   >
-                    <time>
+                    <time title={row.line.time === undefined ? '这条日志没有记录时间' : undefined}>
                       {row.line.time !== undefined
                         ? fmtTime(new Date(row.line.time).toISOString())
-                        : '时间未记录'}
+                        : missingTimeLabel}
                     </time>
                     <span className="log-level">
                       {{ error: '错误', warning: '警告', info: '信息' }[logLevel(row.line.text)]}

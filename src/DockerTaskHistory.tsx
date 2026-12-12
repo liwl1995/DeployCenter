@@ -128,7 +128,7 @@ export function DockerTaskHistory({ api, open, selectedKey, dockerJobs, dockerEr
       }}>{cancel.label}</Button>}
     <Button variant="neutral" onClick={dismiss}>{active?.status === 'running' ? '后台执行' : '关闭'}</Button>
   </>}>
-    {selectedKey ? <div className="docker-modal-stack">
+    {selectedKey ? <div className={active?.kind === 'docker' ? 'docker-task-log-detail' : 'docker-modal-stack'}>
       {active ? <>
         <p className="note" role="status">{kinds[active.kind]} · {active.server || '本机构建'} · {statuses[active.status]}
           {active.kind === 'docker' && active.status === 'running' && !active.job.canCancel && ' · 正在执行远端操作'}</p>
@@ -137,8 +137,8 @@ export function DockerTaskHistory({ api, open, selectedKey, dockerJobs, dockerEr
         {active.kind === 'docker' && active.job.volumeTransfer &&
           <VolumeTransferProgress transfer={active.job.volumeTransfer} running={active.status === 'running'} />}
         {active.kind === 'docker'
-          ? <div className="docker-log-body"><VirtualLogs compact grouped={false} initialFollow={followLogs}
-            entries={active.job.lines.map((text, index) => ({ text, id: String(index) }))} /></div>
+          ? <div className="docker-log-body"><VirtualLogs key={active.key} compact grouped={false} initialFollow={followLogs} missingTimeLabel="—"
+            entries={active.job.lines.map((text, index) => ({ text, id: String(index), time: active.job.lineTimes?.[index] ?? undefined }))} /></div>
           : <Suspense fallback={<p className="note" role="status">正在加载镜像任务…</p>}>
             <ImageTask key={active.key} api={api} job={active.job} followLogs={followLogs} inHistory />
           </Suspense>}

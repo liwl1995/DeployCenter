@@ -26,7 +26,8 @@ it('完成任务重启后可查，未结束任务保留日志并只恢复为待�
   });
   const transport = { connect: vi.fn(), exec, close: vi.fn() } as unknown as Transport;
   const connect = vi.fn(async () => ({ transport, credential: password }));
-  const manager = () => new DockerManagement(dir, connect, async () => undefined, () => undefined, undefined, store);
+  const events: DockerJob[] = [];
+  const manager = () => new DockerManagement(dir, connect, async () => undefined, () => undefined, undefined, store, (event) => events.push(event));
   try {
     const first = manager();
     const job = first.start(db, server, password, { kind: 'network-create', name: 'sample' }, '');
@@ -34,15 +35,26 @@ it('完成任务重启后可查，未结束任务保留日志并只恢复为待�
     const saved = store.listDockerJobs()[0];
     expect(saved).toMatchObject({ id: job.id, status: 'done', finished: expect.any(Number), canCancel: false });
     expect(saved.lines.at(-1)).toBe('操作完成');
+    expect(saved.lineTimes).toHaveLength(saved.lines.length);
+    expect(saved.lineTimes?.[0]).toBe(saved.started);
+    expect(saved.lineTimes?.at(-1)).toBeLessThanOrEqual(saved.finished!);
     expect(JSON.stringify(saved)).not.toContain(password);
-    store.saveDockerJob({ ...saved, id: 'interrupted', status: 'running', finished: undefined, lines: ['已经开始执行'] });
+    expect(events.map(({ id, status, canCancel, serverId, refreshTabs }) => ({ id, status, canCancel, serverId, refreshTabs }))).toEqual([
+      { id: job.id, status: 'running', canCancel: true, serverId: server.id, refreshTabs: ['networks'] },
+      { id: job.id, status: 'running', canCancel: false, serverId: server.id, refreshTabs: ['networks'] },
+      { id: job.id, status: 'done', canCancel: false, serverId: server.id, refreshTabs: ['networks'] },
+    ]);
+    expect(JSON.stringify(events)).not.toContain(password);
+    store.saveDockerJob({ ...saved, id: 'interrupted', status: 'running', finished: undefined,
+      lines: ['已经开始执行'], lineTimes: undefined });
     store.close();
     store = new Storage(dir, crypto);
     const restored = manager();
     expect(restored.busy()).toBe(false);
     expect(restored.listJobs()).toMatchObject([
-      { id: 'interrupted', status: 'unknown', canCancel: false, lines: ['已经开始执行', expect.stringContaining('核实远端状态')] },
-      { id: job.id, status: 'done' },
+      { id: 'interrupted', status: 'unknown', canCancel: false, lines: ['已经开始执行', expect.stringContaining('核实远端状态')],
+        lineTimes: [null, expect.any(Number)] },
+      { id: job.id, status: 'done', lineTimes: saved.lineTimes },
     ]);
     expect(store.listDockerJobs()[0].status).toBe('unknown');
     expect(connect).toHaveBeenCalledTimes(1);
