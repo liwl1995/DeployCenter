@@ -351,8 +351,8 @@ test('镜像紧凑列表、返回位置、输入控件与固定操作栏', async
     await tab('构建镜像包').click();
     await button('构建并导出').click();
     const failedBuild = table.getByRole('row', { name: '查看镜像任务：快速失败构建' });
-    await expect(failedBuild.getByText('失败', { exact: true })).toBeVisible();
-    await failedBuild.press('Enter');
+    await expect(page.getByRole('heading', { name: '快速失败构建 · 镜像构建' })).toBeVisible();
+    await expect(table).toBeHidden();
     await expect(page.getByRole('alert').getByText('模拟构建失败', { exact: true })).toBeVisible();
     const stages = page.getByRole('group', { name: '构建阶段' });
     await expect(stages.getByRole('button')).toHaveCount(3);
@@ -382,6 +382,80 @@ test('镜像紧凑列表、返回位置、输入控件与固定操作栏', async
     await log.evaluate((element) => { element.scrollTop = 0; });
     await expect(log.locator('.deploy-log-sticky')).toHaveCount(0);
     await page.screenshot({ path: info.outputPath('镜像构建失败日志.png') });
+    await button('返回镜像包').click();
+    await expect(failedBuild).toBeFocused();
+    await expect(failedBuild.getByText('失败', { exact: true })).toBeVisible();
+
+    await app.evaluate(({ BrowserWindow }, fixture) => {
+      BrowserWindow.getAllWindows()[0].webContents.send('deploy:event', {
+        kind: 'image-job',
+        job: { ...fixture, status: 'running', finished: undefined },
+      });
+    }, { ...jobs[2], name: '耗时验收构建', started: Date.now() - (123 * 3600 + 48 * 60) * 1000 });
+    await jobSearch.fill('耗时验收构建');
+    const runningBuild = table.getByRole('row', { name: '查看镜像任务：耗时验收构建' });
+    const duration = runningBuild.getByRole('cell', { name: '123 小时 48 分' });
+    await expect(button('查看构建任务')).toHaveCount(0);
+    for (const [width, height, zoom] of [[1000, 650, 1], [900, 600, 1.5]]) {
+      await app.evaluate(({ BrowserWindow }, [width, height, zoom]) => {
+        const window = BrowserWindow.getAllWindows()[0];
+        window.setContentSize(width, height);
+        window.webContents.setZoomFactor(zoom);
+      }, [width, height, zoom]);
+      await expectViewport(page, Math.round(width / zoom), Math.round(height / zoom));
+      await expect(duration).toBeVisible();
+      await expect.poll(() => duration.evaluate((cell) => {
+        const row = cell.closest('tr')!;
+        const action = row.querySelector<HTMLButtonElement>('button')!.getBoundingClientRect();
+        const area = row.closest('.image-content')!.getBoundingClientRect();
+        const text = document.createRange();
+        text.selectNodeContents(cell);
+        return text.getBoundingClientRect().width <= cell.clientWidth - 12 && action.right <= area.right;
+      })).toBe(true);
+    }
+    await runningBuild.click();
+    await expect(page.getByRole('heading', { name: '耗时验收构建 · 镜像构建' })).toBeVisible();
+    await button('返回镜像包').click();
+    await expect(jobSearch).toHaveValue('耗时验收构建');
+    await expect(runningBuild).toBeFocused();
+
+    await app.evaluate(({ BrowserWindow }) => {
+      const window = BrowserWindow.getAllWindows()[0];
+      window.webContents.setZoomFactor(1);
+      window.setContentSize(1000, 650);
+    });
+    await expectViewport(page, 1000, 650);
+    await runningBuild.press('Enter');
+    const archive = {
+      ...build.archive!,
+      path: path.join(dir, ...Array(4).fill('project-with-a-long-output-directory'), 'fixture-image.tar'),
+    };
+    const completed: ImageJob = {
+      ...jobs[2], name: '耗时验收构建', status: 'success', finished: Date.now(), archive,
+      stages: ['构建与校验 JAR', '构建镜像', '导出与校验']
+        .map((name) => ({ name, status: 'success' as const, started: start, finished: start + 1000 })),
+    };
+    await app.evaluate(({ BrowserWindow }, job) => {
+      BrowserWindow.getAllWindows()[0].webContents.send('deploy:event', { kind: 'image-job', job });
+    }, completed);
+    const result = button('镜像包信息');
+    await expect(result).toBeVisible();
+    const layout = await result.evaluate((element) => {
+      const card = element.closest('.task-log-card')!;
+      return {
+        footer: element.closest('.image-result')!.getBoundingClientRect().height,
+        log: card.querySelector('[role="log"]')!.getBoundingClientRect().height,
+      };
+    });
+    expect(layout.footer).toBeLessThan(48);
+    expect(layout.log).toBeGreaterThan(layout.footer * 7);
+    await expect(page.getByText(archive.path, { exact: true })).toHaveCount(0);
+    await result.click();
+    const details = page.getByRole('dialog', { name: '镜像包信息' });
+    await expect(details.getByText(archive.path, { exact: true })).toBeVisible();
+    await expect(details.getByText(archive.hash, { exact: true })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(result).toBeFocused();
   } finally {
     await app.close();
     if (path.dirname(dir) === base && path.basename(dir).startsWith('image-ui-'))

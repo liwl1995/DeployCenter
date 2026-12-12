@@ -98,7 +98,7 @@ export function ImageWorkspace({
   const [selected, setSelected] = useState(serviceId);
   const service = db.services.find((entry) => entry.id === selected) || db.services[0];
   const busy = jobs?.some((job) => job.status === 'running') ?? false;
-  const activeJob = jobs?.find((job) => job.status === 'running');
+  const activeImport = jobs?.find((job) => job.kind === 'import' && job.status === 'running');
   const task = jobs?.find((job) => job.id === taskId);
   useEffect(() => {
     if (importSignal === undefined) return;
@@ -128,14 +128,14 @@ export function ImageWorkspace({
   };
   const actions = task ? (
     <ImageTaskActions job={task} onCancelUpload={cancelUpload} onBack={() => { setCancelError(''); setTaskId(''); }} />
-  ) : activeJob ? (
+  ) : activeImport ? (
     <Button variant="neutral" size="compact" onClick={() => {
       setPage('packages');
       setPackageFilter('all');
       setPackageQuery('');
-      openTask(activeJob.id);
+      openTask(activeImport.id);
     }}>
-      {activeJob.kind === 'import' ? '查看导入任务' : '查看构建任务'}
+      查看导入任务
     </Button>
   ) : undefined;
   return (
@@ -206,6 +206,7 @@ export function ImageWorkspace({
                   setPackageFilter('all');
                   setPackageQuery('');
                   setPage('packages');
+                  openTask(job.id);
                 }}
               />
             ) : (
@@ -632,11 +633,11 @@ function ImagePackages({
       ) : (
         <table className="compact-table history-table image-package-table" aria-label="镜像包列表">
           <colgroup>
-            <col className="history-state-col" />
+            <col className="image-state-col" />
             <col />
             <col className="image-reference-col" />
-            <col className="history-time-col" />
-            <col className="history-elapsed-col" />
+            <col className="image-time-col" />
+            <col className="image-elapsed-col" />
             <col className="image-action-col" />
           </colgroup>
           <thead>
@@ -718,11 +719,7 @@ function ImagePackages({
                         {fmtTime(started).slice(11, 16)}
                       </time>
                     </td>
-                    <td>
-                      <span className="compact-ellipsis" title={elapsed}>
-                        {elapsed}
-                      </span>
-                    </td>
+                    <td className="image-elapsed">{elapsed}</td>
                     <td>
                       <ImageUploadCancel job={job} onCancel={onCancelUpload} />
                       {job.kind === 'build' && job.status === 'running' && (

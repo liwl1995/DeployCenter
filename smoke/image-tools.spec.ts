@@ -69,13 +69,6 @@ test('Windows 界面通过 WSL 构建 Docker 镜像、实时查看日志并导�
     await page.getByLabel('镜像名', { exact: true }).fill(name);
     await page.getByLabel('版本标签', { exact: true }).fill('smoke');
     await page.getByRole('button', { name: '构建并导出' }).click();
-    await page
-      .getByRole('group', { name: '镜像任务状态筛选' })
-      .getByRole('button', { name: '全部' })
-      .click();
-    const row = page.getByRole('row', { name: /查看镜像任务/ }).first();
-    await expect(row).toBeVisible();
-    await row.click();
     await expect(page.getByRole('heading', { name: '测试镜像服务 · 镜像构建' })).toBeVisible();
     await expect(page.getByRole('heading', { name: '执行日志', exact: true })).toBeVisible();
     await expect
@@ -130,6 +123,8 @@ test('Windows 界面通过 WSL 构建 Docker 镜像、实时查看日志并导�
       await page.getByLabel('镜像名', { exact: true }).fill(name);
       await page.getByLabel('版本标签', { exact: true }).fill('cancel-smoke');
       await page.getByRole('button', { name: '构建并导出' }).click();
+      await expect(page.getByRole('heading', { name: '测试镜像服务 · 镜像构建' })).toBeVisible();
+      await page.getByRole('button', { name: '返回镜像包' }).click();
       const pending = page.getByRole('row', { name: /测试镜像服务/ }).first();
       await expect(pending.getByRole('button', { name: '取消构建' })).toBeVisible();
       await expect.poll(async () => {

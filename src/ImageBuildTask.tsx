@@ -10,7 +10,7 @@ import { seconds } from './model';
 import type { DesktopAPI } from './platform';
 import { TaskStageStrip, taskStageIcons } from './TaskStageStrip';
 import { ToastContext } from './Toast';
-import { Badge } from './ui';
+import { Badge, Modal } from './ui';
 import { useImageLogs, useImageTime } from './use-image-jobs';
 
 const statusText = {
@@ -56,6 +56,8 @@ export function ImageBuildTask({
   const notify = useContext(ToastContext);
   const { entries, error } = useImageLogs(api, job.id);
   const [focusLine, setFocusLine] = useState<{ id: string; nonce: number }>();
+  const [showArchive, setShowArchive] = useState(false);
+  const archive = job.archiveRemoved ? undefined : job.archive;
   const logs = useMemo(() => entries.filter((line) =>
     line.kind !== 'step' && (line.kind === 'output' || line.text.trim())
   ), [entries]);
@@ -134,12 +136,20 @@ export function ImageBuildTask({
       {running && (received === undefined
         ? <p className="log-activity">正在等待构建输出</p>
         : <LogActivity received={received} />)}
+      {archive && <div className="image-result log-activity row spread">
+        <strong className="task-tone-success">镜像包已生成 · {imageSize(archive.size)}</strong>
+        <Button variant="link" size="compact" onClick={() => setShowArchive(true)}>镜像包信息</Button>
+      </div>}
     </div>
     {job.archiveRemoved && <p className="muted">本机镜像包已清理，重新构建后可导入。</p>}
-    {job.archive && !job.archiveRemoved && <div className="image-result">
-      <strong className="task-tone-success">镜像包已生成 · {imageSize(job.archive.size)}</strong>
-      <code className="path">{job.archive.path}</code>
-      <small className="path">SHA-256 {job.archive.hash}</small>
-    </div>}
+    {archive && showArchive && <Modal title="镜像包信息" onClose={() => setShowArchive(false)}
+      footer={<Button variant="neutral" size="compact" onClick={() => setShowArchive(false)}>关闭</Button>}>
+      <dl className="image-facts">
+        <dt>文件路径</dt>
+        <dd><code className="path">{archive.path}</code></dd>
+        <dt>SHA-256</dt>
+        <dd><code className="path">{archive.hash}</code></dd>
+      </dl>
+    </Modal>}
   </div>;
 }
