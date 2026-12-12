@@ -1,15 +1,18 @@
 import type { LogContext } from './features';
+import { plainLogText } from './terminal-output';
 export type LogLine = Pick<LogContext, 'time' | 'step' | 'stepKey' | 'command' | 'source' | 'kind' | 'level'> & {
   id: string;
   text: string;
 };
 export type LogLevel = 'error' | 'warning' | 'info';
-export const logLevel = (text: string): LogLevel =>
-  /\[ERROR\]|错误|执行失败|构建失败|检查失败|ERROR\b/i.test(text)
+export const logLevel = (text: string): LogLevel => {
+  const plain = plainLogText(text);
+  return /\[ERROR\]|错误|执行失败|构建失败|检查失败|ERROR\b/i.test(plain)
     ? 'error'
-    : /\[WARNING\]|\bWARN(?:ING)?\b|警告|异常非零/i.test(text)
+    : /\[WARNING\]|\bWARN(?:ING)?\b|警告|异常非零/i.test(plain)
       ? 'warning'
       : 'info';
+};
 const encoder = new TextEncoder(),
   decoder = new TextDecoder();
 /** 增量拼接物理行，处理网络分片和初始化快照与实时事件重叠；旧行对象保持不可变。 */

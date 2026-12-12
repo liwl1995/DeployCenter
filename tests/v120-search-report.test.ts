@@ -47,7 +47,7 @@ it('全文搜索覆盖备注、服务、环境、服务器和完整日志，返�
     task.id,
     Array.from({ length: 10000 }, (_, i) => '构建输出 行号' + i).join('\n') + '\n',
   );
-  store.appendLog(task.id, '目标日志独有词\n', task.targets[0].target.id);
+  store.appendLog(task.id, '目标日志\x1b[32m独有词\x1b[0m\n', task.targets[0].target.id);
   expect((await scanHistory(dir, '中文关键词')).hits[0].section).toBe('本次内容');
   expect((await scanHistory(dir, task.service.name)).hits[0].section).toBe('服务');
   store.recordMaintenance({
@@ -79,6 +79,7 @@ it('全文搜索覆盖备注、服务、环境、服务器和完整日志，返�
     targetId: task.targets[0].target.id,
     section: '目标日志',
     line: 1,
+    text: '目标日志独有词',
   });
   const full = await scanHistory(dir, '构建输出');
   expect(full.total).toBe(10000);
@@ -141,7 +142,7 @@ it('按范围搜索导入的历史快照和快照内日志', async () => {
   const imported = { ...structuredClone(task), id: 'DC-imported-search', status: 'success' as const };
   const target = imported.targets[0];
   target.status = 'success';
-  target.logs = ['旧版快照独有内容'];
+  target.logs = ['旧版快照\x1b[32m独有内容\x1b[0m'];
   store.importDatabase(recordTask(store.database(), imported, false), true);
   const scoped = await scanHistory(dir, '旧版快照独有内容', {
     taskIds: [imported.id], serverId: target.server.id, environment: target.target.name,
@@ -150,6 +151,8 @@ it('按范围搜索导入的历史快照和快照内日志', async () => {
   expect(scoped.hits).toMatchObject([
     { taskId: imported.id, targetId: target.target.id, section: '导入历史' },
   ]);
+  expect(scoped.hits[0].text).toContain('旧版快照独有内容');
+  expect(scoped.hits[0].text).not.toContain('\x1b');
   expect((await scanHistory(dir, '旧版快照独有内容', { taskIds: [task.id] })).taskIds).toEqual([]);
 });
 it('Markdown报告包括备注、版本、备份、步骤和摘要，敏感字段不投影且日志不能破坏代码围栏', async () => {

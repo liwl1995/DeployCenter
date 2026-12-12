@@ -1,11 +1,11 @@
 import { desktopEnvironment } from './electron-env';
 import { expect, test, _electron as electron, type ElectronApplication } from '@playwright/test';
 import ssh2 from 'ssh2';
+import { execFile } from 'node:child_process';
 import type { AddressInfo } from 'node:net';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { emptyDatabase, newService, newTargetTemplate } from '../src/defaults';
-import { runProcess } from '../electron/process';
 import { Storage } from '../electron/storage';
 import { expectViewport } from './window-size';
 
@@ -22,15 +22,19 @@ test('服务工作台与目标详情共享日志界面，通过回环 SSH 跟随
   const loadedDestination = path.join(dir, '已加载应用日志.log');
   const secret = 'fixture-secret-online-only';
   const line = '[ERROR] sync-orders ' + secret;
+  const coloredLine = '\x1b[31m' + line + '\x1b[0m';
   const longLine = '线上长行 ' + 'x'.repeat(350);
-  const text = '启动完毕\r\n' + line + '\r\n请求已返回\r\n' + longLine + '\r\n';
+  const text = '启动完毕\r\n' + coloredLine + '\r\n请求已返回\r\n' + longLine + '\r\n';
   await writeFile(fixture, text);
-  const wsl = (args: string[]) =>
-    runProcess('wsl.exe', ['-d', distro!, '--exec', ...args], {
-      encoding: 'utf8',
-      env: { ...process.env, WSL_UTF8: '1' },
-      timeout: 25_000,
+  // 回环 SSH 交付服务器原文，测试中的 WSL 调用也须保留 ANSI 控制码。
+  const wsl = (args: string[]) => new Promise<{ code: number; stdout: string; stderr: string }>((resolve, reject) => {
+    execFile('wsl.exe', ['-d', distro!, '--exec', ...args], {
+      encoding: 'utf8', env: { ...process.env, WSL_UTF8: '1' }, timeout: 25_000, windowsHide: true,
+    }, (error, stdout, stderr) => {
+      if (error && typeof error.code !== 'number') reject(error);
+      else resolve({ code: Number(error?.code ?? 0), stdout, stderr });
     });
+  });
   const wslFile = await wsl(['wslpath', '-a', '-u', fixture]);
   expect(wslFile.code).toBe(0);
   const file = wslFile.stdout.trim();
@@ -242,6 +246,7 @@ test('服务工作台与目标详情共享日志界面，通过回环 SSH 跟随
     await expect(page.getByText('1 条命中 · 范围内未截断')).toBeVisible();
     await page.getByText('范围内第 2 行').click();
     await expect(page.locator('.online-log-results pre')).toContainText(line);
+    await expect(page.locator('.online-log-results pre')).not.toContainText('\x1b');
     await expect(page.locator('.online-log-results pre')).toContainText('请求已返回');
     await expect(page.locator('.online-log-results pre')).toHaveCSS('white-space', 'pre-wrap');
     await app.evaluate(({ dialog }, file) => {
@@ -254,7 +259,7 @@ test('服务工作台与目标详情共享日志界面，通过回环 SSH 跟随
       .getByRole('button', { name: '选择保存位置' }).click();
     const toast = page.locator('.toast[data-kind="success"]');
     await expect(toast).toContainText('已保存已加载日志');
-    expect(await readFile(loadedDestination, 'utf8')).toContain(line);
+    expect(await readFile(loadedDestination, 'utf8')).toContain(coloredLine);
     const logWorkspace = page.getByRole('region', { name: '线上应用日志' });
     await expect(logWorkspace.getByText('已保存已加载日志')).toHaveCount(0);
     await more.focus();

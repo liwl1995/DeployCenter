@@ -25,7 +25,7 @@ const api = () =>
       .mockResolvedValue({
         kind: 'disk',
         command: 'df -Pk -- /fixture',
-        output: 'available fixture',
+        output: '\x1b[32mavailable fixture\x1b[0m',
         ok: true,
         time: new Date().toISOString(),
       }),

@@ -5,6 +5,7 @@ import { Button } from './design/ui/button';
 import { Field, Modal } from './ui';
 import { VirtualLogs } from './LogViewer';
 import { composeDiff } from './compose-diff';
+import { plainLogText } from './terminal-output';
 import type { Notify } from './Toast';
 import { dockerImageIdPattern, dockerLogLineLimit, dockerLogWindows, imageIdValue, type DockerLogRange, type DockerLogRead, type DockerLogWindow, type DockerRead, type DockerReadResult, type DockerSnapshot, type DockerStorageRow, type DockerWrite } from './docker-management';
 
@@ -113,7 +114,7 @@ export function DockerReadModal({ title, request, read, onClose }: {
       <div className="docker-modal-stack">
         {pending && <p className="note" role="status">正在读取服务器…</p>}
         {error && <p className="warning" role="alert">{error}</p>}
-        {content && <pre className="docker-command-output">{content}</pre>}
+        {content && <pre className="docker-command-output">{plainLogText(content)}</pre>}
       </div>
     </Modal>
   );

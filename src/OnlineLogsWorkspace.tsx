@@ -4,6 +4,7 @@ import { Button } from './design/ui/button';
 import { SegmentedControl } from './design/ui/segmented-control';
 import { VirtualLogs } from './LogViewer';
 import { LogAccumulator, logLevel, type LogLine } from './log-model';
+import { plainLogText } from './terminal-output';
 import { imageSize } from './images';
 import type { DesktopAPI, DesktopEvent } from './platform';
 import {
@@ -234,10 +235,11 @@ function OnlineLogPanel({
   const selectedRange = range ?? (docker ? '24' : '4');
   const visibleLines = following ? log.lines : (paused ?? log.lines);
   const literal = filter.toLocaleLowerCase();
-  const matchesFilter = useCallback((line: LogLine) =>
-    (!literal || line.text.toLocaleLowerCase().includes(literal)) &&
-    (level === 'all' || (level === 'error' ? logLevel(line.text) === 'error' : logLevel(line.text) !== 'info')),
-  [literal, level]);
+  const matchesFilter = useCallback((line: LogLine) => {
+    const text = plainLogText(line.text);
+    return (!literal || text.toLocaleLowerCase().includes(literal)) &&
+      (level === 'all' || (level === 'error' ? logLevel(text) === 'error' : logLevel(text) !== 'info'));
+  }, [literal, level]);
   const shown = useMemo(() => visibleLines.filter(matchesFilter), [visibleLines, matchesFilter]);
   const unread = useMemo(() => {
     if (following || !paused) return 0;
@@ -561,9 +563,9 @@ function OnlineLogPanel({
                     <details key={match.line}>
                       <summary>
                         <span>范围内第 {match.line} 行</span>
-                        <code>{match.text}</code>
+                        <code>{plainLogText(match.text)}</code>
                       </summary>
-                      <pre>{[...match.before, match.text, ...match.after].join('\n')}</pre>
+                      <pre>{[...match.before, match.text, ...match.after].map(plainLogText).join('\n')}</pre>
                     </details>
                   ))}
                 </>

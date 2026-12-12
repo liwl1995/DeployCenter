@@ -7,6 +7,7 @@ import Sqlite from 'better-sqlite3';
 import type { Database, Task } from '../src/model';
 import type { HistorySearchResult, HistorySearchScope, SearchHit, MaintenanceRecord } from '../src/features';
 import { backupCleanupService, unreadableTaskNote, unreadableTaskService } from '../src/history-model';
+import { plainLogText } from '../src/terminal-output';
 import { parseTaskRecord } from './task-record';
 
 type SearchRow = { id: string; json: string };
@@ -93,7 +94,7 @@ export async function scanHistory(
             targetId,
             section: targetId ? '目标日志' : '构建日志',
             line,
-            text,
+            text: plainLogText(text),
           });
         }
         if (failure) throw failure;
@@ -174,7 +175,7 @@ export async function scanHistory(
         history.note || '',
         ...(history.logs || []),
       ].join(' · ');
-      match({ taskId: history.taskId, targetId: history.target.id, section: '导入历史', text });
+      match({ taskId: history.taskId, targetId: history.target.id, section: '导入历史', text: plainLogText(text) });
     }
   result.taskIds = [...matchedTasks];
   result.warnings = [...new Set(result.warnings)];

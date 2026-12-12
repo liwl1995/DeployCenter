@@ -6,6 +6,7 @@ import { VirtualLogs } from '../src/LogViewer';
 import type { DeploymentLog } from '../src/deployment-log';
 import { LogWrapContext } from '../src/log-wrap';
 import { ToastContext } from '../src/Toast';
+import { HistoryLogViewer } from '../src/HistoryLogViewer';
 afterEach(() => {
   cleanup();
   window.getSelection()?.removeAllRanges();
@@ -73,6 +74,31 @@ it('分片和重叠实时数据只合并一次，中文字节偏移与旧行引�
   expect(logLevel('普通信息')).toBe('info');
   expect(logLevel('[ERROR] 失败')).toBe('error');
 });
+it('实时日志在控制码分片期间显示可读文字，拼接后保留原始字节位置', () => {
+  const collector = new LogAccumulator();
+  const first = '原文\x1b[3';
+  const start = Buffer.byteLength(first);
+  collector.append('live', first, 0);
+  const { rerender } = render(<VirtualLogs entries={[...collector.entries]} grouped={false} />);
+  expect(screen.getByText('原文')).toBeTruthy();
+
+  const rest = '2m继续\x1b[0m\n';
+  collector.append('live', rest + '下一行\n', start);
+  rerender(<VirtualLogs entries={[...collector.entries]} grouped={false} />);
+  expect(screen.getByText('原文继续')).toBeTruthy();
+  expect(collector.entries).toMatchObject([
+    { id: 'live:0', text: '原文\x1b[32m继续\x1b[0m' },
+    { id: `live:${start + Buffer.byteLength(rest)}`, text: '下一行' },
+  ]);
+});
+it('历史日志把 ANSI 超链接与颜色码显示为文字，保留普通方括号', () => {
+  render(<HistoryLogViewer lines={[
+    '错误 \x1b]8;;https://example.invalid\x1b\\详情\x1b]8;;\x1b\\ [32m',
+    '\x1b[32m中文\x1b[0m',
+  ]} />);
+  expect(screen.getByText('错误 详情 [32m').className).toBe('log-error');
+  expect(screen.getByText('中文')).toBeTruthy();
+});
 it('复制全部已加载日志由全局提醒反馈，保留当前筛选和日志内容', async () => {
   const user = userEvent.setup();
   const notify = vi.fn();
@@ -80,10 +106,12 @@ it('复制全部已加载日志由全局提醒反馈，保留当前筛选和日�
   render(<ToastContext.Provider value={notify}>
     <VirtualLogs grouped={false} entries={[
       { id: '1', text: '普通日志' },
-      { id: '2', text: '[ERROR] 失败日志' },
+      { id: '2', text: '[ER\x1b[31mROR] 失败\x1b[0m日志' },
     ]} />
   </ToastContext.Provider>);
   await user.selectOptions(screen.getByRole('combobox', { name: '日志级别' }), 'error');
+  await user.type(screen.getByRole('textbox', { name: '搜索日志' }), '失败日志');
+  expect(screen.getByRole('status').textContent).toContain('1 处命中');
   const copy = screen.getByRole('button', { name: '复制已加载日志' });
   await user.click(copy);
   expect(write).toHaveBeenCalledWith('普通日志\n[ERROR] 失败日志');

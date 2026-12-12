@@ -8,6 +8,7 @@ import { LogWrapContext } from './log-wrap';
 import { deploymentLogRows, entryLevel, type DeploymentLog, type DeploymentLogRow } from './deployment-log';
 import { DeploymentLogRowView } from './DeploymentLogRow';
 import { ToastContext } from './Toast';
+import { plainLogText } from './terminal-output';
 const height = 28;
 const isAwayFromEnd = (el: HTMLElement) => el.scrollHeight - el.scrollTop - el.clientHeight > 40;
 type Row = { id: string; kind: 'group' | 'command' | 'line'; step: string; line: LogLine };
@@ -88,6 +89,11 @@ export function VirtualLogs({
     [message, setMessage] = useState('');
   const visibleEntries = selected ? frozen.current : entries;
   if (!selected) frozen.current = entries;
+  // 只转换展示副本，保留原始行 ID、字节偏移和导出数据。
+  const displayEntries = useMemo(() => visibleEntries.map((line) => {
+    const text = plainLogText(line.text);
+    return text === line.text ? line : { ...line, text };
+  }), [visibleEntries]);
   useEffect(() => {
     if (!deployment) return;
     const previous = latestEntry.current;
@@ -112,12 +118,12 @@ export function VirtualLogs({
   }, []);
   const filtered = useMemo(
     () =>
-      visibleEntries.filter(
+      displayEntries.filter(
         (line) =>
           level === 'all' ||
           (level === 'error' ? entryLevel(line) === 'error' : entryLevel(line) !== 'info'),
       ),
-    [visibleEntries, level],
+    [displayEntries, level],
   );
   const hits = useMemo(
     () =>
@@ -130,7 +136,7 @@ export function VirtualLogs({
   );
   const rows = useMemo<DisplayRow[]>(() => {
     if (deployment) return deploymentLogRows(
-      deployment, visibleEntries, filtered, collapsed, outputs, openLiveOutput.current,
+      deployment, displayEntries, filtered, collapsed, outputs, openLiveOutput.current,
       level !== 'all', !!trailing, located,
     ).map((row) => ({ id: row.id, kind: 'deployment', row }));
     const result: Row[] = [];
@@ -152,7 +158,7 @@ export function VirtualLogs({
       result.push({ id: line.id, kind: 'line', step, line });
     }
     return result;
-  }, [filtered, collapsed, grouped, deployment, visibleEntries, outputs, level, !!trailing, located]);
+  }, [filtered, collapsed, grouped, deployment, displayEntries, outputs, level, !!trailing, located]);
   const offsets = useMemo(() => {
     if (!dynamicHeight) return undefined;
     // 只测量已进入虚拟窗口的行，其他行以单行高度估算。
@@ -171,7 +177,7 @@ export function VirtualLogs({
       next.delete(line.step || '未记录步骤');
       return next;
     });
-    setJump(line.kind === 'step' && line.stepKey && /^(?:开始|完成)：/.test(line.text)
+    setJump(line.kind === 'step' && line.stepKey && /^(?:开始|完成)：/.test(plainLogText(line.text))
       ? 'step:' + line.stepKey : line.id);
   };
   useEffect(() => {
@@ -269,7 +275,7 @@ export function VirtualLogs({
     }
   }, [rows, offsets, follow, jump, selected, active, !!trailing, level]);
   const copy = async () => {
-    const text = entries.map((r) => r.text).join('\n');
+    const text = entries.map((r) => plainLogText(r.text)).join('\n');
     try {
       await copyText(text);
       notify('success', '已复制全部已加载日志');

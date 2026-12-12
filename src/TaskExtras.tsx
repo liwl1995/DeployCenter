@@ -8,6 +8,7 @@ import type { DiagnosticKind, DiagnosticResult } from './features';
 import { Field } from './ui';
 import { failureAdvice } from './presentation';
 import { ToastContext } from './Toast';
+import { plainLogText } from './terminal-output';
 const labels: Record<DiagnosticKind, string> = {
   directory: '目标目录文件',
   disk: '磁盘剩余',
@@ -36,6 +37,7 @@ export function DiagnosticPanel({
     [busy, setBusy] = useState(false),
     [result, setResult] = useState<DiagnosticResult>(),
     [error, setError] = useState('');
+  const output = result ? plainLogText(result.output) : '';
   const execute = async () => {
     setBusy(true);
     setError('');
@@ -115,11 +117,11 @@ export function DiagnosticPanel({
             {result.ok ? '检查完成' : '检查未通过'} · {fmtTime(result.time)}
           </p>
           <p className="path">执行命令：{result.command}</p>
-          <pre className="terminal">{result.output || '没有输出'}</pre>
+          <pre className="terminal">{output || '没有输出'}</pre>
           <Button
             variant="neutral" size="compact" className="mt"
             onClick={() => {
-              const text = result.command + '\n' + result.output;
+              const text = result.command + '\n' + output;
               void (async () => {
                 try {
                   await copyText(text);

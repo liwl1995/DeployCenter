@@ -3,7 +3,6 @@ import type { ReactNode } from 'react';
 import { entryLevel, isDeploymentSuccess, type DeploymentLogRow } from './deployment-log';
 import { fmtTime, seconds } from './model';
 import { stepNames } from './step-names';
-import { stripAnsi } from './terminal-output';
 
 const states = {
   pending: { Icon: Circle, label: '等待' },
@@ -125,7 +124,7 @@ export function DeploymentLogRowView({ row, collapsed, toggle, onCopy, trailing,
   const hash = line.text.match(/^(JAR 完整性校验通过，SHA-256：)([0-9a-f]{64})$/i);
   const content = hash ? <>{hash[1]}{hash[2].slice(0, 8)}…{hash[2].slice(-6)}
     <button className="deploy-log-copy-hash" type="button" onClick={() => onCopy(hash[2])}>复制完整哈希</button>
-  </> : stripAnsi(line.text) || ' ';
+  </> : line.text || ' ';
   return <div className={'deploy-log-row deploy-log-line' + (line.id === located ? ' log-match' : '')}
     data-log-row={row.id} data-log-line data-level={level} data-output={line.kind === 'output' || mavenOutput || undefined}
     data-maven-output={mavenOutput || undefined} data-error-output={row.errorOutput || undefined}>

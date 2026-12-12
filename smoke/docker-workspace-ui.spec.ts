@@ -249,7 +249,7 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
           return { kind: 'text', text: automaticReads === 1 ? 'Last successful read' : 'Recovered log' };
         }
         if (request.kind === 'logs') return { kind: 'text', text: request.since === '15m'
-          ? '2026-12-02T01:02:04.000000000Z Filtered fixture'
+          ? '2026-12-02T01:02:04.000000000Z \x1b[32mFiltered\x1b[0m fixture'
           : '2026-12-02T01:02:03.000000000Z An isolated log line with enough text to check the console width.\n  at fixture.source\n2026-12-02T01:02:03.000000000Z A same-time fixture' };
         if (request.kind === 'compose-config') {
           if (!retriedConfig) { retriedConfig = true; throw new Error('模拟读取配置失败'); }
@@ -437,7 +437,7 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
     await expect(page.getByText('Filtered fixture', { exact: true })).toHaveCount(0);
     await button('导出已加载日志').press('Enter');
     await expect(page.locator('.toast')).toContainText('已导出容器日志');
-    expect(await readFile(exportFile, 'utf8')).toBe('2026-12-02T01:02:04.000000000Z Filtered fixture');
+    expect(await readFile(exportFile, 'utf8')).toBe('2026-12-02T01:02:04.000000000Z \x1b[32mFiltered\x1b[0m fixture');
     await logLevel.selectOption('all');
     await range.selectOption('custom');
     const customRange = page.getByRole('form', { name: '自定义日志时间' });
