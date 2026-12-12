@@ -74,7 +74,7 @@ export class Storage {
   readonly remoteBackups: RemoteBackupCatalog;
   private maintenance: Promise<void> = Promise.resolve();
   private credentialRevisions = new Map<string, number>();
-  onSshContextChange?: (change: { serverId: string } | { endpoint: string }) => void;
+  onSshContextChange?: (change: { serverId: string } | { endpoint: string; pin: Pin }) => void;
   private retentionPreview?: {
     token: string;
     policy: HistoryRetentionPolicy;
@@ -781,7 +781,7 @@ export class Storage {
         'INSERT INTO pins VALUES (?,?,?) ON CONFLICT(endpoint) DO UPDATE SET key=excluded.key,fingerprint=excluded.fingerprint',
       )
       .run(endpoint, pin.key, pin.fingerprint);
-    this.onSshContextChange?.({ endpoint });
+    this.onSshContextChange?.({ endpoint, pin });
   }
   credentialIds(): string[] {
     return (this.sql.prepare('SELECT id FROM secrets').all() as { id: string }[]).map((x) => x.id);

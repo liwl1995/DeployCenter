@@ -206,4 +206,22 @@ describe('主进程任务确认与持久化边界', () => {
     expect(await confirmed).toBe(true);
     expect(storage.pins()[request.endpoint].key).toBe('new-key');
   });
+
+  it('只读握手取消或指纹已被其他连接更新时，不接受过期的信任确认', async () => {
+    const storage = await fixture();
+    const events = vi.fn();
+    const c = new Controller(storage, () => ({ send() {}, close() {} }), events);
+    const request = { id: 'old-approval', endpoint: '127.0.0.1:10022', server: 'fixture', fingerprint: 'SHA256:old', changed: false };
+    const old = c.trust.request(request, 'old-key', { verifyCurrentPin: true });
+    storage.trust(request.endpoint, { key: 'new-key', fingerprint: 'SHA256:new' });
+    c.trust.answer(request.id, true);
+    expect(await old).toBe(false);
+    expect(storage.pins()[request.endpoint].key).toBe('new-key');
+    const abort = new AbortController();
+    const cancelled = c.trust.request({ ...request, id: 'cancelled' }, 'old-key', { signal: abort.signal, verifyCurrentPin: true });
+    abort.abort();
+    expect(await cancelled).toBe(false);
+    expect(c.trust.current()).toBeUndefined();
+    expect(events).toHaveBeenCalledWith({ kind: 'trust-closed', id: 'cancelled' });
+  });
 });

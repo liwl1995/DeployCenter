@@ -326,7 +326,8 @@ test('镜像紧凑列表、返回位置、输入控件与固定操作栏', async
       ipcMain.handle('deploy:image-logs', () => {
         let offset = 0;
         return [
-          { text: 'mvn clean package\n', kind: 'command', source: 'local', stepKey: mavenStep, step: stages[0].name },
+          { text: "& 'mvn.cmd' 'clean' '-Dmessage=hello world'\n", command: 'fixture-maven-replay',
+            kind: 'command', source: 'local', stepKey: mavenStep, step: stages[0].name },
           { text: '[INFO] BUILD SUCCESS\n', kind: 'output', stepKey: mavenStep, step: stages[0].name },
           { text: 'docker build --progress=plain .\n', kind: 'command', source: 'local', stepKey: 'image-build', step: stages[1].name },
           { text: 'failed to solve: Dockerfile missing\n', kind: 'output', stepKey: 'image-build', step: stages[1].name },
@@ -336,6 +337,10 @@ test('镜像紧凑列表、返回位置、输入控件与固定操作栏', async
           offset += Buffer.byteLength(line.text);
           return chunk;
         });
+      });
+      ipcMain.removeHandler('deploy:copy-text');
+      ipcMain.handle('deploy:copy-text', (_event, value: string) => {
+        Reflect.set(globalThis, 'copiedImageCommand', value);
       });
       ipcMain.removeHandler('deploy:image-start-build');
       ipcMain.handle('deploy:image-start-build', () => {
@@ -373,6 +378,10 @@ test('镜像紧凑列表、返回位置、输入控件与固定操作栏', async
     await expect(mavenLine).toBeVisible();
     await expect(mavenLine.locator('..').locator('time')).toHaveCount(0);
     await expect(log.getByRole('button', { name: '复制命令' })).toHaveCount(2);
+    const mavenCommand = log.locator('.deploy-log-command').filter({ hasText: '本机 · PowerShell' });
+    await expect(mavenCommand.getByText("& 'mvn.cmd' 'clean' '-Dmessage=hello world'", { exact: true })).toBeVisible();
+    await mavenCommand.getByRole('button', { name: '复制命令' }).click();
+    await expect.poll(() => app!.evaluate(() => Reflect.get(globalThis, 'copiedImageCommand'))).toBe('fixture-maven-replay');
     const heights = await log.evaluate((element) => {
       const card = element.closest('.task-log-card')!;
       return { log: element.clientHeight, toolbar: card.clientHeight - element.clientHeight };

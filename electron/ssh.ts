@@ -28,15 +28,18 @@ export type ConnectOptions = {
   credential?: string;
   signal?: AbortSignal;
   pins: Record<string, Pin>;
+  currentPin?: (endpoint: string) => Pin | undefined;
   trust: (request: TrustRequest, key: string) => Promise<boolean>;
 };
+type ExecOptions = { input?: string; timeout?: number; maxOutput?: number; signal?: AbortSignal };
 export interface Transport {
   connect(): Promise<void>;
   isConnected?(): boolean;
+  presentedHostKey?(): string | undefined;
   channel(command: string): Promise<Channel>;
   exec(
     command: string,
-    options?: { input?: string; timeout?: number; maxOutput?: number },
+    options?: ExecOptions,
   ): Promise<{ code: number; stdout: string; stderr: string }>;
   execBytes?(command: string, input: string, maxOutput: number): Promise<Buffer>;
   upload(
@@ -82,35 +85,53 @@ class BaseTransport {
     }
   }
 
-  async exec(
-    this: Transport,
-    command: string,
-    options: { input?: string; timeout?: number; maxOutput?: number } = {},
-  ) {
-    const ch = await this.channel(command);
-    const chunks: Buffer[] = [],
-      errors: Buffer[] = [];
-    let bytes = 0;
-    const limit = options.maxOutput || 2 * 1024 * 1024;
-    const consume = (array: Buffer[]) => (chunk: Buffer) => {
-      bytes += chunk.length;
-      if (bytes > limit) ch.stop();
-      else array.push(chunk);
-    };
-    ch.output.on('data', consume(chunks));
-    ch.error.on('data', consume(errors));
-    const timeout = setTimeout(() => ch.stop(), options.timeout || 30000);
-    ch.input.end(options.input || '');
-    try {
-      const code = await ch.done;
-      if (bytes > limit) throw new SshOutputLimitError('远程命令输出超过限制，请使用日志查看功能');
-      return {
-        code,
-        stdout: Buffer.concat(chunks).toString('utf8'),
-        stderr: Buffer.concat(errors).toString('utf8'),
+  async exec(this: Transport, command: string, options: ExecOptions = {}) {
+    const signal = options.signal;
+    signal?.throwIfAborted();
+    let channel: Channel | undefined;
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    let cancel: (() => void) | undefined;
+    const aborted = signal && new Promise<never>((_, reject) => {
+      cancel = () => {
+        reject(signal.reason);
+        channel?.stop();
       };
+      signal.addEventListener('abort', cancel, { once: true });
+    });
+    const execute = async () => {
+      const ch = channel = await this.channel(command);
+      if (signal?.aborted) {
+        ch.stop();
+        signal.throwIfAborted();
+      }
+      const chunks: Buffer[] = [], errors: Buffer[] = [];
+      let bytes = 0;
+      const limit = options.maxOutput || 2 * 1024 * 1024;
+      const consume = (array: Buffer[]) => (chunk: Buffer) => {
+        bytes += chunk.length;
+        if (bytes > limit) ch.stop();
+        else array.push(chunk);
+      };
+      const stdout = consume(chunks), stderr = consume(errors);
+      ch.output.on('data', stdout);
+      ch.error.on('data', stderr);
+      timeout = setTimeout(() => ch.stop(), options.timeout || 30000);
+      try {
+        ch.input.end(options.input || '');
+        const code = await (aborted ? Promise.race([ch.done, aborted]) : ch.done);
+        if (bytes > limit) throw new SshOutputLimitError('远程命令输出超过限制，请使用日志查看功能');
+        return { code, stdout: Buffer.concat(chunks).toString('utf8'), stderr: Buffer.concat(errors).toString('utf8') };
+      } finally {
+        ch.output.off('data', stdout);
+        ch.error.off('data', stderr);
+      }
+    };
+    try {
+      // 取消只关闭本次命令通道，即使远端未确认通道关闭也允许下一个租约继续。
+      return await (aborted ? Promise.race([execute(), aborted]) : execute());
     } finally {
       clearTimeout(timeout);
+      if (cancel) signal?.removeEventListener('abort', cancel);
     }
   }
   async upload(
@@ -160,6 +181,7 @@ class LibraryTransport extends BaseTransport implements Transport {
   private client = new Client();
   private closed = false;
   private connected = false;
+  private hostKey?: string;
   constructor(
     private server: Server,
     private options: ConnectOptions,
@@ -168,6 +190,7 @@ class LibraryTransport extends BaseTransport implements Transport {
     this.client.on('close', () => { this.connected = false; });
   }
   isConnected() { return this.connected && !this.closed; }
+  presentedHostKey() { return this.hostKey; }
   connect(): Promise<void> {
     const s = this.server,
       opt = this.options;
@@ -220,7 +243,15 @@ class LibraryTransport extends BaseTransport implements Transport {
           const raw = key.toString('base64'),
             fingerprint =
               'SHA256:' + createHash('sha256').update(key).digest('base64').replace(/=+$/, '');
-          const old = opt.pins[endpoint];
+          this.hostKey = raw;
+          const active = () => !this.closed && !opt.signal?.aborted;
+          const pin = () => {
+            try { return opt.currentPin ? opt.currentPin(endpoint) : opt.pins[endpoint]; }
+            catch { return null; }
+          };
+          if (!active()) { callback(false); return; }
+          const old = pin();
+          if (old === null) { callback(false); return; }
           if (old?.key === raw) {
             callback(true);
             return;
@@ -240,8 +271,9 @@ class LibraryTransport extends BaseTransport implements Transport {
             )
             .then(
               (accepted) => {
-                if (accepted) opt.pins[endpoint] = { key: raw, fingerprint };
-                callback(accepted);
+                const allowed = accepted && active() && (!opt.currentPin || pin()?.key === raw);
+                if (allowed) opt.pins[endpoint] = { key: raw, fingerprint };
+                callback(allowed);
               },
               () => callback(false),
             );

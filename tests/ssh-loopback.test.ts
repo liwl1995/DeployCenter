@@ -1,18 +1,19 @@
 // @vitest-environment node
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { Server, utils } from 'ssh2';
 import { createHash } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import { createTransport } from '../electron/ssh';
+import { SshReadPool } from '../electron/ssh-read-pool';
 import { seed } from '../src/model';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 const { private: hostKey } = utils.generateKeyPairSync('ed25519');
 async function fixture(
-  run: (port: number, uploaded: Map<string, Buffer>, counts: { auth: number }) => Promise<void>,
+  run: (port: number, uploaded: Map<string, Buffer>, counts: { auth: number; held: number; closed: number }) => Promise<void>,
 ) {
   const uploaded = new Map<string, Buffer>(),
-    counts = { auth: 0 };
+    counts = { auth: 0, held: 0, closed: 0 };
   const server = new Server({ hostKeys: [hostKey] }, (client) => {
     client.on('error', () => {});
     client.on('authentication', (ctx) => {
@@ -26,6 +27,11 @@ async function fixture(
         session.on('exec', (accept, _reject, info) => {
           const stream = accept();
           stream.on('error', () => {});
+          if (info.command === 'fixture held read') {
+            counts.held++;
+            session.on('close', () => { counts.closed++; });
+            return;
+          }
           stream.write(info.command === 'fixture exit 7' ? 'failure' : 'loopback SSH output');
           stream.exit(info.command === 'fixture exit 7' ? 7 : 0);
           stream.end();
@@ -141,14 +147,19 @@ describe('回环地址上的临时 SSH2 测试服务器（真实 SSH/SFTP 协议
         prompted = resolve;
       });
       const pins = { ['127.0.0.1:' + port]: { key: 'old-key', fingerprint: 'old' } };
+      const livePins = { ...pins };
       const t = createTransport(config(port), {
         credential: 'fixture-only',
         pins,
-        trust: async (request) => {
+        currentPin: (endpoint) => livePins[endpoint],
+        trust: async (request, key) => {
           expect(request.changed).toBe(true);
           prompted();
           return new Promise<boolean>((resolve) => {
-            answer = resolve;
+            answer = (accepted) => {
+              if (accepted) livePins[request.endpoint] = { key, fingerprint: request.fingerprint };
+              resolve(accepted);
+            };
           });
         },
       });
@@ -165,6 +176,45 @@ describe('回环地址上的临时 SSH2 测试服务器（真实 SSH/SFTP 协议
       } finally {
         t.close();
       }
+    }));
+  it('实时信任已替换时，旧快照和过期的确认均不放行认证', async () =>
+    fixture(async (port, _files, counts) => {
+      const key = utils.parseKey(hostKey);
+      if (key instanceof Error || Array.isArray(key)) throw new Error('无法解析测试主机密钥');
+      const endpoint = '127.0.0.1:' + port;
+      const trust = vi.fn(async () => true);
+      const t = createTransport(config(port), {
+        credential: 'fixture-only',
+        pins: { [endpoint]: { key: key.getPublicSSH().toString('base64'), fingerprint: 'old' } },
+        currentPin: () => ({ key: 'replacement-key', fingerprint: 'replacement' }),
+        trust,
+      });
+      try {
+        await expect(t.connect()).rejects.toThrow();
+        expect(trust).toHaveBeenCalledWith(expect.objectContaining({ changed: true, previousFingerprint: 'replacement' }), expect.any(String));
+        expect(counts.auth).toBe(0);
+      } finally { t.close(); }
+    }));
+  it('取消执行中的只读查询释放通道，等待中的查询复用原连接', async () =>
+    fixture(async (port, _files, counts) => {
+      const pool = new SshReadPool(60_000, 1);
+      const server = config(port);
+      const factory = (signal: AbortSignal) => createTransport(server, { signal, credential: 'fixture-only',
+        pins: {}, trust: async () => true });
+      const abort = new AbortController();
+      const first = pool.acquire(server, '', 'fixture-only', factory, abort.signal);
+      const second = pool.acquire(server, '', 'fixture-only', factory);
+      try {
+        const firstResult = expect(first.exec('fixture held read')).rejects.toMatchObject({ name: 'AbortError' });
+        await vi.waitFor(() => expect(counts.held).toBe(1));
+        const before = counts.auth;
+        const next = second.exec('fixture output');
+        abort.abort();
+        await firstResult;
+        await expect(next).resolves.toMatchObject({ code: 0, stdout: 'loopback SSH output' });
+        await vi.waitFor(() => expect(counts.closed).toBe(1));
+        expect(counts.auth).toBe(before);
+      } finally { pool.invalidate(() => true); }
     }));
   it('错误密码与网络错误分开提示', async () =>
     fixture(async (port) => {

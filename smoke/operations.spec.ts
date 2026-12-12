@@ -17,6 +17,7 @@ test('运维状态、生产重启确认、完成后翻阅与固定目标日志',
   const password = 'only-for-isolated-ops-e2e';
   const requests: string[] = [];
   let handshakes = 0;
+  let javaPid = 24;
   const clients = new Set<ssh2.Connection>();
   const ssh = new ssh2.Server({ hostKeys: [ssh2.utils.generateKeyPairSync('ed25519').private] }, (client) => {
     clients.add(client);
@@ -41,7 +42,7 @@ test('运维状态、生产重启确认、完成后翻阅与固定目标日志',
             stream.exit(0); stream.end(); return;
           }
           if (info.command.includes("'exec'") && input.includes('TARGET_JAR=')) {
-            stream.write('exact\t24\nlive\t24\nfacts\t120\t5.5\t16384\nversion\t21.0.5\nheap\t512m\nport\ttcp\t*:8080\n');
+            stream.write(`exact\t${javaPid}\nlive\t${javaPid}\nfacts\t120\t5.5\t16384\nversion\t21.0.5\nheap\t512m\nport\ttcp\t*:8080\n`);
             stream.exit(0); stream.end(); return;
           }
           if (input.trimEnd().endsWith('status_result')) {
@@ -56,6 +57,7 @@ test('运维状态、生产重启确认、完成后翻阅与固定目标日志',
           stream.write('回环运维输出 ' + password + '\n');
           stream.write(Array.from({ length: 180 }, (_, index) => '验收日志行 ' + index).join('\n') + '\n');
           setTimeout(() => {
+            javaPid = 41;
             stream.write(owner + '\tsuccess\t容器运行稳定\n');
             stream.exit(0); stream.end();
           }, 350);
@@ -126,6 +128,8 @@ test('运维状态、生产重启确认、完成后翻阅与固定目标日志',
     expect(handshakes).toBe(2);
     await button('服务器资源').click();
     await expect(button('服务器资源')).toHaveAttribute('aria-expanded', 'false');
+    await button('Java 进程').click();
+    await expect(page.getByText('24', { exact: true })).toBeVisible();
     await expect(button('启动')).toBeDisabled();
     await expect(button('停止')).toHaveCSS('background-color', 'rgb(220, 38, 38)');
     await button('停止').click();
@@ -142,6 +146,9 @@ test('运维状态、生产重启确认、完成后翻阅与固定目标日志',
     expect(handshakes).toBe(3);
     expect(requests.filter((input) => input.includes("ACTION='restart'"))).toHaveLength(1);
     await button('返回运维').click();
+    await expect(button('Java 进程')).toHaveAttribute('aria-expanded', 'true');
+    await expect(page.getByText('24', { exact: true })).toHaveCount(0);
+    await expect(page.getByText('41', { exact: true })).toBeVisible();
     await expect(page.getByRole('columnheader', { name: '时间' })).toHaveCSS('text-align', 'start');
     await button('运维日志').click();
     const log = page.getByRole('log', { name: '运维执行日志' });
@@ -155,7 +162,6 @@ test('运维状态、生产重启确认、完成后翻阅与固定目标日志',
     await button('下一处').press('Enter');
     await expect(log.getByText('验收日志行 126', { exact: true })).toBeInViewport();
     await button('返回运维').click();
-    await button('Java 进程').click();
     await expect(page.getByText('21.0.5', { exact: true })).toBeVisible();
     await button('查看线上日志').click();
     await expect(page.getByRole('region', { name: '线上应用日志' })).toBeVisible();

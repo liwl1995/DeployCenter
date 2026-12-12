@@ -191,32 +191,57 @@ function volumeRows(volumes: Volume[], volumeDates: Map<string, string>, contain
   });
 }
 
+const listedResourceErrors = {
+  network: { name: '网络子网', missing: /^(?:Error(?: response from daemon)?:\s*)?(?:No such network:\s*(\S+)|network\s+(\S+)\s+not found)$/i },
+  volume: { name: '数据卷信息', missing: /^(?:Error(?: response from daemon)?:\s*)?(?:No such volume:\s*(\S+)|volume\s+(\S+)\s+not found|get\s+(\S+):\s*no such volume)$/i },
+};
+
+async function inspectListedResources<T>(transport: ReadTransport, kind: keyof typeof listedResourceErrors,
+  identifiers: string[], template: string, identify: (row: T) => string) {
+  const { name, missing } = listedResourceErrors[kind];
+  const facts = new Map<string, T>();
+  for (let at = 0; at < identifiers.length; at += 50) {
+    const batchIds = identifiers.slice(at, at + 50);
+    const expected = new Set(batchIds);
+    const batch = await transport.exec(dockerCommand([kind, 'inspect', '--format', template, '--', ...batchIds]), { timeout: 10000 });
+    if (batch.code < 0 || batch.code === 255) throw new Error('读取' + name + '时连接中断或超时');
+    // 仅容忍这一批中明确已被删除的资源，其他失败由各页签显示。
+    if (batch.code && (batch.code !== 1 || !batch.stderr.trim().split(/\r?\n/).every((line) => {
+      const match = missing.exec(line.trim());
+      return !!match && expected.delete(match[1] || match[2] || match[3]);
+    }))) {
+      const reason = dockerFailureReason(batch.stderr) || dockerFailureReason(batch.stdout);
+      throw new Error('无法读取' + name + '。' + (reason || '请刷新后重试。'));
+    }
+    for (const row of lines<T>(batch.stdout)) {
+      const id = identify(row);
+      if (!expected.delete(id)) throw new Error(name + '返回了不匹配的资源，请刷新后重试。');
+      facts.set(id, row);
+    }
+    if (expected.size) throw new Error(name + '返回不完整，请刷新后重试。');
+  }
+  return facts;
+}
+
 async function readNetworks(transport: ReadTransport) {
   const networks = lines<Network>((await dockerExec(transport, ['network', 'ls', '--no-trunc', '--format', format])).stdout);
-  const subnets = new Map<string, string>();
-  for (let at = 0; at < networks.length; at += 50) {
-    const batch = await transport.exec(dockerCommand(['network', 'inspect', '--format', '{"id":{{json .Id}},"config":{{json .IPAM.Config}}}',
-      '--', ...networks.slice(at, at + 50).map((network) => network.ID)]), { timeout: 10000 });
-    if (batch.code < 0 || batch.code === 255) throw new Error('读取网络子网时连接中断或超时');
-    // 列表生成期间网络可能被其他 Docker 客户端删除，保留其余可用信息。
-    for (const row of lines<{ id: string; config: { Subnet?: string }[] | null }>(batch.stdout))
-      subnets.set(row.id, row.config?.map((item) => item.Subnet).filter(Boolean).join('、') || '—');
-  }
-  return { networks, subnets };
+  const facts = await inspectListedResources<{ id: string; config: { Subnet?: string }[] | null }>(
+    transport, 'network', networks.map(({ ID }) => ID),
+    '{"id":{{json .Id}},"config":{{json .IPAM.Config}}}', (row) => row.id);
+  const subnets = new Map([...facts].map(([id, row]) =>
+    [id, row.config?.map((item) => item.Subnet).filter(Boolean).join('、') || '—']));
+  return { networks: networks.filter(({ ID }) => facts.has(ID)), subnets };
 }
 
 async function readVolumes(transport: ReadTransport, includeVolumeDates: boolean) {
   const volumes = lines<Volume>((await dockerExec(transport, ['volume', 'ls', '--format', format])).stdout);
   const volumeDates = new Map<string, string>();
-  for (let at = 0; includeVolumeDates && at < volumes.length; at += 50) {
-    const batch = await transport.exec(dockerCommand(['volume', 'inspect', '--format', '{"name":{{json .Name}},"date":{{json .CreatedAt}}}',
-      '--', ...volumes.slice(at, at + 50).map((volume) => volume.Name)]), { timeout: 10000 });
-    if (batch.code < 0 || batch.code === 255) throw new Error('读取数据卷信息时连接中断或超时');
-    for (const row of lines<{ name: string; date?: string }>(batch.stdout)) {
-      if (row.date) volumeDates.set(row.name, row.date);
-    }
-  }
-  return { volumes, volumeDates };
+  if (!includeVolumeDates) return { volumes, volumeDates };
+  const facts = await inspectListedResources<{ name: string; date?: string }>(
+    transport, 'volume', volumes.map(({ Name }) => Name),
+    '{"name":{{json .Name}},"date":{{json .CreatedAt}}}', (row) => row.name);
+  for (const [name, row] of facts) if (row.date) volumeDates.set(name, row.date);
+  return { volumes: volumes.filter(({ Name }) => facts.has(Name)), volumeDates };
 }
 
 function mergeComposeContainers(projects: Map<string, ComposeProject>, containers: Container[]) {

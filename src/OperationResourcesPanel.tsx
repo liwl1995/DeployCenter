@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type RefObject } from 'react';
+import { useEffect, useEffectEvent, useId, useRef, useState, type RefObject } from 'react';
 import { ChevronDown, Coffee, Gauge, RefreshCw } from 'lucide-react';
 import { Button } from './design/ui/button';
 import { CredentialPrompt } from './DesktopViews';
@@ -23,8 +23,10 @@ type ResourceProps = {
   api: DesktopAPI; targetId: string; server: Server; saved: string[]; credential: RefObject<string>;
 };
 
-function useOperationResource(kind: OperationResource, { api, targetId, server, saved, credential }: ResourceProps) {
-  const [sample, setSample] = useState<OperationResources>();
+function useOperationResource(kind: OperationResource, { api, targetId, server, saved, credential }: ResourceProps, revision = '') {
+  const [cached, setCached] = useState<{ sample: OperationResources; revision: string }>();
+  const sample = cached?.sample;
+  const stale = !!cached && cached.revision !== revision;
   const [lastAvailable, setLastAvailable] = useState<MetricTimes>({});
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -45,7 +47,7 @@ function useOperationResource(kind: OperationResource, { api, targetId, server, 
       const response = await api.operationsInspect(targetId, kind, supplied);
       if (request !== version.current) return;
       credential.current = supplied;
-      setSample(response);
+      setCached({ sample: response, revision });
       if (response.kind === 'server') setLastAvailable((old) => {
         const times = { ...old };
         for (const metric of hostMetrics)
@@ -71,16 +73,25 @@ function useOperationResource(kind: OperationResource, { api, targetId, server, 
     else void refresh();
   }
   function loadIfNeeded() {
-    if (!sample && !busy && (!needsCredential || credential.current)) request();
+    if ((!sample || stale) && !busy && (!needsCredential || credential.current)) request();
   }
-  return { sample, lastAvailable, error, busy, prompt, setPrompt, refresh, request, loadIfNeeded };
+  return { sample, stale, lastAvailable, error, busy, prompt, setPrompt, refresh, request, loadIfNeeded };
 }
 
-export function OperationResourcesPanel(props: ResourceProps) {
+export function OperationResourcesPanel({ javaRevision, visible, ...props }: ResourceProps & { javaRevision: string; visible: boolean }) {
   const [active, setActive] = useState<OperationResource>();
   const detailsId = useId();
   // 切换详情时保留已采样的结果和各自的请求状态。
-  const readings = { server: useOperationResource('server', props), java: useOperationResource('java', props) };
+  const readings = { server: useOperationResource('server', props), java: useOperationResource('java', props, javaRevision) };
+  const { stale: javaStale, busy: javaBusy } = readings.java;
+  const autoSampled = useRef<string>(undefined);
+  const reloadJava = useEffectEvent(() => readings.java.loadIfNeeded());
+  useEffect(() => {
+    if (!visible || active !== 'java' || !javaStale || javaBusy || autoSampled.current === javaRevision) return;
+    // 返回运维时刷新进程；失败后由用户重试，避免持续采样。
+    autoSampled.current = javaRevision;
+    reloadJava();
+  }, [visible, active, javaStale, javaBusy, javaRevision]);
   const reading = active ? readings[active] : undefined;
   const resource = active ? resources[active] : undefined;
 
@@ -92,7 +103,7 @@ export function OperationResourcesPanel(props: ResourceProps) {
         return <Button key={kind} variant="quiet" size="compact" type="button" aria-expanded={open}
           aria-controls={detailsId} onClick={() => {
             setActive(open ? undefined : kind);
-            if (!open) readings[kind].loadIfNeeded();
+            if (!open && !readings[kind].stale) readings[kind].loadIfNeeded();
           }}>
           <Icon size={16} aria-hidden="true" />{heading}<ChevronDown className="operation-resource-chevron" size={14} aria-hidden="true" />
         </Button>;
@@ -105,17 +116,18 @@ export function OperationResourcesPanel(props: ResourceProps) {
           <div className="row wrap operation-push">
             <small className="operation-sampled-at" role="status">
               {reading.busy ? '正在采样…' : reading.sample
-                ? (reading.error ? '上次成功采样 ' : '采样于 ') + resourceTime(reading.sample.sampledAt) : ''}
+                ? (reading.stale || reading.error ? '上次成功采样 ' : '采样于 ') + resourceTime(reading.sample.sampledAt) : ''}
             </small>
             <Button variant="neutral" size="compact" busy={reading.busy} onClick={reading.request}>
               <RefreshCw size={14} />{resource.refresh}
             </Button>
           </div>
         </div>
-        {reading.error && <p className="warning" role="alert">{reading.error}{reading.sample && ' 正在显示上次成功采样。'}</p>}
+        {reading.error && <p className="warning" role="alert">{reading.error}{reading.sample && !reading.stale && ' 正在显示上次成功采样。'}</p>}
+        {reading.stale && !reading.busy && <p className="note">Java 进程状态可能已变化，请重新采样。</p>}
         {!reading.sample && !reading.busy && !reading.error && <p className="note">点击「{resource.refresh}」输入连接密码。</p>}
         {reading.sample?.kind === 'server' && <HostFacts sample={reading.sample} lastAvailable={reading.lastAvailable} />}
-        {reading.sample?.kind === 'java' && <JavaFacts sample={reading.sample} />}
+        {reading.sample?.kind === 'java' && !reading.stale && <JavaFacts sample={reading.sample} />}
       </>}
     </div>
     {reading?.prompt && resource && <Modal title={'连接服务器查看' + resource.heading} onClose={() => reading.setPrompt(false)}>

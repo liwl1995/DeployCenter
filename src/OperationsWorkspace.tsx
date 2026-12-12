@@ -117,6 +117,8 @@ export function OperationsWorkspace({ api, targets, servers, target, saved, onTa
 
   const entry = records.find((item) => item.id === detail);
   const running = records.some((item) => item.result === 'running');
+  const latestOperation = records[0];
+  const javaRevision = latestOperation ? JSON.stringify([latestOperation.id, latestOperation.result, latestOperation.settled]) : '';
   useEffect(() => {
     if (!running) return;
     setNow(Date.now());
@@ -230,7 +232,8 @@ export function OperationsWorkspace({ api, targets, servers, target, saved, onTa
         </section>
         <OperationResourcesPanel key={JSON.stringify([target.id, target.directory, target.fileName, target.mode,
           target.container, target.containerJar, serverKey, hasSaved])}
-          api={api} targetId={target.id} server={server} saved={saved} credential={readCredential} />
+          api={api} targetId={target.id} server={server} saved={saved} credential={readCredential}
+          javaRevision={javaRevision} visible={visible && !entry && !running && !pending && !reading} />
         <section className="operation-history-section">
           <h2>最近运维操作</h2>
           <div className="operation-history-panel">

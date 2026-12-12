@@ -172,6 +172,52 @@ describe('容器管理命令', () => {
     }
   });
 
+  it('区分网络和数据卷详情读取失败与资源在读取期间被删除', async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), 'deploy-docker-inspect-'));
+    const db = seed();
+    const activeNetwork = 'a'.repeat(64), removedNetwork = 'b'.repeat(64);
+    let failed = true;
+    const exec = vi.fn(async (command: string) => {
+      const network = command.startsWith("docker 'network'");
+      if (command.includes("'inspect'")) {
+        if (failed) return { code: 1, stdout: '', stderr: 'permission denied' };
+        return {
+          code: 1,
+          stdout: JSON.stringify(network
+            ? { id: activeNetwork, config: [{ Subnet: '192.0.2.0/24' }] }
+            : { name: 'present', date: '2026-12-13T00:00:00Z' }),
+          stderr: 'Error response from daemon: ' + (network
+            ? 'network ' + removedNetwork + ' not found' : 'get removed: no such volume'),
+        };
+      }
+      const stdout = command.startsWith("docker 'version'") ? '29.0.0' : network
+        ? [activeNetwork, removedNetwork].map((ID) => JSON.stringify({ ID, Name: ID.slice(0, 12), Driver: 'bridge' })).join('\n')
+        : command.startsWith("docker 'volume'")
+          ? ['present', 'removed'].map((Name) => JSON.stringify({ Name, Driver: 'local' })).join('\n') : '';
+      return { code: 0, stdout, stderr: '' };
+    });
+    const transport = { connect: vi.fn(), exec, close: vi.fn() } as unknown as Transport;
+    const manager = new DockerManagement(dir, async () => ({ transport }), async () => undefined, () => undefined);
+    const refresh = () => manager.read(db, db.servers[0], '', {
+      kind: 'list', requestId: randomUUID(), tabs: ['containers', 'networks', 'volumes'],
+    }, () => {});
+    try {
+      await expect(refresh()).resolves.toMatchObject({ snapshot: { inventory: {
+        containers: { state: 'ready' },
+        networks: { state: 'error', reason: expect.stringContaining('权限') },
+        volumes: { state: 'error', reason: expect.stringContaining('权限') },
+      } } });
+      failed = false;
+      await expect(refresh()).resolves.toMatchObject({ snapshot: {
+        inventory: { networks: { state: 'ready' }, volumes: { state: 'ready' } },
+        resources: { networks: [{ id: activeNetwork, columns: ['192.0.2.0/24', '0'] }],
+          volumes: [{ id: 'present', createdAt: '2026-12-13T00:00:00Z' }] },
+      } });
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it.each(['untag', 'last-tag', 'retagged', 'last-unused', 'last-used', 'tagged-cleanup', 'dangling-cleanup', 'candidate-retagged'] as const)(
     '镜像删除再次核对目标与标签，批量清理保留带标签镜像（%s）', async (scenario) => {
       const db = seed();

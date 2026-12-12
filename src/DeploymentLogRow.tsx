@@ -1,6 +1,7 @@
 import { Check, ChevronDown, Circle, Loader2, Minus, TriangleAlert, X } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { entryLevel, isDeploymentSuccess, type DeploymentLogRow } from './deployment-log';
+import { imageMavenStep } from './images';
 import { fmtTime, seconds } from './model';
 import { stepNames } from './step-names';
 
@@ -100,7 +101,9 @@ export function DeploymentLogRowView({ row, collapsed, toggle, onCopy, trailing,
   const { line } = row;
   if (row.kind === 'command') {
     const command = line.command || line.text.replace(/^执行命令（[^）]+）：/, '');
-    const source = line.source === 'local' || (!line.source && line.id.startsWith('build:')) ? '本机'
+    const display = line.stepKey === imageMavenStep ? line.text : command;
+    const source = line.stepKey === imageMavenStep && display.startsWith('& ') ? '本机 · PowerShell'
+      : line.source === 'local' || (!line.source && line.id.startsWith('build:')) ? '本机'
       : line.source === 'container' ? '容器内' : '远端 · bash';
     const buildCommand = line.stepKey === 'build' || (source === '本机' && line.id.startsWith('build:'));
     return <div className="deploy-log-row" data-log-row={row.id}>
@@ -108,7 +111,7 @@ export function DeploymentLogRowView({ row, collapsed, toggle, onCopy, trailing,
       <div className="deploy-log-body">
         <div className="deploy-log-command">
           <span title={source}>{source}</span>
-          <code>{command}</code>
+          <code>{display}</code>
           <button type="button" onClick={() => onCopy(command)} aria-label="复制命令">复制</button>
         </div>
       </div>

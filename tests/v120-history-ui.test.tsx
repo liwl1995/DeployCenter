@@ -93,10 +93,14 @@ it('自定义日期面板没有原生 date 输入，全文命中显示位置并�
   expect(container.querySelector('input[type="date"]')).toBeNull();
   await user.click(screen.getByRole('button', { name: '筛选部署历史' }));
   await user.click(screen.getByRole('button', { name: '自定义' }));
-  await user.click(screen.getByRole('button', { name: '开始日期' }));
-  expect(screen.getByRole('group', { name: '选择部署日期' })).toBeTruthy();
-  await user.click(screen.getByRole('button', { name: '清除日期筛选' }));
-  await user.click(within(screen.getByRole('dialog', { name: '自定义日期范围' })).getByRole('button', { name: '取消' }));
+  const dates = within(screen.getByRole('dialog', { name: '自定义日期范围' }));
+  const days = within(dates.getByRole('group', { name: '选择部署日期' })).getAllByRole('button');
+  const apply = dates.getByRole<HTMLButtonElement>('button', { name: '应用日期范围' });
+  await user.click(days[0]);
+  expect(apply.disabled).toBe(true);
+  await user.click(days[1]);
+  expect(apply.disabled).toBe(false);
+  await user.click(dates.getByRole('button', { name: '取消' }));
   await user.click(screen.getByRole('button', { name: '取消' }));
   await user.type(screen.getByLabelText('搜索完整历史'), '唯一日志命中');
   await waitFor(() => expect(screen.getByText('构建日志 · 第 42 行')).toBeTruthy());

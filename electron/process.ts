@@ -161,6 +161,28 @@ export function runProcess(
     });
   });
 }
+export const isWindowsBatch = (file: string) => process.platform === 'win32' && /\.(cmd|bat)$/i.test(file);
+export const powerShellLiteral = (value: string) => "'" + value.replace(/['‘’]/g, (quote) => quote + quote) + "'";
+
+const batchArg = (index: number) => 'DEPLOY_CENTER_ARG_' + index;
+const batchInvocation = (args: string[]) =>
+  ['"%DEPLOY_CENTER_TOOL%"', ...args.map((arg, index) => arg ? '"%' + batchArg(index) + '%"' : '""')].join(' ');
+
+/** 通过子进程环境传递值，复制命令时保留 CMD 批处理的字面量参数。 */
+export function copyableBatchCommand(file: string, args: string[], cwd: string) {
+  const variables = [['DEPLOY_CENTER_TOOL', file], ...args.flatMap((arg, index) => arg ? [[batchArg(index), arg]] : [])];
+  return '& { ' + [
+    "$p = [Diagnostics.ProcessStartInfo]::new('cmd.exe')",
+    '$p.UseShellExecute = $false',
+    '$p.WorkingDirectory = ' + powerShellLiteral(cwd),
+    '$p.Arguments = ' + powerShellLiteral('/d /v:off /s /c "' + batchInvocation(args) + '"'),
+    ...variables.map(([key, value]) => "$p.EnvironmentVariables['" + key + "'] = " + powerShellLiteral(value)),
+    '$child = [Diagnostics.Process]::Start($p)',
+    '$child.WaitForExit()',
+    '$global:LASTEXITCODE = $child.ExitCode',
+  ].join('; ') + ' }';
+}
+
 /** 不使用 call，避免批处理的二次展开；所有 Maven 参数作为一个加引号的参数传入。 */
 export async function runBatch(
   file: string,
@@ -168,8 +190,7 @@ export async function runBatch(
   tempRoot: string,
   opts: ProcessOptions = {},
 ) {
-  if (process.platform !== 'win32' || !/\.(cmd|bat)$/i.test(file))
-    return runProcess(file, args, opts);
+  if (!isWindowsBatch(file)) return runProcess(file, args, opts);
   const check = (s: string) => {
     if (/["\r\n\0]/.test(s)) throw new Error('批处理参数不支持嵌入双引号或换行，请调整构建参数');
   };
@@ -182,12 +203,10 @@ export async function runBatch(
     DEPLOY_CENTER_CWD: opts.cwd || process.cwd(),
     DEPLOY_CENTER_TOOL: file,
   };
-  args.forEach((arg, i) => ((env as Record<string, string>)[`DEPLOY_CENTER_ARG_${i}`] = arg));
+  args.forEach((arg, i) => ((env as Record<string, string>)[batchArg(i)] = arg));
   await writeFile(
     script,
-    '@echo off\r\nsetlocal DisableDelayedExpansion\r\ncd /d "%DEPLOY_CENTER_CWD%" || exit /b 1\r\n"%DEPLOY_CENTER_TOOL%" ' +
-      args.map((_, i) => `"%DEPLOY_CENTER_ARG_${i}%"`).join(' ') +
-      '\r\n',
+    '@echo off\r\nsetlocal DisableDelayedExpansion\r\ncd /d "%DEPLOY_CENTER_CWD%" || exit /b 1\r\n' + batchInvocation(args) + '\r\n',
     'ascii',
   );
   try {

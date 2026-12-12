@@ -62,7 +62,7 @@ export type ImageLogChunk = {
   text: string;
   time: number;
   step: string;
-} & Pick<LogContext, 'kind' | 'stepKey' | 'source'>;
+} & Pick<LogContext, 'kind' | 'stepKey' | 'source' | 'command'>;
 
 export const imageMavenStep = 'image-maven';
 

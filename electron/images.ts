@@ -26,7 +26,7 @@ import type {
   ImageSource,
 } from '../src/images';
 import { errorText } from './contracts';
-import { inspectJar, jarPath, resolveBuild } from './files';
+import { formatMavenCommand, inspectJar, jarPath, resolveBuild } from './files';
 import { imagePlatform, imageReference, inspectImageArchive } from './image-archive';
 import {
   checkImageImport,
@@ -164,7 +164,7 @@ async function dockerPath(engine: ImageEngine, absolute: string, signal?: AbortS
 }
 
 type JobRun = {
-  log: (text: string, kind?: ImageLogChunk['kind']) => void;
+  log: (text: string, kind?: ImageLogChunk['kind'], command?: string) => void;
   checkpoint: () => Promise<void>;
   stage: (index: number, action: () => Promise<void>) => Promise<void>;
   step: <T>(key: string, label: string, action: () => Promise<T>) => Promise<T>;
@@ -349,7 +349,7 @@ export class ImageJobs {
         return writes;
       },
     };
-    const log: JobRun['log'] = (raw, kind) => {
+    const log: JobRun['log'] = (raw, kind, command) => {
       let text = stripAnsi(raw).replace(/\r(?!\n)/g, '\n');
       if (!text) return;
       if (job.kind === 'build') {
@@ -358,7 +358,7 @@ export class ImageJobs {
         taggedPartial = kind === 'output' && !text.endsWith('\n');
       }
       chunks.push({ text, offset, time: Date.now(), step: current?.name || '任务',
-        stepKey: currentStep?.key, kind, source: kind === 'command' ? 'local' : undefined });
+        stepKey: currentStep?.key, kind, command, source: kind === 'command' ? 'local' : undefined });
       offset += Buffer.byteLength(text);
       timer ??= setTimeout(flush, 80);
     };
@@ -487,7 +487,8 @@ export class ImageJobs {
           await step(imageMavenStep, 'Maven 打包', async () => {
             const resolved = await resolveBuild(service, db.jdks, path.join(this.dataDir, 'tmp'), { signal });
             log('Maven 工作目录：' + resolved.cwd + '\n使用 JDK：' + resolved.jdkPath + '\n');
-            log([resolved.tool, ...resolved.args].join(' ') + '\n', 'command');
+            const invocation = formatMavenCommand(service.root, resolved.tool, resolved.args, resolved.cwd);
+            log(invocation.text + '\n', 'command', invocation.command);
             const started = Date.now();
             const run = await resolved.run({
               timeout: (service.buildTimeout || 1800) * 1000,

@@ -8,6 +8,7 @@ import { TextReader, Uint8ArrayWriter, ZipWriter } from '@zip.js/zip.js';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { inspectImageArchive } from '../electron/image-archive';
 import { checkImageImport } from '../electron/image-import';
+import { formatMavenCommand } from '../electron/files';
 import { ImageJobs } from '../electron/images';
 import * as processRunner from '../electron/process';
 import type { Transport } from '../electron/ssh';
@@ -64,6 +65,28 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   if (dir.startsWith(base + path.sep)) await rm(dir, { recursive: true, force: true });
+});
+
+it('镜像构建的 Maven 命令保留含空格、单引号和空值的参数边界', async () => {
+  const root = path.join(dir, "team's project");
+  const wrapper = path.join(root, process.platform === 'win32' ? 'mvnw.cmd' : 'mvnw');
+  const args = ['clean', '-Dname=a b', '', "-Dtext=it's 100%PATH%"];
+  const invocation = formatMavenCommand(root, wrapper, args, root);
+  if (process.platform === 'win32') {
+    const quotedRoot = root.replace(/'/g, "''");
+    expect(invocation.text).toBe("& '" + quotedRoot + "\\mvnw.cmd' 'clean' '-Dname=a b' '' '-Dtext=it''s 100%PATH%'");
+    expect(formatMavenCommand(root, path.join(root, 'mvnw'), [], root).text).toBe("& 'bash.exe' '" + quotedRoot + "\\mvnw'");
+    await mkdir(root);
+    await writeFile(path.join(root, 'capture.cjs'), 'console.log(JSON.stringify({args:process.argv.slice(2),cwd:process.cwd()}));');
+    await writeFile(wrapper, '@echo off\r\n"' + process.execPath + '" "%~dp0capture.cjs" %*\r\n');
+    const encoded = Buffer.from(invocation.command + '; exit $LASTEXITCODE', 'utf16le').toString('base64');
+    const replay = await processRunner.runProcess('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', encoded],
+      { cwd: dir, timeout: 10_000, encoding: 'utf8' });
+    expect(replay.code, replay.stderr).toBe(0);
+    expect(JSON.parse(replay.stdout.trim())).toEqual({ args, cwd: root });
+  } else {
+    expect(invocation.text).toBe("'" + root.replace(/'/g, "'\\''") + "/mvnw' 'clean' '-Dname=a b' '' '-Dtext=it'\\''s 100%PATH%'");
+  }
 });
 
 it('可从镜像包列表取消刚启动的构建，保留取消记录且不发布镜像包', async () => {

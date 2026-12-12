@@ -512,7 +512,8 @@ async function boot() {
       server.host.toLowerCase().replace(/^\[|\]$/g, '') + ':' + server.port;
     storage.onSshContextChange = (change) => {
       if ('serverId' in change) readPool.invalidate((server) => server.id === change.serverId);
-      else readPool.invalidate((server) => endpointOf(server) === change.endpoint, true);
+      // 保留正在确认新指纹的握手，关闭同一地址上使用旧指纹或尚未检验指纹的连接。
+      else readPool.invalidate((server, hostKey) => endpointOf(server) === change.endpoint && hostKey !== change.pin.key);
     };
     const connectRead: ReadConnector = async (server, supplied, signal) => {
       const version = storage.credentialVersion(server.id);
@@ -528,11 +529,12 @@ async function boot() {
       const pins = storage.pins();
       const pin = pins[endpointOf(server)]?.key;
       const factory = (handshake?: AbortSignal) => createTransport(server, {
-        credential, signal: handshake, pins, trust: (request, key) => controller.trust.request(request, key),
+        credential, signal: handshake, pins, currentPin: (endpoint) => storage.pins()[endpoint],
+        trust: (request, key) => controller.trust.request(request, key, { signal: handshake, verifyCurrentPin: true }),
       });
       // 首次信任及系统 OpenSSH 别名继续使用现有的独立连接流程。
       const transport = server.auth === 'alias' || !pin ? factory(signal) :
-        readPool.acquire(server, JSON.stringify([pin, version, key && String(key.ctimeNs), key && String(key.mtimeNs)]),
+        readPool.acquire(server, JSON.stringify([version, key && String(key.ctimeNs), key && String(key.mtimeNs)]),
           credential, factory, signal);
       return { transport, credential };
     };

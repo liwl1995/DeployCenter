@@ -85,19 +85,20 @@ export class SshReadPool {
       connect,
       close,
       exec: async (command, options) => {
-        await connect();
+        const execution = options?.signal ? AbortSignal.any([request, options.signal]) : request;
+        await abortable(current.ready, execution);
         while (current.channels >= this.channelLimit) {
           let wake!: () => void;
           const available = new Promise<void>((resolve) => { wake = resolve; });
           current.waiters.add(wake);
-          try { await abortable(available, request); }
+          try { await abortable(available, execution); }
           finally { current.waiters.delete(wake); }
         }
-        request.throwIfAborted();
+        execution.throwIfAborted();
         current.channels++;
         try {
-          const result = await current.transport.exec(command, options);
-          request.throwIfAborted();
+          const result = await current.transport.exec(command, { ...options, signal: execution });
+          execution.throwIfAborted();
           return result;
         } catch (error) {
           if (current.transport.isConnected?.() === false) this.disconnect(key, current);
@@ -116,9 +117,9 @@ export class SshReadPool {
     for (const [key, session] of this.sessions)
       if (!identities.has(session.identity)) this.disconnect(key, session);
   }
-  invalidate(match: (server: Server) => boolean, establishedOnly = false) {
+  invalidate(match: (server: Server, hostKey?: string) => boolean) {
     for (const [key, session] of this.sessions)
-      if ((!establishedOnly || session.established) && match(session.server)) this.disconnect(key, session);
+      if (match(session.server, session.transport.presentedHostKey?.())) this.disconnect(key, session);
   }
   private markIdle(key: string, session: Session) {
     if (session.leases || session.channels || this.sessions.get(key) !== session) return;

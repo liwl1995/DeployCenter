@@ -4,8 +4,8 @@ import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { snapshotPath, managedPath } from './managed-path';
 import { BlobReader, ZipReader, TextWriter } from '@zip.js/zip.js';
-import type { Artifact, Database, Service } from '../src/model';
-import { runBatch, runProcess, splitArguments, type ProcessOptions } from './process';
+import { shellQuote, type Artifact, type Database, type Service } from '../src/model';
+import { copyableBatchCommand, isWindowsBatch, powerShellLiteral, runBatch, runProcess, splitArguments, type ProcessOptions } from './process';
 import type { ServiceInfo } from '../src/platform';
 
 export const resolveLocal = (root: string, value: string) =>
@@ -171,6 +171,16 @@ export async function snapshotJar(
     }
   }
 }
+const usesWindowsBash = (root: string, tool: string) =>
+  process.platform === 'win32' && tool === path.join(root, 'mvnw');
+
+/** 供日志复制，使用目标 Shell 的字面量保留实际传入的参数边界。 */
+export function formatMavenCommand(root: string, tool: string, args: string[], cwd: string) {
+  const argv = [...(usesWindowsBash(path.resolve(root), tool) ? ['bash.exe'] : []), tool, ...args];
+  const text = process.platform === 'win32' ? '& ' + argv.map(powerShellLiteral).join(' ') : argv.map(shellQuote).join(' ');
+  return { text, command: isWindowsBatch(tool) ? copyableBatchCommand(tool, args, cwd) : undefined };
+}
+
 export async function resolveBuild(
   s: Service,
   jdks: Database['jdks'],
@@ -225,7 +235,7 @@ export async function resolveBuild(
     java,
     jdkPath: jdk.path,
     run: (opts: ProcessOptions) =>
-      process.platform === 'win32' && tool === shellWrapper
+      usesWindowsBash(root, tool)
         ? runProcess('bash.exe', [tool, ...args], { ...opts, cwd, env })
         : runBatch(tool, args, tempRoot, { ...opts, cwd, env }),
   };

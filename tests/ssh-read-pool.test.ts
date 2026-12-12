@@ -66,3 +66,23 @@ it('限制独立查询通道，取消排队请求不触碰已在运行的通道�
     expect(exec).toHaveBeenCalledTimes(1);
   } finally { pool.invalidate(() => true); vi.useRealTimers(); }
 });
+
+it('变更信任关闭旧握手和未验证连接，只保留呈现新指纹的握手', async () => {
+  const pool = new SshReadPool();
+  let finish!: () => void;
+  const handshake = new Promise<void>((resolve) => { finish = resolve; });
+  const factory = (key?: string) => () => ({
+    connect: () => handshake, close: vi.fn(), presentedHostKey: () => key,
+  }) as unknown as Transport;
+  const previous = pool.acquire(server, '', 'fixture-old', factory('old-host-key'));
+  const unverified = pool.acquire(server, '', 'fixture-waiting', factory());
+  const approved = pool.acquire(server, '', 'fixture-approved', factory('new-host-key'));
+  try {
+    const oldReady = expect(previous.connect()).rejects.toThrow();
+    const waiting = expect(unverified.connect()).rejects.toThrow();
+    const newReady = approved.connect();
+    pool.invalidate((entry, key) => entry.id === server.id && key !== 'new-host-key');
+    finish();
+    await Promise.all([oldReady, waiting, newReady]);
+  } finally { pool.invalidate(() => true); }
+});

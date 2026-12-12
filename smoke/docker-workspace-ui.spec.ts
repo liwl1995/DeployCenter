@@ -17,6 +17,7 @@ test('容器管理仅保存验证成功的 SSH 密码，重新进入自动连接
   const dir = await mkdtemp(path.resolve('.test-data/docker-password-'));
   const password = 'isolated-docker-ssh-fixture';
   const logContainerId = 'd'.repeat(64);
+  const networkId = 'b'.repeat(64);
   const clients = new Set<ssh2.Connection>();
   let authenticated = 0;
   let logReads = 0;
@@ -52,7 +53,8 @@ test('容器管理仅保存验证成功的 SSH 密码，重新进入自动连接
         : info.command === 'docker compose ls --all --format json' ? '[]\n'
         : info.command.startsWith("docker 'container' 'ls'") ? logContainerId
         : info.command.startsWith("docker 'container' 'inspect'") ? JSON.stringify({ Id: logContainerId, Name: '/log-fixture', Image: 'sha256:test' })
-        : info.command.startsWith("docker 'network' 'ls'") ? JSON.stringify({ ID: 'bridge-fixture-id', Name: 'bridge-fixture', Driver: 'bridge', Scope: 'local' })
+        : info.command.startsWith("docker 'network' 'ls'") ? JSON.stringify({ ID: networkId, Name: 'bridge-fixture', Driver: 'bridge', Scope: 'local' })
+        : info.command.startsWith("docker 'network' 'inspect'") ? JSON.stringify({ id: networkId, config: [{ Subnet: '192.0.2.0/24' }] })
         : info.command.startsWith("docker 'container' 'logs'") ? '2026-12-02T01:02:03.000000000Z 回环日志' : '';
       stream.write(output);
       stream.exit(0);
@@ -97,6 +99,7 @@ test('容器管理仅保存验证成功的 SSH 密码，重新进入自动连接
     releaseNetwork?.();
     networkGate = undefined;
     await expect(button('展开 bridge-fixture 详情')).toBeVisible();
+    await expect(page.getByRole('cell', { name: '192.0.2.0/24', exact: true })).toBeVisible();
     await expect.poll(saved).toBe(true);
     failNetworks = true;
     await button('刷新').click();

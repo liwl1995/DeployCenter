@@ -23,33 +23,44 @@ export type WorkerFactory = (
 export class TrustBroker {
   private requests = new Map<
     string,
-    { request: TrustRequest; key: string; resolve: (yes: boolean) => void; timer: NodeJS.Timeout }
+    { request: TrustRequest; key: string; resolve: (yes: boolean) => void; timer: NodeJS.Timeout; verifyCurrentPin?: boolean }
   >();
   constructor(
     private storage: Storage,
     private emit: (event: DesktopEvent) => void,
   ) {}
-  request(request: TrustRequest, key: string) {
+  request(request: TrustRequest, key: string, { signal, verifyCurrentPin }: {
+    signal?: AbortSignal; verifyCurrentPin?: boolean;
+  } = {}) {
+    if (signal?.aborted) return Promise.resolve(false);
     return new Promise<boolean>((resolve) => {
       const timer = setTimeout(() => this.answer(request.id, false), 90000);
-      this.requests.set(request.id, { request, key, resolve, timer });
+      const cancel = () => this.answer(request.id, false);
+      this.requests.set(request.id, { request, key, timer, verifyCurrentPin, resolve: (accepted) => {
+        signal?.removeEventListener('abort', cancel);
+        resolve(accepted);
+      } });
+      signal?.addEventListener('abort', cancel, { once: true });
       this.emit({ kind: 'trust', request });
     });
   }
   answer(id: string, accepted: boolean, confirmation = '') {
     const pending = this.requests.get(id);
     if (!pending) return;
-    if (pending.request.changed && accepted && confirmation !== 'TRUST')
+    const current = accepted && pending.verifyCurrentPin ? this.storage.pins()[pending.request.endpoint] : undefined;
+    const superseded = accepted && pending.verifyCurrentPin &&
+      current?.key !== pending.key && current?.fingerprint !== pending.request.previousFingerprint;
+    if (pending.request.changed && accepted && !superseded && confirmation !== 'TRUST')
       throw new Error('请核实新指纹并输入 TRUST 才能更新信任');
     // 写入成功后再结束握手请求，保存失败时仍可重试或拒绝连接。
-    if (accepted)
+    if (accepted && !superseded)
       this.storage.trust(pending.request.endpoint, {
         key: pending.key,
         fingerprint: pending.request.fingerprint,
       });
     clearTimeout(pending.timer);
     this.requests.delete(id);
-    pending.resolve(accepted);
+    pending.resolve(accepted && !superseded);
     this.emit({ kind: 'trust-closed', id });
   }
   current() {
