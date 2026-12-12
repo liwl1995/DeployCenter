@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState, type RefObject } from 'react';
-import { ChevronDown, ChevronRight, RefreshCw } from 'lucide-react';
+import { useEffect, useId, useRef, useState, type RefObject } from 'react';
+import { ChevronDown, Coffee, Gauge, RefreshCw } from 'lucide-react';
 import { Button } from './design/ui/button';
 import { CredentialPrompt } from './DesktopViews';
 import { Modal } from './ui';
@@ -8,19 +8,22 @@ import { operationError, type JavaResources, type OperationResource, type Operat
 import type { DesktopAPI } from './platform';
 import { resourceBytes, resourceTime } from './resource-values';
 
-const headings = { server: '服务器资源', java: 'Java 进程' };
+const resources = {
+  server: { heading: '服务器资源', refresh: '刷新服务器资源', icon: Gauge },
+  java: { heading: 'Java 进程', refresh: '刷新 Java 进程', icon: Coffee },
+};
+const kinds = Object.keys(resources) as OperationResource[];
 const hostMetrics = ['cpu', 'memory', 'disk', 'load', 'uptime'] as const;
 type MetricTimes = Partial<Record<typeof hostMetrics[number], number>>;
 const duration = (value: number | undefined) => value === undefined ? '无法读取'
   : value >= 86400 ? Math.floor(value / 86400) + ' 天 ' + Math.floor(value % 86400 / 3600) + ' 小时' : seconds(value);
 const usage = (value?: ResourceUsage) => value ? resourceBytes(value.used) + ' / ' + resourceBytes(value.total) : '无法读取';
 
-export function OperationResourcesPanel({
-  api, kind, targetId, server, saved, credential,
-}: {
-  api: DesktopAPI; kind: OperationResource; targetId: string; server: Server; saved: string[]; credential: RefObject<string>;
-}) {
-  const [open, setOpen] = useState(false);
+type ResourceProps = {
+  api: DesktopAPI; targetId: string; server: Server; saved: string[]; credential: RefObject<string>;
+};
+
+function useOperationResource(kind: OperationResource, { api, targetId, server, saved, credential }: ResourceProps) {
   const [sample, setSample] = useState<OperationResources>();
   const [lastAvailable, setLastAvailable] = useState<MetricTimes>({});
   const [error, setError] = useState('');
@@ -67,31 +70,57 @@ export function OperationResourcesPanel({
         (needsCredential || /密码|口令|认证失败|private key|passphrase/i.test(error))) setPrompt(true);
     else void refresh();
   }
-  const Icon = open ? ChevronDown : ChevronRight;
-  const refreshLabel = kind === 'server' ? '刷新服务器资源' : '刷新 Java 进程';
-  return <section className="operation-state operation-resource" aria-label={headings[kind]}>
-    <div className="row operation-heading">
-      <h2><Button variant="quiet" size="compact" aria-expanded={open} onClick={() => {
-        setOpen(!open);
-        if (!open && !sample && !busy && (!needsCredential || credential.current)) request();
-      }}><Icon size={14} />{headings[kind]}</Button></h2>
-      {open && <>
-        <small className="note operation-push" aria-live="polite">
-          {busy ? '正在采样…' : sample ? (error ? '上次成功采样 ' : '采样于 ') + resourceTime(sample.sampledAt) : ''}
-        </small>
-        <Button variant="neutral" size="compact" busy={busy} disabled={busy} onClick={request}>
-          <RefreshCw size={14} />{refreshLabel}
-        </Button>
+  function loadIfNeeded() {
+    if (!sample && !busy && (!needsCredential || credential.current)) request();
+  }
+  return { sample, lastAvailable, error, busy, prompt, setPrompt, refresh, request, loadIfNeeded };
+}
+
+export function OperationResourcesPanel(props: ResourceProps) {
+  const [active, setActive] = useState<OperationResource>();
+  const detailsId = useId();
+  // 切换详情时保留已采样的结果和各自的请求状态。
+  const readings = { server: useOperationResource('server', props), java: useOperationResource('java', props) };
+  const reading = active ? readings[active] : undefined;
+  const resource = active ? resources[active] : undefined;
+
+  return <section className="operation-resources" aria-label="资源与进程">
+    <div className="operation-resource-switch">
+      {kinds.map((kind) => {
+        const { heading, icon: Icon } = resources[kind];
+        const open = active === kind;
+        return <Button key={kind} variant="quiet" size="compact" type="button" aria-expanded={open}
+          aria-controls={detailsId} onClick={() => {
+            setActive(open ? undefined : kind);
+            if (!open) readings[kind].loadIfNeeded();
+          }}>
+          <Icon size={16} aria-hidden="true" />{heading}<ChevronDown className="operation-resource-chevron" size={14} aria-hidden="true" />
+        </Button>;
+      })}
+    </div>
+    <div id={detailsId} className="operation-resource" hidden={!reading}>
+      {reading && resource && <>
+        <div className="row operation-heading">
+          <h2>{resource.heading}</h2>
+          <div className="row wrap operation-push">
+            <small className="operation-sampled-at" role="status">
+              {reading.busy ? '正在采样…' : reading.sample
+                ? (reading.error ? '上次成功采样 ' : '采样于 ') + resourceTime(reading.sample.sampledAt) : ''}
+            </small>
+            <Button variant="neutral" size="compact" busy={reading.busy} onClick={reading.request}>
+              <RefreshCw size={14} />{resource.refresh}
+            </Button>
+          </div>
+        </div>
+        {reading.error && <p className="warning" role="alert">{reading.error}{reading.sample && ' 正在显示上次成功采样。'}</p>}
+        {!reading.sample && !reading.busy && !reading.error && <p className="note">点击「{resource.refresh}」输入连接密码。</p>}
+        {reading.sample?.kind === 'server' && <HostFacts sample={reading.sample} lastAvailable={reading.lastAvailable} />}
+        {reading.sample?.kind === 'java' && <JavaFacts sample={reading.sample} />}
       </>}
     </div>
-    {open && <>
-      {error && <p className="warning" role="alert">{error}{sample && ' 正在显示上次成功采样。'}</p>}
-      {!sample && !busy && !error && <p className="note">点击「{refreshLabel}」输入连接密码。</p>}
-      {sample?.kind === 'server' && <HostFacts sample={sample} lastAvailable={lastAvailable} />}
-      {sample?.kind === 'java' && <JavaFacts sample={sample} />}
-    </>}
-    {prompt && <Modal title={'连接服务器查看' + headings[kind]} onClose={() => setPrompt(false)}>
-      <CredentialPrompt servers={[server]} saved={saved} temporary onSubmit={(values) => refresh(values[server.id], true)} />
+    {reading?.prompt && resource && <Modal title={'连接服务器查看' + resource.heading} onClose={() => reading.setPrompt(false)}>
+      <CredentialPrompt servers={[props.server]} saved={props.saved} temporary
+        onSubmit={(values) => reading.refresh(values[props.server.id], true)} />
     </Modal>}
   </section>;
 }
