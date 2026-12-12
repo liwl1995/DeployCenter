@@ -1258,6 +1258,17 @@ p.code,
   padding: var(--space-2) var(--space-6);
   border-bottom: 1px solid var(--line);
 }
+.image-build-header h2 {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.image-build-actions {
+  flex: none;
+  white-space: nowrap;
+}
 .docker-workspace,
 .docker-tools:not([hidden]) {
   display: flex;
@@ -1761,7 +1772,19 @@ p.code,
 .task-page.image-task {
   padding-top: var(--space-3);
 }
+.image-build-history {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-height: 0;
+  min-width: 0;
+}
+.image-build-history .image-logs { min-height: 112px; }
+.image-build-task .task-result-summary,
+.image-build-task .image-result .path { overflow-wrap: anywhere; }
 .image-result {
+  flex: none;
   display: grid;
   gap: var(--space-1);
 }

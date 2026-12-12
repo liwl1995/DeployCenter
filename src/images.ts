@@ -1,3 +1,6 @@
+import type { LogContext } from './features';
+import type { Step } from './model';
+
 export type ImageEngine = { kind: 'windows' | 'wsl'; distro?: string };
 export type ImagePlatform = 'linux/amd64' | 'linux/arm64';
 export type ImageBuild = {
@@ -26,6 +29,7 @@ export type ImageStage = {
   status: 'pending' | 'running' | 'success' | 'failed' | 'skipped';
   started?: number;
   finished?: number;
+  steps?: Step[];
 };
 export type ImageJob = {
   id: string;
@@ -53,7 +57,14 @@ export type ImageCheck = {
   alreadyPresent: boolean;
 };
 
-export type ImageLogChunk = { offset: number; text: string; time: number; step: string };
+export type ImageLogChunk = {
+  offset: number;
+  text: string;
+  time: number;
+  step: string;
+} & Pick<LogContext, 'kind' | 'stepKey' | 'source'>;
+
+export const imageMavenStep = 'image-maven';
 
 export const canCancelImageUpload = (job: ImageJob) =>
   job.kind === 'import' && job.status === 'running' && job.stages[1]?.status === 'running';

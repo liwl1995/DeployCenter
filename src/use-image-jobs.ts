@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
-import type { ImageJob } from './images';
+import type { ImageJob, ImageLogChunk } from './images';
+import { LogAccumulator, type LogLine } from './log-model';
 import type { DesktopAPI } from './platform';
 
 export const imageErrorMessage = (error: unknown) =>
@@ -41,3 +42,51 @@ export function useImageJobs(api: DesktopAPI) {
 }
 
 export type ImageJobHistory = ReturnType<typeof useImageJobs>;
+
+export function useImageLogs(api: DesktopAPI, id: string) {
+  const [entries, setEntries] = useState<LogLine[]>([]);
+  const [error, setError] = useState('');
+  useEffect(() => {
+    const accumulator = new LogAccumulator();
+    let loading = true,
+      alive = true;
+    let pending: ImageLogChunk[] = [];
+    const append = (chunks: ImageLogChunk[]) => {
+      for (const { text, offset, ...context } of chunks)
+        accumulator.append(id, text, offset, context);
+      setEntries([...accumulator.entries]);
+    };
+    const stop = api.onEvent((event) => {
+      if (event.kind !== 'image-log' || event.id !== id) return;
+      if (loading) pending.push(...event.chunks);
+      else append(event.chunks);
+    });
+    void api
+      .readImageLogs(id)
+      .catch((error) => {
+        if (alive) setError('读取日志失败：' + imageErrorMessage(error));
+        return [];
+      })
+      .then((chunks) => {
+        if (!alive) return;
+        loading = false;
+        append([...chunks, ...pending].sort((a, b) => a.offset - b.offset));
+        pending = [];
+      });
+    return () => {
+      alive = false;
+      stop();
+    };
+  }, [api, id]);
+  return { entries, error };
+}
+
+export function useImageTime(running: boolean) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (!running) return;
+    const timer = window.setInterval(() => setNow(Date.now()), 250);
+    return () => window.clearInterval(timer);
+  }, [running]);
+  return now;
+}

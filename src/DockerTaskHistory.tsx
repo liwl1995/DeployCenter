@@ -128,10 +128,10 @@ export function DockerTaskHistory({ api, open, selectedKey, dockerJobs, dockerEr
       }}>{cancel.label}</Button>}
     <Button variant="neutral" onClick={dismiss}>{active?.status === 'running' ? '后台执行' : '关闭'}</Button>
   </>}>
-    {selectedKey ? <div className={active?.kind === 'docker' ? 'docker-task-log-detail' : 'docker-modal-stack'}>
+    {selectedKey ? <div className={active && active.kind !== 'import' ? 'docker-task-log-detail' : 'docker-modal-stack'}>
       {active ? <>
-        <p className="note" role="status">{kinds[active.kind]} · {active.server || '本机构建'} · {statuses[active.status]}
-          {active.kind === 'docker' && active.status === 'running' && !active.job.canCancel && ' · 正在执行远端操作'}</p>
+        {active.kind !== 'build' && <p className="note" role="status">{kinds[active.kind]} · {active.server || '本机构建'} · {statuses[active.status]}
+          {active.kind === 'docker' && active.status === 'running' && !active.job.canCancel && ' · 正在执行远端操作'}</p>}
         <p className="note">开始于 {new Date(active.started).toLocaleString()}{active.finished && ' · 结束于 ' + new Date(active.finished).toLocaleString()}</p>
         {active.target && <p className="note path">资源 · {active.target}</p>}
         {active.kind === 'docker' && active.job.volumeTransfer &&

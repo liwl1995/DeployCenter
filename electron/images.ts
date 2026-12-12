@@ -14,8 +14,8 @@ import {
 import path from 'node:path';
 import { z } from 'zod';
 import { acceptBuild } from '../src/validation';
-import { imageIdentities, imageSize } from '../src/images';
-import type { Database, Service } from '../src/model';
+import { imageIdentities, imageMavenStep, imageSize } from '../src/images';
+import type { Database, Service, Step } from '../src/model';
 import type {
   ImageBuild,
   ImageCheck,
@@ -164,9 +164,10 @@ async function dockerPath(engine: ImageEngine, absolute: string, signal?: AbortS
 }
 
 type JobRun = {
-  log: (text: string) => void;
+  log: (text: string, kind?: ImageLogChunk['kind']) => void;
   checkpoint: () => Promise<void>;
   stage: (index: number, action: () => Promise<void>) => Promise<void>;
+  step: <T>(key: string, label: string, action: () => Promise<T>) => Promise<T>;
 };
 type ImageEvents = {
   job: (job: ImageJob) => void;
@@ -311,11 +312,13 @@ export class ImageJobs {
     action: (job: ImageJob, dir: string, run: JobRun) => Promise<void>,
   ) {
     let offset = 0,
-      current: ImageJob['stages'][number] | undefined;
+      current: ImageJob['stages'][number] | undefined,
+      currentStep: Step | undefined;
     let chunks: ImageLogChunk[] = [],
       timer: ReturnType<typeof setTimeout> | undefined;
     let writes = Promise.resolve(),
       logError: string | undefined;
+    let taggedPartial = false;
     const save = async () => {
       const target = path.join(dir, 'job.json');
       await writeFile(plainPath(target + '.next'), JSON.stringify(job), 'utf8');
@@ -346,32 +349,51 @@ export class ImageJobs {
         return writes;
       },
     };
-    const log = (raw: string) => {
-      const text = stripAnsi(raw).replace(/\r(?!\n)/g, '\n');
+    const log: JobRun['log'] = (raw, kind) => {
+      let text = stripAnsi(raw).replace(/\r(?!\n)/g, '\n');
       if (!text) return;
-      chunks.push({ text, offset, time: Date.now(), step: current?.name || '任务' });
+      if (job.kind === 'build') {
+        // 结束没有换行的进程输出，避免下一条状态或命令被拼入输出行。
+        if (taggedPartial && kind !== 'output') text = '\n' + text;
+        taggedPartial = kind === 'output' && !text.endsWith('\n');
+      }
+      chunks.push({ text, offset, time: Date.now(), step: current?.name || '任务',
+        stepKey: currentStep?.key, kind, source: kind === 'command' ? 'local' : undefined });
       offset += Buffer.byteLength(text);
       timer ??= setTimeout(flush, 80);
     };
-    const stage: JobRun['stage'] = async (index, step) => {
+    const stage: JobRun['stage'] = async (index, action) => {
       current = job.stages[index];
       current.status = 'running';
       current.started = Date.now();
       // 导入期间持久化现场路径，方便应用异常退出后查找原始文件。
       await save();
       this.emit.job(job);
-      log('开始：' + current.name + '\n');
-      await step();
-      log('\n完成：' + current.name + '\n');
+      const kind = job.kind === 'build' ? 'step' : undefined;
+      log('开始：' + current.name + '\n', kind);
+      await action();
+      log('\n完成：' + current.name + '\n', kind);
       current.status = 'success';
       current.finished = Date.now();
       this.emit.job(job);
+    };
+    const step: JobRun['step'] = async (key, label, action) => {
+      const entry: Step = { key, label, status: 'running', startedAt: Date.now() };
+      (current!.steps ??= []).push(entry);
+      currentStep = entry;
+      this.emit.job(job);
+      const result = await action();
+      entry.status = 'success';
+      entry.endedAt = Date.now();
+      currentStep = undefined;
+      this.emit.job(job);
+      return result;
     };
     try {
       await mkdir(plainPath(this.directory), { recursive: true });
       await mkdir(dir);
       await save();
-      await action(job, dir, { log, stage, checkpoint: save });
+      await action(job, dir, { log, stage, step, checkpoint: save });
       job.status = 'success';
     } catch (error) {
       job.status = job.cancelling ? 'cancelled' : 'failed';
@@ -379,6 +401,10 @@ export class ImageJobs {
       if (current?.status === 'running') {
         current.status = 'failed';
         current.finished = Date.now();
+      }
+      if (currentStep) {
+        currentStep.status = 'failed';
+        currentStep.endedAt = Date.now();
       }
       log('\n' + (job.cancelling ? '[WARNING] ' : '[ERROR] ') + job.message + '\n');
     } finally {
@@ -416,88 +442,107 @@ export class ImageJobs {
         '导出与校验',
       ].map((name) => ({ name, status: 'pending' })),
     };
-    const started = this.start(job, async (task, dir, { log, stage }) => {
+    const started = this.start(job, async (task, dir, { log, stage, step }) => {
       let jarArgument: string | undefined;
       await stage(0, async () => {
-        log('检查本地构建环境：' + (request.engine.distro || 'Windows Docker') + '\n');
-        signal.throwIfAborted();
-        log((await probeImageEngine(request.engine, signal)) + '\n');
-        if (
-          !(await stat(request.context)).isDirectory() ||
-          !(await stat(request.dockerfile)).isFile()
-        )
-          throw new Error('请选择可用的构建目录和 Dockerfile');
-        const context = await realpath(request.context);
-        const relative = path.relative(context, await realpath(this.dataDir));
-        if (
-          !relative ||
-          (!relative.startsWith('..' + path.sep) && relative !== '..' && !path.isAbsolute(relative))
-        )
-          throw new Error('构建目录包含部署中心的数据目录，请选择更具体的项目目录');
-        const configuredJar = jarPath(service);
-        const file =
-          request.mode === 'existing' && request.jarPath ? request.jarPath : configuredJar;
-        if (path.relative(configuredJar, file)) {
-          const selected = path.relative(context, await realpath(file));
+        await step('image-engine', '检查本地构建环境', async () => {
+          log('检查本地构建环境：' + (request.engine.distro || 'Windows Docker') + '\n');
+          signal.throwIfAborted();
+          log((await probeImageEngine(request.engine, signal)) + '\n');
+        });
+        const file = await step('image-context', '检查构建目录和 Dockerfile', async () => {
           if (
-            !selected ||
-            path.isAbsolute(selected) ||
-            selected === '..' ||
-            selected.startsWith('..' + path.sep)
+            !(await stat(request.context)).isDirectory() ||
+            !(await stat(request.dockerfile)).isFile()
           )
-            throw new Error('所选 JAR 必须位于 Docker 构建目录内');
-          // 只有显式声明构建参数的 Dockerfile 才能接收临时选择的产物，避免悄悄使用默认 JAR。
-          const dockerfile = await readFile(request.dockerfile, { encoding: 'utf8', signal });
-          if (!/^\s*ARG[\t ]+YOTOO_JAR_FILE(?=[\t =\r\n]|$)/im.test(dockerfile))
-            throw new Error('Dockerfile 需声明 ARG YOTOO_JAR_FILE 并通过它引用所选 JAR');
-          jarArgument = selected.split(path.sep).join('/');
-        }
-        if (request.mode === 'build') {
-          const resolved = await resolveBuild(service, db.jdks, path.join(this.dataDir, 'tmp'), { signal });
-          log('Maven 工作目录：' + resolved.cwd + '\n使用 JDK：' + resolved.jdkPath + '\n');
-          log([resolved.tool, ...resolved.args].join(' ') + '\n');
-          const started = Date.now();
-          const run = await resolved.run({
-            timeout: (service.buildTimeout || 1800) * 1000,
-            encoding: service.logEncoding,
-            onData: log,
-            signal,
-          });
-          const output = await stat(file).catch(() => undefined);
+            throw new Error('请选择可用的构建目录和 Dockerfile');
+          const context = await realpath(request.context);
+          const relative = path.relative(context, await realpath(this.dataDir));
           if (
-            !acceptBuild(
-              {
-                exitCode: run.code,
-                successMarker: run.successMarker,
-                validJar: !!output?.isFile() && output.size > 0,
-                modified: output?.mtimeMs || 0,
-                started,
-              },
-              db.settings.allowMavenNonzero,
+            !relative ||
+            (!relative.startsWith('..' + path.sep) && relative !== '..' && !path.isAbsolute(relative))
+          )
+            throw new Error('构建目录包含部署中心的数据目录，请选择更具体的项目目录');
+          const configuredJar = jarPath(service);
+          const file =
+            request.mode === 'existing' && request.jarPath ? request.jarPath : configuredJar;
+          if (path.relative(configuredJar, file)) {
+            const selected = path.relative(context, await realpath(file));
+            if (
+              !selected ||
+              path.isAbsolute(selected) ||
+              selected === '..' ||
+              selected.startsWith('..' + path.sep)
             )
-          )
-            throw new Error(
-              'Maven 构建未通过，产物必须存在且晚于本次构建开始（退出码 ' + run.code + '）',
-            );
-          if (run.code) log('[WARNING] 按构建兼容设置接受异常退出码，已确认 JAR 更新。\n');
+              throw new Error('所选 JAR 必须位于 Docker 构建目录内');
+            // 只有显式声明构建参数的 Dockerfile 才能接收临时选择的产物，避免悄悄使用默认 JAR。
+            const dockerfile = await readFile(request.dockerfile, { encoding: 'utf8', signal });
+            if (!/^\s*ARG[\t ]+YOTOO_JAR_FILE(?=[\t =\r\n]|$)/im.test(dockerfile))
+              throw new Error('Dockerfile 需声明 ARG YOTOO_JAR_FILE 并通过它引用所选 JAR');
+            jarArgument = selected.split(path.sep).join('/');
+          }
+          return file;
+        });
+        if (request.mode === 'build') {
+          await step(imageMavenStep, 'Maven 打包', async () => {
+            const resolved = await resolveBuild(service, db.jdks, path.join(this.dataDir, 'tmp'), { signal });
+            log('Maven 工作目录：' + resolved.cwd + '\n使用 JDK：' + resolved.jdkPath + '\n');
+            log([resolved.tool, ...resolved.args].join(' ') + '\n', 'command');
+            const started = Date.now();
+            const run = await resolved.run({
+              timeout: (service.buildTimeout || 1800) * 1000,
+              encoding: service.logEncoding,
+              onData: (text) => log(text, 'output'),
+              signal,
+            });
+            const output = await stat(file).catch(() => undefined);
+            if (
+              !acceptBuild(
+                {
+                  exitCode: run.code,
+                  successMarker: run.successMarker,
+                  validJar: !!output?.isFile() && output.size > 0,
+                  modified: output?.mtimeMs || 0,
+                  started,
+                },
+                db.settings.allowMavenNonzero,
+              )
+            )
+              throw new Error(
+                'Maven 构建未通过，产物必须存在且晚于本次构建开始（退出码 ' + run.code + '）',
+              );
+            if (run.code) log('[WARNING] 按构建兼容设置接受异常退出码，已确认 JAR 更新。\n');
+          });
         }
-        log('校验 JAR：' + file + '\n');
-        const jar = await inspectJar(file, signal);
-        log(
-          'JAR 已校验 · ' + imageSize(jar.size) + '\nDockerfile 必须能从构建目录引用所需文件。\n',
-        );
+        await step('image-jar', '校验本机产物', async () => {
+          log('校验 JAR：' + file + '\n');
+          const jar = await inspectJar(file, signal);
+          log(
+            'JAR 已校验 · ' + imageSize(jar.size) + '\nDockerfile 必须能从构建目录引用所需文件。\n',
+          );
+        });
       });
+      const runDocker = (args: string[], timeout?: number) => {
+        const [program, ...parameters] = request.engine.kind === 'wsl'
+          ? ['wsl.exe', '-d', request.engine.distro!, '--exec', 'docker', ...args]
+          : [executable, ...args];
+        const command = [program, ...parameters.map((arg) =>
+          /^[\w./:=,-]+$/.test(arg) ? arg : "'" + arg.replace(/'/g, "''") + "'",
+        )].join(' ');
+        log(command + '\n', 'command');
+        return dockerRun(request.engine, args, {
+          timeout, encoding: 'utf8', onData: (text) => log(text, 'output'), signal,
+        });
+      };
       let builtId: string;
       await stage(1, async () => {
-        const options = { timeout: 60 * 60_000, encoding: 'utf8', onData: log, signal } as const;
-        const [file, context] = await Promise.all([
-          dockerPath(request.engine, request.dockerfile, signal),
-          dockerPath(request.engine, request.context, signal),
-        ]);
-        log(`构建 ${request.reference} · ${request.platform}\n`);
-        const result = await dockerRun(
-          request.engine,
-          [
+        await step('image-build', '构建本地镜像', async () => {
+          const [file, context] = await Promise.all([
+            dockerPath(request.engine, request.dockerfile, signal),
+            dockerPath(request.engine, request.context, signal),
+          ]);
+          log(`构建 ${request.reference} · ${request.platform}\n`);
+          const result = await runDocker([
             'build',
             '--progress=plain',
             '--platform',
@@ -508,22 +553,19 @@ export class ImageJobs {
             request.reference,
             ...(jarArgument ? ['--build-arg', 'YOTOO_JAR_FILE=' + jarArgument] : []),
             context,
-          ],
-          options,
-        );
-        if (result.code)
-          throw new Error('Docker 构建失败（退出码 ' + result.code + '），请查看构建输出');
-        const info = await dockerRun(request.engine, [
-          'image',
-          'inspect',
-          '--format',
-          '{{.Id}} {{.Os}}/{{.Architecture}}',
-          request.reference,
-        ], { signal });
-        const [id, platform] = info.stdout.trim().split(' ');
-        if (info.code || platform !== request.platform || !/^sha256:[a-f0-9]{64}$/.test(id))
-          throw new Error('构建没有生成所选平台的本地镜像');
-        builtId = id;
+          ], 60 * 60_000);
+          if (result.code)
+            throw new Error('Docker 构建失败（退出码 ' + result.code + '），请查看构建输出');
+        });
+        builtId = await step('image-inspect', '核验镜像平台', async () => {
+          const info = await runDocker([
+            'image', 'inspect', '--format', '{{.Id}} {{.Os}}/{{.Architecture}}', request.reference,
+          ]);
+          const [id, platform] = info.stdout.trim().split(' ');
+          if (info.code || platform !== request.platform || !/^sha256:[a-f0-9]{64}$/.test(id))
+            throw new Error('构建没有生成所选平台的本地镜像');
+          return id;
+        });
       });
       await stage(2, async () => {
         const label = request.reference.replace(/[^a-zA-Z0-9_.-]/g, '-').slice(0, 100);
@@ -531,38 +573,30 @@ export class ImageJobs {
         const pending = plainPath(path.join(dir, 'export.partial.tar'));
         const output = plainPath(path.join(dir, name));
         try {
-          log('正在导出：' + name + '\n');
-          const result = await dockerRun(
-            request.engine,
-            [
-              'image',
-              'save',
-              '--output',
-              await dockerPath(request.engine, pending, signal),
-              request.reference,
-            ],
-            {
-              timeout: 60 * 60_000,
-              encoding: 'utf8',
-              onData: log,
-              signal,
-            },
-          );
-          if (result.code) throw new Error('导出镜像包失败（退出码 ' + result.code + '）');
-          log('正在校验镜像包并计算 SHA-256。\n');
-          const archive = await inspectImageArchive(pending, signal);
-          if (
-            archive.reference !== request.reference ||
-            archive.platform !== request.platform ||
-            !imageIdentities(archive).includes(builtId)
-          )
-            throw new Error('导出的镜像与本次构建结果不一致');
-          signal.throwIfAborted();
-          // 发布最终文件已进入提交阶段，取消只能在此之前生效。
-          this.buildAbort = undefined;
-          await rename(pending, output);
-          task.archive = { ...archive, name, path: output };
-          log(`镜像包已生成：${output}\nSHA-256：${archive.hash}\n`);
+          await step('image-export', '导出镜像包', async () => {
+            log('正在导出：' + name + '\n');
+            const result = await runDocker([
+              'image', 'save', '--output',
+              await dockerPath(request.engine, pending, signal), request.reference,
+            ], 60 * 60_000);
+            if (result.code) throw new Error('导出镜像包失败（退出码 ' + result.code + '）');
+          });
+          await step('image-verify', '校验镜像包', async () => {
+            log('正在校验镜像包并计算 SHA-256。\n');
+            const archive = await inspectImageArchive(pending, signal);
+            if (
+              archive.reference !== request.reference ||
+              archive.platform !== request.platform ||
+              !imageIdentities(archive).includes(builtId)
+            )
+              throw new Error('导出的镜像与本次构建结果不一致');
+            signal.throwIfAborted();
+            // 发布最终文件已进入提交阶段，取消只能在此之前生效。
+            this.buildAbort = undefined;
+            await rename(pending, output);
+            task.archive = { ...archive, name, path: output };
+            log(`镜像包已生成：${output}\nSHA-256：${archive.hash}\n`);
+          });
         } finally {
           await rm(pending, { force: true }).catch((error) =>
             log('[WARNING] 临时文件待清理：' + errorText(error) + '\n'),

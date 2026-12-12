@@ -1,13 +1,14 @@
 import { Button } from './design/ui/button';
 import { deploymentStage, deploymentStages, stepNames as names } from './step-names';
-import { useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
-import { ArrowLeft, Check, Circle, CircleAlert, CircleDot, Clock3, Loader2, Minus, X } from 'lucide-react';
+import { useLayoutEffect, useRef, useState } from 'react';
+import { ArrowLeft, Clock3 } from 'lucide-react';
 import { desktop } from './platform';
 import { Badge, Card, Demo, download } from './ui';
 import { MoreMenu, type MenuAction } from './EntityActions';
 import { useTaskClock } from './task-clock';
 import { UploadProgress } from './UploadProgress';
 import type { DeploymentLog } from './deployment-log';
+import { TaskStageStrip, taskStageIcons as icons } from './TaskStageStrip';
 import { NativeLogPanel } from './NativeLogPanel';
 import { VirtualLogs } from './LogViewer';
 import { diagnostics } from './validation';
@@ -39,15 +40,6 @@ const statusText = {
   warning: '需关注',
 };
 type Status = keyof typeof statusText;
-const icons = {
-  pending: Circle,
-  running: CircleDot,
-  success: Check,
-  failed: X,
-  skipped: Minus,
-  warning: CircleAlert,
-};
-
 function resultFor(task: Task, run?: RunTarget): { tone: Status; text: string } {
   if (task.preparation)
     return {
@@ -194,21 +186,13 @@ export function TaskView({
     };
   });
   const failedStage = stages.findIndex((s) => s.status === 'failed');
-  const runningStage = active ? stages.findIndex((s) => s.status === 'running') : -1;
   const unreached = (index: number) =>
     failedStage >= 0 && index > failedStage &&
     (stages[index].status === 'pending' || stages[index].status === 'skipped');
-  const [preview, setPreview] = useState<{
-    target: number;
-    index: number;
-    active: boolean;
-    source: 'pointer' | 'keyboard';
-  }>();
   const [logFocus, setLogFocus] = useState<{ names: string[]; nonce: number; fallbackToError?: boolean }>();
   const [logError, setLogError] = useState<number>();
   const [retryIssue, setRetryIssue] = useState<{ reason: string; failed: boolean }>();
   const [retrying, setRetrying] = useState(false);
-  const stage = preview?.target === inspected && preview.active === active ? preview.index : null;
   const logs = [...task.buildLogs, ...(run?.logs || [])];
   const targetId = run?.target.id || 'none';
   const logLayout: DeploymentLog | undefined = deployment ? {
@@ -222,16 +206,7 @@ export function TaskView({
         groups[index].steps.every((step) => step.status === 'pending' || step.status === 'skipped')),
     })),
   } : undefined;
-  const showStage = (index: number, source: 'pointer' | 'keyboard') => {
-    setPreview((previous) =>
-      source === 'keyboard' && previous?.source === 'pointer' &&
-      previous.index === index && previous.target === inspected && previous.active === active
-        ? previous
-        : { target: inspected, index, active, source },
-    );
-  };
   const locateFailure = () => {
-    setPreview(undefined);
     const nonce = Date.now();
     const names = stages[failedStage]?.steps
       .filter((step) => step.status === 'failed')
@@ -403,7 +378,6 @@ export function TaskView({
               aria-pressed={inspected === index}
               key={entry.target.id}
               onClick={() => {
-                setPreview(undefined);
                 setLogFocus(undefined);
                 setLogError(undefined);
                 setInspected(index);
@@ -416,62 +390,12 @@ export function TaskView({
           ))}
         </div>
       )}
-      <div className="task-stage-area" role="group" aria-label="部署阶段">
-        <ol className="task-stages task-stage-strip" role="list">
-          {stages.map((entry, index) => {
-            const current = index === runningStage;
-            const Icon = current ? Loader2 : unreached(index) ? Minus : icons[entry.status];
-            const label = entry.name + ' · ' + (unreached(index) ? '未执行' : entry.summary);
-            const next = stages[index + 1];
-            const connector = index + 1 === failedStage ? 'failed'
-              : index + 1 === runningStage ? 'running'
-              : entry.status === 'success' && next?.status === 'success' ? 'success'
-              : 'pending';
-            return (
-              <li className="task-stage-slot" key={entry.name}>
-                <button
-                  type="button"
-                  className={'task-stage task-tone-' + entry.status}
-                  aria-label={label}
-                  aria-describedby={stage === index ? 'task-stage-detail' : 'task-stage-time-' + index}
-                  aria-current={current ? 'step' : undefined}
-                  data-highlighted={(stage ?? runningStage) === index ? '' : undefined}
-                  onMouseEnter={() => showStage(index, 'pointer')}
-                  onMouseLeave={() => setPreview((shown) => shown?.source === 'pointer' ? undefined : shown)}
-                  onFocus={() => showStage(index, 'keyboard')}
-                  onBlur={() => setPreview(undefined)}
-                  onKeyDown={(event) => {
-                    if (event.key === 'Escape' && stage === index) {
-                      event.stopPropagation();
-                      setPreview(undefined);
-                    }
-                  }}
-                >
-                  <span className="task-stage-glyph">
-                    <Icon size={16} className={current ? 'spin' : undefined} aria-hidden="true" />
-                  </span>
-                  <span className="task-stage-name">{entry.name}</span>
-                  <span className="task-stage-time" id={'task-stage-time-' + index}>
-                    {entry.duration}
-                  </span>
-                </button>
-                {next && <span className="task-stage-connector" data-tone={connector} aria-hidden="true" />}
-              </li>
-            );
-          })}
-        </ol>
-        {stage !== null && (
-          <div
-            className="task-stage-panel"
-            id="task-stage-detail"
-            role="tooltip"
-            style={{ '--stage-position': ((stage + 0.5) / stages.length) * 100 + '%' } as CSSProperties}
-          >
-            <div className="task-stage-detail-title">
-              <strong>{stages[stage].name}详情</strong>
-              <span className="task-stage-detail-state">{unreached(stage) ? '未执行' : stages[stage].summary}</span>
-              <span className="task-stage-detail-duration">{stages[stage].duration}</span>
-            </div>
+      <TaskStageStrip
+        stages={stages.map((entry, index) => ({ ...entry, unreached: unreached(index) }))}
+        active={active}
+        label="部署阶段"
+        previewScope={inspected + ':' + (logFocus?.nonce ?? logError ?? '')}
+        details={(stage) => <>
             {stages[stage].steps.length ? (
               <ul className="task-step-list">
                 {stages[stage].steps.map((step, index) => {
@@ -504,9 +428,8 @@ export function TaskView({
                 {run.recovery && <p>{run.recovery}</p>}
               </div>
             )}
-          </div>
-        )}
-      </div>
+        </>}
+      />
       {!active && result.tone !== 'success' && !task.preparation && (
         <div className={'task-result-banner task-tone-' + result.tone} role="status">
           <span className="task-result-summary">{result.text}</span>

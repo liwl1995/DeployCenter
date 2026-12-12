@@ -104,7 +104,7 @@ export function DeploymentLogRowView({ row, collapsed, toggle, onCopy, trailing,
       : line.source === 'container' ? '容器内' : '远端 · bash';
     const buildCommand = line.stepKey === 'build' || (source === '本机' && line.id.startsWith('build:'));
     return <div className="deploy-log-row" data-log-row={row.id}>
-      {!buildCommand && <Time value={line.time} />}
+      {!buildCommand && !row.untimed && <Time value={line.time} />}
       <div className="deploy-log-body">
         <div className="deploy-log-command">
           <span title={source}>{source}</span>
@@ -116,12 +116,12 @@ export function DeploymentLogRowView({ row, collapsed, toggle, onCopy, trailing,
   }
 
   const level = entryLevel(line);
-  const mavenOutput = line.kind === 'output' && line.stepKey === 'build' ||
+  const mavenOutput = row.untimed || line.kind === 'output' && line.stepKey === 'build' ||
     !line.kind && line.id.startsWith('build:') && /^\[(?:INFO|WARNING|WARN|ERROR|DEBUG|TRACE)\]/.test(line.text);
   const resultStatus = level === 'error' ? 'failed'
     : level === 'warning' ? 'warning'
     : isDeploymentSuccess(line) ? 'success' : undefined;
-  const hash = line.text.match(/^(JAR 完整性校验通过，SHA-256：)([0-9a-f]{64})$/i);
+  const hash = line.text.match(/^((?:JAR 完整性校验通过，)?SHA-256：)([0-9a-f]{64})$/i);
   const content = hash ? <>{hash[1]}{hash[2].slice(0, 8)}…{hash[2].slice(-6)}
     <button className="deploy-log-copy-hash" type="button" onClick={() => onCopy(hash[2])}>复制完整哈希</button>
   </> : line.text || ' ';

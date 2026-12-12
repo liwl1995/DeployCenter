@@ -9,12 +9,15 @@ export type DeploymentLogStage = {
   duration: string;
   summary: string;
   unreached: boolean;
+  ungroupedStep?: string;
 };
 
 export type DeploymentLog = {
   running: boolean;
   stages: DeploymentLogStage[];
   upload?: RunTarget['upload'];
+  groupCommandOutput?: boolean;
+  untimedStep?: string;
   onCopy: (text: string) => void;
 };
 
@@ -23,8 +26,8 @@ export type DeploymentLogRow =
   | { kind: 'step'; id: string; step: Step; time?: number }
   | { kind: 'output'; id: string; count: number; error: boolean; open: boolean }
   | { kind: 'upload'; id: string; line?: LogLine }
-  | { kind: 'command'; id: string; line: LogLine }
-  | { kind: 'line'; id: string; line: LogLine; errorOutput?: boolean };
+  | { kind: 'command'; id: string; line: LogLine; untimed?: boolean }
+  | { kind: 'line'; id: string; line: LogLine; errorOutput?: boolean; untimed?: boolean };
 
 export const entryLevel = (line: LogLine) => line.level ?? logLevel(line.text);
 
@@ -75,12 +78,13 @@ export function deploymentLogRows(
   }
   const rows: DeploymentLogRow[] = [];
   const append = (line: LogLine, errorOutput = false) => {
+    const untimed = !!log.untimedStep && line.stepKey === log.untimedStep;
     if (line.kind === 'upload') rows.push({ kind: 'upload', id: line.id, line });
-    else if (line.kind === 'command') rows.push({ kind: 'command', id: line.id, line });
+    else if (line.kind === 'command') rows.push({ kind: 'command', id: line.id, line, untimed });
     else {
       if (line.command)
         rows.push({ kind: 'command', id: 'command:' + line.id, line });
-      rows.push({ kind: 'line', id: line.id, line, errorOutput });
+      rows.push({ kind: 'line', id: line.id, line, errorOutput, untimed: untimed && line.kind === 'output' });
     }
   };
   for (const [index, stage] of log.stages.entries()) {
@@ -100,8 +104,9 @@ export function deploymentLogRows(
 
     for (const step of steps) {
       const items = byStep.get(step.key) || [];
-      rows.push({ kind: 'step', id: 'step:' + step.key, step,
-        time: items.find((line) => line.time !== undefined)?.time ?? step.startedAt });
+      if (step.key !== stage.ungroupedStep)
+        rows.push({ kind: 'step', id: 'step:' + step.key, step,
+          time: items.find((line) => line.time !== undefined)?.time ?? step.startedAt });
       let previousCommand: string | undefined;
       for (let cursor = 0; cursor < items.length;) {
         const line = items[cursor++];
@@ -109,14 +114,15 @@ export function deploymentLogRows(
         // 步骤标题承担开始、结束和计时，带明确原因的结果行继续展示。
         if (line.kind === 'step' && /^(?:开始|完成)：/.test(line.text)) continue;
         const isOutput = line.kind === 'output' &&
-          (step.key === 'build' || step.status === 'failed' || line.source === 'remote');
+          (log.groupCommandOutput || step.key === 'build' || step.status === 'failed' || line.source === 'remote');
         if (isOutput) {
           const block = [line];
           while (items[cursor]?.kind === 'output') {
             const next = items[cursor++];
             if (accepted.has(next.id)) block.push(next);
           }
-          const error = step.status === 'failed' && block.some((item) => entryLevel(item) === 'error');
+          const error = step.status === 'failed' &&
+            (log.groupCommandOutput || block.some((item) => entryLevel(item) === 'error'));
           const id = 'output:' + line.id;
           const open = block.some((item) => item.id === located) ||
             (outputs.get(id) ?? (filtered || error || openLiveOutput));

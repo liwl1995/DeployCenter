@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
-import { ArrowLeft, Check, Circle, Container, Hammer, Loader2, Minus, X } from 'lucide-react';
+import { ArrowLeft, Container, Hammer, Loader2 } from 'lucide-react';
 import { AppPageHeader } from './design/shell/AppPageHeader';
 import { Button } from './design/ui/button';
 import { PageTabs } from './design/ui/page-tabs';
@@ -13,19 +13,18 @@ import {
   type ImageCheck,
   type ImageEngine,
   type ImageJob,
-  type ImageLogChunk,
   type ImagePackage,
   type ImageSource,
   canCancelImageUpload as uploading,
   imageSize,
 } from './images';
-import { LogAccumulator, type LogLine } from './log-model';
+import { ImageBuildStatus, ImageBuildTask } from './ImageBuildTask';
 import { VirtualLogs } from './LogViewer';
 import { fmtTime, localJar, seconds, type Artifact, type Database, type Service } from './model';
 import { type DesktopAPI } from './platform';
 import { Badge, Field, Modal, PathInput } from './ui';
 import { UploadProgress } from './UploadProgress';
-import { imageErrorMessage as message, type ImageJobHistory } from './use-image-jobs';
+import { imageErrorMessage as message, useImageLogs, useImageTime, type ImageJobHistory } from './use-image-jobs';
 
 type ImageTab = 'build' | 'packages' | 'import';
 type PackageFilter = 'running' | 'finished' | 'all';
@@ -60,7 +59,6 @@ const stageStatus = {
   pending: '等待',
   skipped: '已跳过',
 };
-const stageIcons = { running: Loader2, success: Check, failed: X, pending: Circle, skipped: Minus };
 export function ImageWorkspace({
   api,
   db,
@@ -142,7 +140,12 @@ export function ImageWorkspace({
   ) : undefined;
   return (
     <section className="image-workspace">
-      {embedded ? (task && <header className="image-embedded-task row spread wrap"><h2>{task.name} · {task.kind === 'build' ? '镜像构建' : '镜像导入'}</h2>{actions}</header>) : <AppPageHeader
+      {embedded ? (task && (
+        <header className={'image-embedded-task row ' + (task.kind === 'build' ? 'image-build-header' : 'spread wrap')}>
+          <h2 title={task.name}>{task.name} · {task.kind === 'build' ? '镜像构建' : '镜像导入'}</h2>
+          {actions}
+        </header>
+      )) : <AppPageHeader
         className="desktop-page-header"
         title={
           task ? task.name + ' · ' + (task.kind === 'build' ? '镜像构建' : '镜像导入') : '镜像工具'
@@ -749,53 +752,6 @@ function ImagePackages({
   );
 }
 
-function useImageLogs(api: DesktopAPI, id: string) {
-  const [entries, setEntries] = useState<LogLine[]>([]);
-  const [error, setError] = useState('');
-  useEffect(() => {
-    const accumulator = new LogAccumulator();
-    let loading = true,
-      alive = true;
-    let pending: ImageLogChunk[] = [];
-    const append = (chunks: ImageLogChunk[]) => {
-      for (const { text, offset, step, time } of chunks)
-        accumulator.append(id, text, offset, { step, time });
-      setEntries([...accumulator.entries]);
-    };
-    const stop = api.onEvent((event) => {
-      if (event.kind !== 'image-log' || event.id !== id) return;
-      if (loading) pending.push(...event.chunks);
-      else append(event.chunks);
-    });
-    void api
-      .readImageLogs(id)
-      .catch((error) => {
-        if (alive) setError('读取日志失败：' + message(error));
-        return [];
-      })
-      .then((chunks) => {
-        if (!alive) return;
-        loading = false;
-        append([...chunks, ...pending].sort((a, b) => a.offset - b.offset));
-        pending = [];
-      });
-    return () => {
-      alive = false;
-      stop();
-    };
-  }, [api, id]);
-  return { entries, error };
-}
-
-function useImageTime(running: boolean) {
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    if (!running) return;
-    const timer = window.setInterval(() => setNow(Date.now()), 250);
-    return () => window.clearInterval(timer);
-  }, [running]);
-  return now;
-}
 function ImageUploadCancel({
   job,
   onCancel,
@@ -825,6 +781,15 @@ function ImageTaskActions({
   const now = useImageTime(job.status === 'running');
   const back = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => back.current?.focus({ preventScroll: true }), []);
+  if (job.kind === 'build') return (
+    <div className="image-build-actions row">
+      <ImageBuildStatus job={job} now={now} />
+      <Button ref={back} variant="neutral" size="compact" onClick={onBack}>
+        <ArrowLeft size={16} />
+        返回镜像包
+      </Button>
+    </div>
+  );
   return (
     <>
       <Badge
@@ -862,6 +827,8 @@ export function ImageTask({
   inHistory?: boolean;
 }) {
   const [focus, setFocus] = useState<{ name: string; nonce: number }>();
+  if (job.kind === 'build')
+    return <ImageBuildTask api={api} job={job} followLogs={followLogs} inHistory={inHistory} />;
   return (
     <div className={inHistory ? 'image-import-task' : 'task-page image-task'}>
       <ImageStages job={job} onStage={(name) => setFocus({ name, nonce: Date.now() })} />
@@ -874,18 +841,8 @@ export function ImageTask({
         </p>
       )}
       <ImageTaskLogs api={api} job={job} followLogs={followLogs} focus={focus} />
-      {inHistory && job.kind === 'import' && job.remoteFile && <p className="note path">远程临时包 {job.remoteFile}</p>}
-      {inHistory && job.kind === 'import' && job.remoteImageId && <p className="note path">镜像 ID {imageIdValue(job.remoteImageId)}</p>}
-      {job.archiveRemoved && job.kind === 'build' && <p className="muted">本机镜像包已清理，重新构建后可导入。</p>}
-      {job.archive && job.kind === 'build' && !job.archiveRemoved && (
-        <div className="image-result">
-          <strong className="task-tone-success">
-            镜像包已生成 · {imageSize(job.archive.size)}
-          </strong>
-          <code className="path">{job.archive.path}</code>
-          <small className="path">SHA-256 {job.archive.hash}</small>
-        </div>
-      )}
+      {inHistory && job.remoteFile && <p className="note path">远程临时包 {job.remoteFile}</p>}
+      {inHistory && job.remoteImageId && <p className="note path">镜像 ID {imageIdValue(job.remoteImageId)}</p>}
     </div>
   );
 }
@@ -896,30 +853,20 @@ function ImageStages({ job, onStage }: { job: ImageJob; onStage?: (name: string)
     <div
       className="task-stages"
       role="group"
-      aria-label={job.kind === 'build' ? '构建阶段' : '导入阶段'}
+      aria-label="导入阶段"
     >
       {job.stages.map((stage) => {
-        const Icon = stageIcons[stage.status];
         const contents = (
-          <>
-            {job.kind === 'build' && (
-              <Icon
-                size={16}
-                aria-hidden="true"
-                className={stage.status === 'running' ? 'spin' : undefined}
-              />
-            )}
-            <span>
-              <strong>{stage.name}</strong>
-              <small>
-                {stageStatus[stage.status]}
-                {stage.started
-                  ? ' · ' +
-                    seconds(((stage.finished || job.finished || now) - stage.started) / 1000)
-                  : ''}
-              </small>
-            </span>
-          </>
+          <span>
+            <strong>{stage.name}</strong>
+            <small>
+              {stageStatus[stage.status]}
+              {stage.started
+                ? ' · ' +
+                  seconds(((stage.finished || job.finished || now) - stage.started) / 1000)
+                : ''}
+            </small>
+          </span>
         );
         const className = 'task-stage task-tone-' + stage.status;
         return onStage ? (

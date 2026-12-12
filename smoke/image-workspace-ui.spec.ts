@@ -2,7 +2,7 @@ import { desktopEnvironment } from './electron-env';
 import { test, expect, _electron as electron } from '@playwright/test';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import path from 'node:path';
-import type { ImageJob } from '../src/images';
+import { imageMavenStep, type ImageJob } from '../src/images';
 import { expectViewport } from './window-size';
 
 test.skip(process.platform !== 'win32', '桌面控制与 Windows 安装版验收仅在 Windows 运行');
@@ -187,7 +187,7 @@ test('镜像紧凑列表、返回位置、输入控件与固定操作栏', async
     );
     await expectViewport(page, 900, 600);
     await expect(
-      page.locator('.image-workspace > header').getByText('失败', { exact: true }),
+      page.locator('.image-workspace > header').getByText('构建失败', { exact: true }),
     ).toBeVisible();
     await expect(page.locator('.image-workspace .task-duration')).toBeHidden();
     await button('返回镜像包').click();
@@ -305,22 +305,83 @@ test('镜像紧凑列表、返回位置、输入控件与固定操作栏', async
     await importDetail.getByRole('button', { name: '关闭', exact: true }).last().click();
     await expect(page.getByText('已取消', { exact: true })).toBeVisible();
     await expect(button('取消上传')).toHaveCount(0);
-    await app.evaluate(({ BrowserWindow, ipcMain }, fixture) => {
+    await app.evaluate(({ BrowserWindow }) => {
+      const window = BrowserWindow.getAllWindows()[0];
+      window.webContents.setZoomFactor(1);
+      window.setContentSize(1000, 650);
+    });
+    await expectViewport(page, 1000, 650);
+    await app.evaluate(({ BrowserWindow, ipcMain }, { fixture, mavenStep }) => {
+      const now = Date.now();
+      const stages: ImageJob['stages'] = [
+        { name: '构建与校验 JAR', status: 'success', started: now - 6000, finished: now - 2000, steps: [
+          { key: mavenStep, label: 'Maven 打包', status: 'success', startedAt: now - 6000, endedAt: now - 2000 },
+        ] },
+        { name: '构建镜像', status: 'failed', started: now - 2000, finished: now, steps: [
+          { key: 'image-build', label: '构建本地镜像', status: 'failed', startedAt: now - 2000, endedAt: now },
+        ] },
+        { name: '导出与校验', status: 'pending' },
+      ];
+      ipcMain.removeHandler('deploy:image-logs');
+      ipcMain.handle('deploy:image-logs', () => {
+        let offset = 0;
+        return [
+          { text: 'mvn clean package\n', kind: 'command', source: 'local', stepKey: mavenStep, step: stages[0].name },
+          { text: '[INFO] BUILD SUCCESS\n', kind: 'output', stepKey: mavenStep, step: stages[0].name },
+          { text: 'docker build --progress=plain .\n', kind: 'command', source: 'local', stepKey: 'image-build', step: stages[1].name },
+          { text: 'failed to solve: Dockerfile missing\n', kind: 'output', stepKey: 'image-build', step: stages[1].name },
+          { text: '[ERROR] 模拟构建失败\n', stepKey: 'image-build', step: stages[1].name },
+        ].map((line) => {
+          const chunk = { ...line, offset, time: now };
+          offset += Buffer.byteLength(line.text);
+          return chunk;
+        });
+      });
       ipcMain.removeHandler('deploy:image-start-build');
       ipcMain.handle('deploy:image-start-build', () => {
-        const running: ImageJob = { ...fixture, name: '快速失败构建', status: 'running', finished: undefined };
-        const failed: ImageJob = { ...running, status: 'failed', finished: Date.now(), message: '模拟构建失败' };
+        const running: ImageJob = {
+          ...fixture, name: '快速失败构建', status: 'running', started: now - 6000, finished: undefined, stages,
+        };
+        const failed: ImageJob = { ...running, status: 'failed', finished: now, message: '模拟构建失败' };
         BrowserWindow.getAllWindows()[0].webContents.send('deploy:event', { kind: 'image-job', job: failed });
         return running;
       });
-    }, jobs[1]);
+    }, { fixture: jobs[1], mavenStep: imageMavenStep });
     await button('返回镜像包').press('Enter');
     await tab('构建镜像包').click();
     await button('构建并导出').click();
     const failedBuild = table.getByRole('row', { name: '查看镜像任务：快速失败构建' });
     await expect(failedBuild.getByText('失败', { exact: true })).toBeVisible();
     await failedBuild.press('Enter');
-    await expect(page.getByText('模拟构建失败')).toBeVisible();
+    await expect(page.getByRole('alert').getByText('模拟构建失败', { exact: true })).toBeVisible();
+    const stages = page.getByRole('group', { name: '构建阶段' });
+    await expect(stages.getByRole('button')).toHaveCount(3);
+    const inspection = stages.getByRole('button', { name: '构建镜像 · 失败' });
+    await inspection.hover();
+    await expect(stages.getByRole('tooltip')).toContainText('构建本地镜像');
+    await page.getByRole('heading', { name: '快速失败构建 · 镜像构建' }).hover();
+    await expect(stages.getByRole('tooltip')).toHaveCount(0);
+    await expect(stages.getByRole('button', { name: '导出与校验 · 未执行' })).toBeVisible();
+    const log = page.getByRole('log');
+    await expect(log.locator('.deploy-log-phase[data-log-row]')).toHaveCount(3);
+    await expect(log.getByText('failed to solve: Dockerfile missing', { exact: true })).toBeVisible();
+    await page.getByRole('button', { name: '查看失败日志' }).click();
+    await expect(log.locator('.log-match')).toContainText('模拟构建失败');
+    const mavenOutput = log.getByRole('button', { name: '命令输出 · 1 行' });
+    await mavenOutput.click();
+    const mavenLine = log.getByText('[INFO] BUILD SUCCESS', { exact: true });
+    await expect(mavenLine).toBeVisible();
+    await expect(mavenLine.locator('..').locator('time')).toHaveCount(0);
+    await expect(log.getByRole('button', { name: '复制命令' })).toHaveCount(2);
+    const heights = await log.evaluate((element) => {
+      const card = element.closest('.task-log-card')!;
+      return { log: element.clientHeight, toolbar: card.clientHeight - element.clientHeight };
+    });
+    expect(heights.log).toBeGreaterThan(240);
+    expect(heights.toolbar).toBeLessThan(80);
+    await log.evaluate((element) => { element.scrollTop = 0; });
+    await expect(log.locator('.deploy-log-sticky')).toHaveCount(0);
+    await page.screenshot({ path: info.outputPath('镜像构建失败日志.png') });
   } finally {
     await app.close();
     if (path.dirname(dir) === base && path.basename(dir).startsWith('image-ui-'))

@@ -419,7 +419,8 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
     await expect(buildTask).toHaveCount(1);
     await buildTask.press('Enter');
     const buildDetail = page.getByRole('dialog', { name: '验收本机构建' });
-    await expect(buildDetail.getByText('构建阶段夹具', { exact: true })).toBeVisible();
+    await expect(buildDetail.getByRole('group', { name: '构建阶段' })
+      .getByRole('button', { name: '构建阶段夹具 · 构建中断' })).toBeVisible();
     await expect(buildDetail.getByText('验收镜像任务日志', { exact: true })).toBeVisible();
     await buildDetail.getByRole('button', { name: '返回任务记录' }).press('Enter');
     await expect(buildTask).toBeFocused();

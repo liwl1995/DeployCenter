@@ -4,10 +4,12 @@ import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import { gzipSync } from 'node:zlib';
+import { TextReader, Uint8ArrayWriter, ZipWriter } from '@zip.js/zip.js';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { inspectImageArchive } from '../electron/image-archive';
 import { checkImageImport } from '../electron/image-import';
 import { ImageJobs } from '../electron/images';
+import * as processRunner from '../electron/process';
 import type { Transport } from '../electron/ssh';
 import type { ImageCheck, ImageJob } from '../src/images';
 import { seed } from '../src/model';
@@ -87,6 +89,49 @@ it('可从镜像包列表取消刚启动的构建，保留取消记录且不发�
   expect((await manager.list())[0].archive).toBeUndefined();
   expect((await manager.logs(first.id)).map((chunk) => chunk.text).join('')).toContain('镜像构建已取消');
   await expect(stat(path.join(manager.directory, first.id, 'export.partial.tar'))).rejects.toMatchObject({ code: 'ENOENT' });
+});
+
+it('镜像构建保存子步骤耗时、命令及独立的失败输出', async () => {
+  const context = path.join(dir, 'project');
+  const dataDir = path.join(dir, 'data');
+  await mkdir(context);
+  await mkdir(dataDir);
+  const dockerfile = path.join(context, 'Dockerfile');
+  await writeFile(dockerfile, 'FROM scratch\n');
+  const jar = new ZipWriter(new Uint8ArrayWriter());
+  await jar.add('META-INF/MANIFEST.MF', new TextReader('Manifest-Version: 1.0\n'));
+  await writeFile(path.join(context, 'fixture.jar'), await jar.close());
+
+  const run = vi.spyOn(processRunner, 'runProcess').mockImplementation(async (_program, [command], options) => {
+    if (command === 'version')
+      return { code: 0, stdout: 'linux/amd64 · Docker 测试版本', stderr: '', successMarker: false };
+    const stderr = 'failed to solve: fixture failure';
+    options?.onData?.(stderr);
+    return { code: 1, stdout: '', stderr, successMarker: false };
+  });
+  try {
+    const manager = new ImageJobs(dataDir, { job: vi.fn(), log: vi.fn() });
+    const db = seed();
+    const service = { ...db.services[0], root: context, jarDir: '.', jarName: 'fixture.jar' };
+    const job = manager.build({
+      serviceId: service.id, engine: { kind: 'windows' }, mode: 'existing',
+      dockerfile, context, reference: label, platform: 'linux/amd64',
+    }, service, db);
+    await vi.waitFor(() => expect(manager.busy()).toBe(false));
+    const [saved] = await manager.list();
+    expect(saved.stages[1].steps).toMatchObject([{
+      key: 'image-build', status: 'failed', startedAt: expect.any(Number), endedAt: expect.any(Number),
+    }]);
+    const chunks = await manager.logs(job.id);
+    expect(chunks.filter(({ stepKey }) => stepKey === 'image-build')).toEqual([
+      expect.objectContaining({ text: expect.stringContaining(label) }),
+      expect.objectContaining({ text: expect.stringContaining('build --progress=plain'), kind: 'command', source: 'local' }),
+      expect.objectContaining({ text: 'failed to solve: fixture failure', kind: 'output' }),
+      expect.objectContaining({ text: expect.stringMatching(/^\n+\[ERROR\] Docker 构建失败/) }),
+    ]);
+  } finally {
+    run.mockRestore();
+  }
 });
 
 it('读取单标签 Docker 归档、gzip、平台及真实配置摘要，拒绝多标签和越界条目', async () => {
