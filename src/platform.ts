@@ -164,6 +164,7 @@ export interface DesktopAPI {
   endRelease(): Promise<void>;
   operationsList(target: string): Promise<import('./operations').OperationRecord[]>;
   operationsStatus(target: string, credential: string): Promise<import('./operations').OperationStatus>;
+  operationsInspect(target: string, kind: import('./operations').OperationResource, credential: string): Promise<import('./operations').OperationResources>;
   operationsPrepare(target: string, action: import('./operations').ServiceOperation): Promise<import('./operations').OperationPlan>;
   operationsRun(token: string, confirmation: string, stopped: boolean, credential: string): Promise<import('./operations').OperationRecord>;
   operationsSettle(target: string, record: string, confirmation: string, credential: string): Promise<import('./operations').OperationRecord>;

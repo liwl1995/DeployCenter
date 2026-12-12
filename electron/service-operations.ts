@@ -7,6 +7,9 @@ import { pendingSchedule } from '../src/schedules';
 import { workbenchHeader, workbenchScope } from './workbench';
 import type { Storage } from './storage';
 import type { Transport } from './ssh';
+import type { ReadConnector, ReadTransport } from './ssh-read-pool';
+import { javaResources, serverResources } from './remote-resources';
+import type { OperationResource } from '../src/operations';
 import { LineRedactor } from './log-redactor';
 import { MemoryCredentials } from './native-capabilities';
 import { httpHealthStatus } from './health';
@@ -44,7 +47,7 @@ type Prepared = { plan: OperationPlan; signature: string; until: number };
 const uncertain = (record: OperationRecord) =>
   !record.settled && (record.result === 'unknown' || record.result === 'running');
 
-async function probeOperationHealth(health: Health, transport: Transport, signal: AbortSignal): Promise<OperationHealth> {
+async function probeOperationHealth(health: Health, transport: ReadTransport, signal: AbortSignal): Promise<OperationHealth> {
   const skipped = operationHealthSkipReason(health);
   if (skipped) return { state: 'skipped', message: skipped };
   const url = health.value.trim();
@@ -87,6 +90,7 @@ export class ServiceOperations {
     private readonly connect: (server: Server, supplied: string, signal?: AbortSignal) => Promise<{ transport: Transport; secret: string }>,
     private readonly blocked: () => string | undefined,
     private readonly publish: (record: OperationRecord) => void,
+    private readonly connectRead?: ReadConnector,
   ) {}
   isBusy() { return !!this.active; }
   reason(scope: string) {
@@ -133,19 +137,38 @@ export class ServiceOperations {
     const reason = this.blocked() || this.reason(scope);
     if (reason) throw new Error(reason);
   }
+  async inspect(id: string, kind: OperationResource, supplied: string) {
+    const { target, server } = this.context(id);
+    const signal = AbortSignal.timeout(100_000);
+    const connection = await (this.connectRead?.(server, supplied, signal) ??
+      this.connect(server, supplied, signal).then(({ secret, transport }) => ({ credential: secret, transport })));
+    const mask = new MemoryCredentials({ active: connection.credential || supplied });
+    try {
+      await connection.transport.connect();
+      return await (kind === 'server'
+        ? serverResources(connection.transport, target.directory)
+        : javaResources(connection.transport, target));
+    } catch (error) {
+      throw new Error(mask.redact(error instanceof Error ? error.message : String(error)));
+    } finally {
+      connection.transport.close();
+      mask.clear();
+    }
+  }
   async status(id: string, supplied: string, checkHealth = true): Promise<OperationStatus> {
     const { target, server } = this.context(id);
     if (this.checking) throw new Error('正在检查另一个目标，请稍后再刷新');
     this.checking = true;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 100_000);
-    let transport: Transport | undefined;
+    let transport: ReadTransport | undefined;
     let mask = new MemoryCredentials({ active: supplied });
     try {
-      const connection = await this.connect(server, supplied, controller.signal);
+      const connection = await ((checkHealth && this.connectRead?.(server, supplied, controller.signal)) ||
+        this.connect(server, supplied, controller.signal).then(({ transport, secret }) => ({ transport, credential: secret })));
       transport = connection.transport;
       mask.clear();
-      mask = new MemoryCredentials({ active: connection.secret });
+      mask = new MemoryCredentials({ active: connection.credential || '' });
       await transport.connect();
       const result = await transport.exec('bash -s', {
         input: environment(target, 'DC-OPS-STATUS') + 'status_result\n',

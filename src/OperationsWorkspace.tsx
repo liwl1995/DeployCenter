@@ -5,8 +5,10 @@ import { Badge, Field, Modal } from './ui';
 import { CredentialPrompt } from './DesktopViews';
 import { EntitySelect } from './EntitySelect';
 import { VirtualLogs } from './LogViewer';
+import { OperationResourcesPanel } from './OperationResourcesPanel';
+import { dockerLogServerKey } from './docker-management';
 import type { Server, Target } from './model';
-import { operationHealthSkipReason, operationLabels, operationResultLabels, operationStateLabels, type OperationPlan, type OperationRecord, type OperationStatus, type ServiceOperation } from './operations';
+import { operationError as errorText, operationHealthSkipReason, operationLabels, operationResultLabels, operationStateLabels, type OperationPlan, type OperationRecord, type OperationStatus, type ServiceOperation } from './operations';
 import type { DesktopAPI } from './platform';
 
 const icons = { start: Play, stop: Square, restart: RotateCw };
@@ -19,8 +21,6 @@ const details = {
 const statusTone = (state: string) => ['running', 'matched', 'success'].includes(state) ? 'good' :
   ['unknown', 'not-found', 'unverified', 'blocked'].includes(state) ? 'warn' :
     ['failed'].includes(state) ? 'bad' : 'neutral';
-const errorText = (error: unknown) =>
-  String(error).replace(/^Error invoking remote method '[^']+':\s*/, '').replace(/^Error:\s*/, '');
 const canRun = (target: Target, status: OperationStatus | undefined, action: ServiceOperation) => {
   if (!status || status.locked || status.state === 'unknown') return false;
   if (action === 'start' && !['stopped', 'not-found'].includes(status.state)) return false;
@@ -55,12 +55,14 @@ export function OperationsWorkspace({ api, targets, servers, target, saved, onTa
   const [confirmedStopped, setConfirmedStopped] = useState(false);
   const [credential, setCredential] = useState('');
   const [now, setNow] = useState(Date.now);
+  const readCredential = useRef('');
   const localRun = useRef<string>(undefined);
   const readVersion = useRef(0);
   const checkedTarget = useRef<string>(undefined);
   const historyVersion = useRef(0);
   const selected = target?.id;
   const server = servers.find((entry) => entry.id === target?.serverId);
+  const serverKey = server && dockerLogServerKey(server);
   const hasSaved = !!server && server.credentialMode === 'windows' && saved.includes(server.id);
   const field = server?.auth !== 'alias' && !!server;
   const refresh = useCallback(async (id: string, supplied = '', report = true) => {
@@ -70,9 +72,13 @@ export function OperationsWorkspace({ api, targets, servers, target, saved, onTa
     try {
       const value = await api.operationsStatus(id, supplied);
       onStatus(id, value);
-      if (readVersion.current === version) setStatus(value);
+      if (readVersion.current === version) {
+        readCredential.current = supplied;
+        setStatus(value);
+      }
     } catch (error) {
       if (readVersion.current === version) {
+        if (/认证失败|口令|passphrase/i.test(String(error))) readCredential.current = '';
         setStatus(undefined);
         setError(errorText(error));
       }
@@ -84,18 +90,20 @@ export function OperationsWorkspace({ api, targets, servers, target, saved, onTa
 
   useEffect(() => {
     setStatus(undefined); setRecords([]); setError(''); setDetail(undefined); setReading(false);
+    readCredential.current = '';
     if (!selected || !server) return;
     const version = ++historyVersion.current;
     void api.operationsList(selected).then((items) => {
       if (version === historyVersion.current) setRecords(items);
     }).catch((error) => { if (version === historyVersion.current) setError(errorText(error)); });
-    return () => { readVersion.current++; historyVersion.current++; };
-  }, [api, selected, server?.id, server?.auth, hasSaved, refresh]);
+    return () => { readVersion.current++; historyVersion.current++; readCredential.current = ''; };
+  }, [api, selected, serverKey, hasSaved, refresh]);
   useEffect(() => {
-    if (!visible || !selected || !server || checkedTarget.current === selected) return;
-    checkedTarget.current = selected;
+    const scope = JSON.stringify([selected, serverKey, hasSaved]);
+    if (!visible || !selected || !server || checkedTarget.current === scope) return;
+    checkedTarget.current = scope;
     if (server.auth !== 'password' || hasSaved) void refresh(selected);
-  }, [selected, server?.id, server?.auth, hasSaved, refresh, visible]);
+  }, [selected, serverKey, server?.auth, hasSaved, refresh, visible]);
   useEffect(() => api.onEvent((event) => {
     if (event.kind !== 'operation' || event.record.targetId !== selected) return;
     const record = event.record;
@@ -122,8 +130,8 @@ export function OperationsWorkspace({ api, targets, servers, target, saved, onTa
   };
   const useCredential = () => {
     if (!selected) return;
-    if (field && !hasSaved) setCheckingCredential(true);
-    else void refresh(selected);
+    if (field && !hasSaved && !readCredential.current) setCheckingCredential(true);
+    else void refresh(selected, readCredential.current);
   };
   if (!target || !server) return <div className="empty"><p>添加部署目标后即可查看运行状态和日志。</p></div>;
   const healthSkip = operationHealthSkipReason(target.health);
@@ -198,6 +206,11 @@ export function OperationsWorkspace({ api, targets, servers, target, saved, onTa
             <span className="note">未配置的命令无法执行。</span><Button variant="quiet" size="compact" onClick={onEdit}>编辑目标</Button>
           </div>}
         </section>
+        {visible && <div className="stack" key={JSON.stringify([target.id, target.directory, target.fileName,
+          target.mode, target.container, target.containerJar, serverKey, hasSaved])}>
+          <OperationResourcesPanel api={api} kind="server" targetId={target.id} server={server} saved={saved} credential={readCredential} />
+          <OperationResourcesPanel api={api} kind="java" targetId={target.id} server={server} saved={saved} credential={readCredential} />
+        </div>}
         <section>
           <h2>最近运维操作</h2>
           {!records.length ? <p className="note">这个目标暂时没有运维记录。</p> : <table className="operation-history">

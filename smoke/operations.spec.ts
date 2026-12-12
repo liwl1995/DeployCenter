@@ -16,21 +16,34 @@ test('运维状态、生产重启确认、完成后翻阅与固定目标日志',
   const data = await fs.mkdtemp(path.join(root, 'ops-e2e-'));
   const password = 'only-for-isolated-ops-e2e';
   const requests: string[] = [];
+  let handshakes = 0;
   const clients = new Set<ssh2.Connection>();
   const ssh = new ssh2.Server({ hostKeys: [ssh2.utils.generateKeyPairSync('ed25519').private] }, (client) => {
     clients.add(client);
     client.on('close', () => clients.delete(client));
     client.on('error', () => {});
     client.on('authentication', (request) =>
-      request.method === 'password' && request.password === password ? request.accept() : request.reject());
+      request.method === 'password' && request.password === password ? (handshakes++, request.accept()) : request.reject());
     client.on('ready', () => client.on('session', (accept) => {
       accept().on('exec', (open, reject, info) => {
-        if (info.command !== 'bash -s') { reject(); return; }
+        if (!['bash -s', 'sh -s'].includes(info.command) && !info.command.startsWith('docker ')) { reject(); return; }
         const stream = open();
         let input = '';
         stream.on('data', (value: Buffer) => input += value.toString());
         stream.on('end', () => {
           requests.push(input);
+          if (input.includes("TARGET_DIR='/opt/isolated'")) {
+            stream.write('cpu\t12.5\nmemory\t1024\t2048\ndisk\t2048\t4096\t/opt\nload\t0.1\t0.2\t0.3\nuptime\t300\n');
+            stream.exit(0); stream.end(); return;
+          }
+          if (info.command.includes("'inspect'")) {
+            stream.write(JSON.stringify({ id: 'a'.repeat(64), running: true, ports: { '8080/tcp': [{ HostIp: '127.0.0.1', HostPort: '8800' }] } }));
+            stream.exit(0); stream.end(); return;
+          }
+          if (info.command.includes("'exec'") && input.includes('TARGET_JAR=')) {
+            stream.write('exact\t24\nlive\t24\nfacts\t120\t5.5\t16384\nversion\t21.0.5\nheap\t512m\nport\ttcp\t*:8080\n');
+            stream.exit(0); stream.end(); return;
+          }
           if (input.trimEnd().endsWith('status_result')) {
             stream.write('running\t0\t\t\t0\thealthy\t2026-01-01T00:00:00Z\n');
             stream.exit(0); stream.end(); return;
@@ -57,7 +70,7 @@ test('运维状态、生产重启确认、完成后翻阅与固定目标日志',
     try {
       const service = { ...newService(), id: 'ops-service', name: '验收服务', code: 'ops-service', root: data };
       const target = { ...newTargetTemplate(service.id, 'ops-server'), id: 'ops-target', name: '正式运维目标', production: true,
-        directory: '/opt/isolated', mode: 'docker' as const, container: 'fixture' };
+        directory: '/opt/isolated', mode: 'docker' as const, container: 'fixture', containerJar: '/app/fixture.jar' };
       target.health = { ...target.health, type: 'http', value: 'http://localhost:8080/health', location: 'remote' };
       store.saveConfig({
         ...emptyDatabase(), services: [service], targets: [target, { ...target, id: 'other', name: '第二目标', directory: '/opt/other' }],
@@ -82,6 +95,19 @@ test('运维状态、生产重启确认、完成后翻阅与固定目标日志',
     await button('信任并继续').click();
     await expect(page.getByText('运行中', { exact: true })).toBeVisible();
     await expect(page.getByText('通过 · HTTP 204', { exact: true })).toBeVisible();
+    await button('服务器资源').click();
+    await expect(page.getByText('12.5%', { exact: true })).toBeVisible();
+    await expect(page.getByText('挂载点 /opt', { exact: true })).toBeVisible();
+    await button('Java 进程').click();
+    await expect(page.getByText('21.0.5', { exact: true })).toBeVisible();
+    await expect(page.getByText('127.0.0.1:8800 → 8080/tcp', { exact: true })).toBeVisible();
+    await expect(page.getByText('*:8080/tcp', { exact: true })).toBeVisible();
+    expect(handshakes).toBe(2);
+    await button('刷新服务器资源').click();
+    await expect(button('刷新服务器资源')).toBeEnabled();
+    expect(handshakes).toBe(2);
+    await button('Java 进程').click();
+    await button('服务器资源').click();
     await expect(button('启动')).toBeDisabled();
     await expect(button('停止')).toHaveCSS('background-color', 'rgb(220, 38, 38)');
     await button('停止').click();
@@ -95,6 +121,7 @@ test('运维状态、生产重启确认、完成后翻阅与固定目标日志',
     await page.getByLabel('登录密码', { exact: true }).fill(password);
     await button('确认重启').click();
     await expect(page.getByText('容器运行稳定', { exact: true })).toBeVisible();
+    expect(handshakes).toBe(3);
     expect(requests.filter((input) => input.includes("ACTION='restart'"))).toHaveLength(1);
     await button('返回运维').click();
     await button('运维日志').click();

@@ -17,6 +17,7 @@ import type { DesktopAPI } from './platform';
 import { Badge, Field, Modal } from './ui';
 import { useImageJobs } from './use-image-jobs';
 import { useDockerInventory } from './use-docker-inventory';
+import { DockerResourceMonitor } from './DockerResourceMonitor';
 import { useDockerJobs } from './use-docker-jobs';
 
 type Page = DockerTab | 'tools';
@@ -125,6 +126,7 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
   const [aliasAddresses, setAliasAddresses] = useState<Record<string, string>>({});
   const [view, setView] = useState<Record<string, { query: string; filter: string; expanded?: string; grouped?: boolean; folded?: string[] }>>({});
   const [logs, setLogs] = useState<{ name: string; serverKey: string; request: DockerLogRead & { viewId: string } }>();
+  const [monitor, setMonitor] = useState(false);
   const resources = useRef<HTMLDivElement>(null);
   const scrollPositions = useRef(new Map<string, number>());
   const selectedTrigger = useRef<HTMLButtonElement>(null);
@@ -162,13 +164,14 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
       : tabState?.state !== 'ready' ? '请先刷新并核实当前资源。' : undefined;
   const hasVolumeHelper = ready('images') && snapshot?.resources.images.some((row) => row.id === 'busybox:1.37');
   const activeViewKey = currentId + ':' + page;
+  const monitoring = monitor && page === 'containers' && !activeLogs;
   const activeView = view[activeViewKey] || { query: '', filter: '' };
   const setActiveView = (patch: Partial<(typeof view)[string]>) =>
     setView((previous) => ({ ...previous, [activeViewKey]: { ...(previous[activeViewKey] || { query: '', filter: '' }), ...patch } }));
   const hasSnapshot = !!snapshot;
   useLayoutEffect(() => {
     if (hasSnapshot && resources.current) resources.current.scrollTop = scrollPositions.current.get(activeViewKey) || 0;
-  }, [activeViewKey, hasSnapshot]);
+  }, [activeViewKey, hasSnapshot, monitoring]);
 
   const read = useCallback((request: DockerRead) => {
     if (!currentId) return Promise.reject(new Error('请选择服务器'));
@@ -412,8 +415,8 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
     return (!activeFilter || resourceFilters(page, row).includes(activeFilter)) &&
       (!query || [row.name, row.id, row.subtitle || '', row.project || '', ...row.columns].some((part) => part.toLowerCase().includes(query)));
   });
-  const selected = filtered.find((row) => row.id === activeView.expanded &&
-    (!activeView.grouped || !activeView.folded?.includes(row.project || '')));
+  const selected = !monitoring ? filtered.find((row) => row.id === activeView.expanded &&
+    (!activeView.grouped || !activeView.folded?.includes(row.project || ''))) : undefined;
   const selectedSubtitle = page === 'containers' && selected?.subtitle ? imageIdValue(selected.subtitle) : selected?.subtitle;
   const drawerActions = selected && page !== 'tools' ? getMenu(page, selected) : [];
   const drawerPrimaryLabels = !selected ? [] : {
@@ -508,7 +511,8 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
             <Button variant="neutral" size="compact" disabled={working} onClick={() => allowCredential ? open({ kind: 'credential' }) : void load(server.id, secrets.current.get(server.id))}>{allowCredential ? '输入 SSH 凭据' : '重试'}</Button></div>}
           {!snapshot && <p className="empty" role="status">{refreshing ? '正在连接服务器并读取 Docker 资源…' : requiresPassword ? '请输入 SSH 登录密码后读取 Docker 资源。' : error ? '检查连接和服务器 Docker 权限后重试。' : '正在准备读取 Docker 资源…'}</p>}
           {allowCredential && !error && <div className="row docker-credential-action"><Button variant="neutral" size="compact" onClick={() => open({ kind: 'credential' })}><KeyRound size={14} />输入 SSH 凭据</Button></div>}
-          {snapshot && <>
+          {snapshot && (monitoring ? <DockerResourceMonitor key={logServerKey} rows={snapshot.resources.containers} read={read}
+            onBack={() => setMonitor(false)} onDetail={(id, name) => inspect('资源使用 · ' + name, { kind: 'stats', id })} /> : <>
             {snapshot.registrationWarning && <div className="warning row spread wrap" role="alert">
               <span>{snapshot.registrationWarning}{!snapshot.registrationCanRestore && ' 未找到可用备份，请检查数据目录中的原文件。'}</span>
               {snapshot.registrationCanRestore && <Button variant="neutral" size="compact" disabled={working || busy || refreshing}
@@ -542,6 +546,8 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
                   : lastUpdated ? (tabError || error ? '上次更新 ' : '更新于 ') + lastUpdated : ''}</small>
                 <Button variant="ghost" size="icon-compact" aria-label="刷新" title={refreshing ? '正在刷新' : '刷新'} aria-busy={refreshing} disabled={working}
                   onClick={() => void load(server.id, secrets.current.get(server.id))}><RefreshCw size={15} className={refreshing ? 'docker-refreshing' : undefined} /></Button>
+                {page === 'containers' && <Button variant="neutral" size="compact" disabled={requiresPassword}
+                  onClick={() => setMonitor(true)}>资源监控</Button>}
                 {page === 'containers' && <Button size="compact" disabled={locked || !canRun || !snapshot.resources.images.length} onClick={() => startForm()}><Plus size={14} />运行容器</Button>}
                 {page === 'images' && <>
                   <Button variant="neutral" size="compact" onClick={() => {
@@ -638,7 +644,7 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
                 : tabPending ? '正在读取当前清单…' : '当前服务器暂无资源。'}</p>
               : <p className="note docker-count">共 {filtered.length} 项</p>}
             </div>
-          </>}
+          </>)}
         </> : db.servers.length ? <p className="empty" role="status">请先选择服务器。</p>
           : <div className="empty"><p>尚未配置服务器。</p><Button variant="neutral" size="compact" onClick={onOpenServers}>打开服务器管理</Button></div>}
         </div>

@@ -74,6 +74,7 @@ export class Storage {
   readonly remoteBackups: RemoteBackupCatalog;
   private maintenance: Promise<void> = Promise.resolve();
   private credentialRevisions = new Map<string, number>();
+  onSshContextChange?: (change: { serverId: string } | { endpoint: string }) => void;
   private retentionPreview?: {
     token: string;
     policy: HistoryRetentionPolicy;
@@ -780,6 +781,7 @@ export class Storage {
         'INSERT INTO pins VALUES (?,?,?) ON CONFLICT(endpoint) DO UPDATE SET key=excluded.key,fingerprint=excluded.fingerprint',
       )
       .run(endpoint, pin.key, pin.fingerprint);
+    this.onSshContextChange?.({ endpoint });
   }
   credentialIds(): string[] {
     return (this.sql.prepare('SELECT id FROM secrets').all() as { id: string }[]).map((x) => x.id);
@@ -798,6 +800,7 @@ export class Storage {
         'INSERT INTO secrets VALUES (?,?) ON CONFLICT(id) DO UPDATE SET encrypted=excluded.encrypted',
       )
       .run(id, encrypted);
+    this.onSshContextChange?.({ serverId: id });
   }
   async credential(id: string) {
     const row = this.sql.prepare('SELECT encrypted FROM secrets WHERE id=?').get(id) as
@@ -818,7 +821,10 @@ export class Storage {
   private removeCredentials(ids: string[]) {
     const remove = this.sql.prepare('DELETE FROM secrets WHERE id=?');
     const removed = this.sql.transaction(() => ids.reduce((total, id) => total + remove.run(id).changes, 0))();
-    for (const id of ids) this.credentialRevisions.set(id, (this.credentialRevisions.get(id) ?? 0) + 1);
+    for (const id of ids) {
+      this.credentialRevisions.set(id, (this.credentialRevisions.get(id) ?? 0) + 1);
+      this.onSshContextChange?.({ serverId: id });
+    }
     return removed;
   }
   logPath(taskId: string, targetId?: string) {

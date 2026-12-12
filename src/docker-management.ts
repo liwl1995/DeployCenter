@@ -16,6 +16,10 @@ export type DockerInventoryState =
 export const imageIdValue = (value: string) => value.replace(/^sha256:/, '');
 export const dockerImageIdPattern = /^sha256:[a-f0-9]{64}$/;
 export const dockerDefaultPortBinding = '监听地址留空时使用 Docker 默认绑定，通常会将端口开放到服务器的所有网络接口。';
+export const dockerContainerStateLabel = (state?: string) => ({
+  running: '运行中', exited: '已停止', created: '未启动', paused: '已暂停', restarting: '重启中',
+  dead: '异常退出', removing: '移除中',
+} as Record<string, string>)[state || ''] || '未知';
 
 export type DockerRow = {
   id: string;
@@ -96,6 +100,7 @@ export function dockerLogServerKey(server: Server) {
 export type DockerRead =
   | { kind: 'list'; requestId?: string; priority?: DockerTab; tabs?: DockerTab[] }
   | { kind: 'storage' }
+  | { kind: 'monitor' }
   | DockerLogRead
   | { kind: 'stats' | 'top'; id: string }
   | { kind: 'compose-services'; id: string }
@@ -106,10 +111,22 @@ export type DockerReadResult =
   | { kind: 'list'; snapshot: DockerSnapshot; credentialSaved?: boolean }
   | { kind: 'text'; text: string; limited?: boolean }
   | { kind: 'storage'; rows: DockerStorageRow[] }
+  | ({ kind: 'monitor' } & DockerResourceSample)
   | { kind: 'services'; names: string[] }
   | { kind: 'config'; yaml: string; revision: string };
 
 export type DockerStorageRow = { name: string; total: string; active: string; size: string; reclaimable: string };
+
+export type DockerContainerSample = {
+  id: string;
+  name: string;
+  image?: string;
+  state?: string;
+  cpu?: number;
+  memory?: { used: number; total: number };
+  network?: { received: number; sent: number };
+};
+export type DockerResourceSample = { sampledAt: number; rows: DockerContainerSample[]; listCurrent: boolean };
 
 export type DockerVolumeTransfer = { kind: 'backup' | 'restore'; bytes: number; total?: number; awaitingConfirmation?: boolean };
 

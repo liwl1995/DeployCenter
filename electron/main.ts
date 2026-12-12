@@ -48,6 +48,8 @@ import { reschedulePlan, scheduleViews } from './schedule-adjustment';
 import { SerialRelease } from './serial-release';
 import { pendingSchedule } from '../src/schedules';
 import { ServiceOperations } from './service-operations';
+import { SshReadPool, type ReadConnector } from './ssh-read-pool';
+import { dockerLogServerKey } from '../src/docker-management';
 import { DockerManagement } from './docker-management';
 import { dockerReadSchema, dockerWriteSchema } from './docker-command';
 import { dockerRunFieldLabel } from '../src/docker-run-validation';
@@ -514,6 +516,35 @@ async function boot() {
       }),
       () => !controller.active() && !releaseBusy() && !backups.isBusy() && !storage.artifacts.isBusy(),
     );
+    const readPool = new SshReadPool();
+    const endpointOf = (server: import('../src/model').Server) =>
+      server.host.toLowerCase().replace(/^\[|\]$/g, '') + ':' + server.port;
+    storage.onSshContextChange = (change) => {
+      if ('serverId' in change) readPool.invalidate((server) => server.id === change.serverId);
+      else readPool.invalidate((server) => endpointOf(server) === change.endpoint, true);
+    };
+    const connectRead: ReadConnector = async (server, supplied, signal) => {
+      const version = storage.credentialVersion(server.id);
+      const remainsCurrent = storage.credentialSaveGuard(server.id);
+      const credential = server.auth === 'alias' ? '' :
+        supplied || (server.credentialMode === 'windows' ? await storage.credential(server.id) : '') || '';
+      if (server.auth === 'password' && !credential) throw new Error('请输入 SSH 登录密码');
+      const key = server.auth === 'key' ? await fsp.stat(server.keyPath, { bigint: true }) : undefined;
+      const current = storage.database().servers.find((item) => item.id === server.id);
+      if (!current || dockerLogServerKey(current) !== dockerLogServerKey(server) ||
+          !remainsCurrent() || storage.credentialVersion(server.id) !== version)
+        throw new Error('服务器配置或凭据已变化，请重新连接');
+      const pins = storage.pins();
+      const pin = pins[endpointOf(server)]?.key;
+      const factory = (handshake?: AbortSignal) => createTransport(server, {
+        credential, signal: handshake, pins, trust: (request, key) => controller.trust.request(request, key),
+      });
+      // 首次信任及系统 OpenSSH 别名继续使用现有的独立连接流程。
+      const transport = server.auth === 'alias' || !pin ? factory(signal) :
+        readPool.acquire(server, JSON.stringify([pin, version, key && String(key.ctimeNs), key && String(key.mtimeNs)]),
+          credential, factory, signal);
+      return { transport, credential };
+    };
     operations = new ServiceOperations(
       storage,
       async (server, supplied, signal) => {
@@ -532,6 +563,7 @@ async function boot() {
         storage.recovery || storage.hasUnreadableTasks() || storage.unfinished().length ? '请先核实中断部署或恢复记录' :
         undefined,
       (record) => emit({ kind: 'operation', record: { ...record } }),
+      connectRead,
     );
     const assertNoRelease = () => {
       if (releaseBusy()) throw new Error('串行发布清单正在执行，请等待或取消清单');
@@ -1038,6 +1070,7 @@ async function boot() {
       const saved = storage.saveConfig(config);
       onlineLogs.reconcile(config);
       dockerManagement.reconcileLogConnection(config.servers);
+      readPool.reconcile(config.servers);
       nativeTheme.themeSource = config.settings.theme;
       return saved;
     });
@@ -1378,10 +1411,11 @@ async function boot() {
         storage.pins()[endpoint]?.key || '',
         !supplied && server.credentialMode === 'windows' ? storage.credentialVersion(server.id) : '',
       ]);
-    }, storage, (job) => emit({ kind: 'docker-job', job }));
+    }, storage, (job) => emit({ kind: 'docker-job', job }), connectRead);
     const closeDockerReads = () => {
       dockerManagement.closeLogConnection();
       dockerManagement.cancelInventory();
+      readPool.invalidate(() => true);
     };
     win.webContents.on('did-start-navigation', (details) => {
       if (details.isMainFrame && !details.isSameDocument) closeDockerReads();
@@ -1746,6 +1780,7 @@ async function boot() {
       storage.importDatabase(value, real);
       onlineLogs.reconcile(value);
       dockerManagement.closeLogConnection();
+      readPool.invalidate(() => true);
       emit({ kind: 'database', database: storage.database() });
       return storage.database();
     });
@@ -1837,6 +1872,8 @@ async function boot() {
     };
     handle('operations-status', (target, supplied) =>
       inspectService(() => operations.status(id(target), text(supplied, 8192))));
+    handle('operations-inspect', (target, kind, supplied) =>
+      inspectService(() => operations.inspect(id(target), z.enum(['server', 'java']).parse(kind), text(supplied, 8192))));
     handle('operations-prepare', (target, action) =>
       operations.prepare(id(target), z.enum(['start', 'stop', 'restart']).parse(action)));
     handle('operations-run', (token, confirmation, stopped, supplied) =>

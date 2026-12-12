@@ -20,6 +20,7 @@ export const dockerReadSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('list'), requestId: z.uuid().optional(), priority: inventoryTab.optional(),
     tabs: z.array(inventoryTab).min(1).max(dockerTabs.length).optional() }),
   z.object({ kind: z.literal('storage') }),
+  z.object({ kind: z.literal('monitor') }),
   z.object({ kind: z.literal('logs'), id: containerId, since: z.enum(dockerLogWindows).optional(), range: logRange.optional(), viewId: z.uuid().optional() })
     .refine(({ since, range }) => !since || !range, '请选择一种日志时间范围'),
   ...(['stats', 'top'] as const).map((kind) => z.object({ kind: z.literal(kind), id: containerId })),
@@ -57,7 +58,7 @@ export const dockerCommand = (args: string[]) => 'docker ' + args.map(quote).joi
 export class DockerConnectionError extends Error {}
 
 export async function dockerExec(
-  transport: Transport,
+  transport: Pick<Transport, 'exec'>,
   args: string[],
   { input, timeout = 30000, message = 'Docker 操作失败，请核对资源状态和服务器权限', mergeStderr = false }:
     { input?: string; timeout?: number; message?: string; mergeStderr?: boolean } = {},

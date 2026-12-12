@@ -1,6 +1,6 @@
 import type { Database, Server } from '../src/model';
-import { dockerTabs, type DockerInventoryState, type DockerRow, type DockerSnapshot, type DockerTab } from '../src/docker-management';
-import type { Transport } from './ssh';
+import { dockerContainerStateLabel, dockerTabs, type DockerInventoryState, type DockerRow, type DockerSnapshot, type DockerTab } from '../src/docker-management';
+import type { ReadTransport } from './ssh-read-pool';
 import { dockerCommand, dockerExec } from './docker-command';
 import { dockerFailureReason } from './docker-output';
 
@@ -48,7 +48,7 @@ export function protectedContainer(container: Container, targets: Set<string>) {
 
 class StaleContainerList extends Error {}
 
-async function inspectContainerList(transport: Transport) {
+async function inspectContainerList(transport: ReadTransport) {
   const list = await dockerExec(transport, ['container', 'ls', '--all', '--quiet', '--no-trunc']);
   const ids = list.stdout.trim().split(/\s+/).filter(Boolean);
   if (ids.some((id) => !/^[a-f0-9]{64}$/.test(id)) || ids.length > 8000)
@@ -87,8 +87,7 @@ function containerRows(containers: Container[], targets: Set<string>) {
     const name = containerName(item);
     const project = label(item, 'project') || undefined;
     const running = item.State?.Status === 'running';
-    const state = ({ running: '运行中', exited: '已停止', created: '未启动', paused: '已暂停',
-      restarting: '重启中', dead: '异常退出', removing: '移除中' } as Record<string, string>)[item.State?.Status || ''] || '未知';
+    const state = dockerContainerStateLabel(item.State?.Status);
     const bindings = Object.entries(item.NetworkSettings?.Ports || {}).flatMap(([entry, published]) =>
       published?.length ? published.map((host) => host.HostIp + ':' + host.HostPort + ' → ' + entry) : [entry]);
     const ports = bindings.join('、') || '—';
@@ -192,7 +191,7 @@ function volumeRows(volumes: Volume[], volumeDates: Map<string, string>, contain
   });
 }
 
-async function readNetworks(transport: Transport) {
+async function readNetworks(transport: ReadTransport) {
   const networks = lines<Network>((await dockerExec(transport, ['network', 'ls', '--no-trunc', '--format', format])).stdout);
   const subnets = new Map<string, string>();
   for (let at = 0; at < networks.length; at += 50) {
@@ -206,7 +205,7 @@ async function readNetworks(transport: Transport) {
   return { networks, subnets };
 }
 
-async function readVolumes(transport: Transport, includeVolumeDates: boolean) {
+async function readVolumes(transport: ReadTransport, includeVolumeDates: boolean) {
   const volumes = lines<Volume>((await dockerExec(transport, ['volume', 'ls', '--format', format])).stdout);
   const volumeDates = new Map<string, string>();
   for (let at = 0; includeVolumeDates && at < volumes.length; at += 50) {
@@ -258,7 +257,7 @@ type InventoryOptions = {
   onProgress?: (snapshot: DockerSnapshot) => void;
 };
 
-export async function readDockerSnapshot(transport: Transport, db: Database, server: Server, linked: ComposeProject[],
+export async function readDockerSnapshot(transport: ReadTransport, db: Database, server: Server, linked: ComposeProject[],
   { includeVolumeDates = false, retryMissingContainer = false, priority, tabs, signal, onProgress }: InventoryOptions = {}) {
   const engine = (await dockerExec(transport, ['version', '--format', '{{.Server.Version}}'], {
     message: '无法读取服务器 Docker 版本，请检查 Docker 服务及 SSH 用户权限',

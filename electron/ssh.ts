@@ -174,9 +174,14 @@ class LibraryTransport extends BaseTransport implements Transport {
     const endpoint = s.host.toLowerCase().replace(/^\[|\]$/g, '') + ':' + s.port;
     return new Promise((resolve, reject) => {
       let complete = false;
+      const failed = (error: Error) => {
+        complete = true;
+        opt.signal?.removeEventListener('abort', abort);
+        reject(error);
+      };
       const abort = () => {
         this.client.destroy();
-        reject(new Error('连接已取消'));
+        failed(new Error('连接已取消'));
       };
       opt.signal?.addEventListener('abort', abort, { once: true });
       this.client.once('ready', () => {
@@ -187,8 +192,7 @@ class LibraryTransport extends BaseTransport implements Transport {
       });
       this.client.on('error', (e) => {
         if (!complete) {
-          opt.signal?.removeEventListener('abort', abort);
-          reject(
+          failed(
             new Error(
               'SSH 连接失败（' +
                 (/auth|Authentication/i.test(e.message)
@@ -201,6 +205,9 @@ class LibraryTransport extends BaseTransport implements Transport {
             ),
           );
         }
+      });
+      this.client.once('close', () => {
+        if (!complete) failed(new Error('SSH 连接在握手完成前已断开'));
       });
       const settings = {
         host: s.host.replace(/^\[|\]$/g, ''),
@@ -251,7 +258,7 @@ class LibraryTransport extends BaseTransport implements Transport {
             this.client.connect({ ...settings, privateKey, passphrase: opt.credential || undefined });
           }
         } catch (e) {
-          reject(e);
+          failed(e instanceof Error ? e : new Error(String(e)));
         }
       };
       this.client.on('keyboard-interactive', (_name, _instructions, _lang, prompts, finish) =>

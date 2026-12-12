@@ -9,6 +9,8 @@ import { z } from 'zod';
 import type { Database, Server } from '../src/model';
 import { dockerConfirmation, dockerImageIdPattern, dockerJobLimit, dockerJobTabs, dockerLogLineLimit, dockerLogServerKey, type DockerJob, type DockerLogRead, type DockerRead, type DockerReadResult, type DockerRow, type DockerSnapshot, type DockerTab, type DockerVolumeTransfer, type DockerWrite } from '../src/docker-management';
 import { SshOutputLimitError, type Transport } from './ssh';
+import type { ReadConnector, ReadTransport } from './ssh-read-pool';
+import { dockerResources } from './docker-resources';
 import { DockerConnectionError, dockerCommand, dockerExec, dockerRunArgs } from './docker-command';
 import { dockerTargets, readDockerSnapshot, type ComposeProject } from './docker-inventory';
 import { composeArgs, findComposeDirectory, previewComposeFile, putComposeFile, readComposeFile, validateCompose } from './docker-compose-workspace';
@@ -163,7 +165,7 @@ export class DockerManagement {
 
   constructor(dataDir: string, private readonly connect: Connect, private readonly pick: FilePicker, private readonly blocked: () => string | undefined,
     private readonly logIdentity: (server: Server, supplied: string) => string = () => '', private readonly history?: JobHistory,
-    private readonly onJob?: (job: DockerJob) => void) {
+    private readonly onJob?: (job: DockerJob) => void, private readonly connectRead: ReadConnector = connect) {
     this.file = path.join(dataDir, 'docker-management', 'compose.json');
     this.registrationBackup = this.file + '.backup';
     this.jobs = (history?.listDockerJobs() || []).map((job) => {
@@ -393,7 +395,7 @@ export class DockerManagement {
       this.recoveringRegistration = false;
     }
   }
-  private async inventory(transport: Transport, db: Database, server: Server, mode: 'write' | 'read' | 'list' = 'write',
+  private async inventory(transport: ReadTransport, db: Database, server: Server, mode: 'write' | 'read' | 'list' = 'write',
     options?: Pick<Extract<DockerRead, { kind: 'list' }>, 'priority' | 'tabs'> & {
       signal?: AbortSignal; onProgress?: (snapshot: DockerSnapshot) => void;
     }) {
@@ -435,7 +437,7 @@ export class DockerManagement {
       const signal = query.abort.signal;
       let close: (() => void) | undefined;
       try {
-        const session = await this.connect(server, supplied, signal);
+        const session = await this.connectRead(server, supplied, signal);
         let closed = false;
         close = () => {
           if (closed) return;
@@ -466,14 +468,30 @@ export class DockerManagement {
         }
       }
     }
+    if (request.kind === 'list' || request.kind === 'monitor' || request.kind === 'stats' || request.kind === 'top') {
+      const { transport, credential } = await this.connectRead(server, supplied);
+      const mask = new MemoryCredentials({ active: credential || supplied });
+      try {
+        await transport.connect();
+        if (request.kind === 'list') return { kind: 'list', snapshot: (await this.inventory(transport, db, server, 'list')).snapshot };
+        if (request.kind === 'monitor') return { kind: 'monitor', ...(await dockerResources(transport, (value) => mask.redact(value))) };
+        const args = request.kind === 'stats' ? ['container', 'stats', '--no-stream', '--', request.id] :
+          ['container', 'top', request.id, '-eo', 'pid,ppid,user,comm'];
+        return { kind: 'text', text: mask.redact((await dockerExec(transport, args,
+          { message: '无法读取运行资源，请确认容器正在运行' })).stdout) };
+      } catch (error) {
+        throw new Error(mask.redact(error instanceof Error ? error.message : String(error)));
+      } finally {
+        transport.close();
+        mask.clear();
+      }
+    }
     const session = await this.connect(server, supplied);
     try {
       // OpenSSH 别名的日志命令本身会完整认证，省去额外的探测连接。
       if (request.kind === 'logs' && server.auth === 'alias') return await this.readLogText(session, request);
       await session.transport.connect();
-      const redact = (text: string) => session.credential ? text.split(session.credential).join('••••••') : text;
       const t = session.transport;
-      if (request.kind === 'list') return { kind: 'list', snapshot: (await this.inventory(t, db, server, 'list')).snapshot };
       if (request.kind === 'storage') {
         // 磁盘统计需要遍历镜像层和数据卷，大仓库可能超过普通只读命令的时限。
         const timeout = 90_000;
@@ -496,10 +514,6 @@ export class DockerManagement {
         return { kind: 'text', text: (await dockerExec(t, ['system', 'df'], { timeout })).stdout };
       }
       if (request.kind === 'logs') return await this.readLogText(session, request);
-      if (request.kind === 'stats' || request.kind === 'top') {
-        const args = request.kind === 'stats' ? ['container', 'stats', '--no-stream', '--', request.id] : ['container', 'top', request.id, '-eo', 'pid,ppid,user,comm'];
-        return { kind: 'text', text: redact((await dockerExec(t, args, { message: '无法读取运行资源，请确认容器正在运行' })).stdout) };
-      }
       if (request.kind === 'compose-config' || request.kind === 'compose-file' || request.kind === 'compose-check' || request.kind === 'compose-services') {
         const inventory = await this.inventory(t, db, server, 'read', { tabs: ['compose'] });
         const project = this.project(inventory, request.id);

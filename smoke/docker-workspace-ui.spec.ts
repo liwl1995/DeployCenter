@@ -279,6 +279,7 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
       });
       let job: DockerJob | undefined;
       let imageLists = 0;
+      let samples = 0;
       let automaticReads = 0;
       let retriedConfig = false;
       const records: DockerJob[] = [
@@ -292,6 +293,16 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
       ipcMain.removeHandler('deploy:resolve-alias');
       ipcMain.handle('deploy:resolve-alias', () => ({ host: '192.0.2.25', user: 'test', port: 22 }));
       ipcMain.handle('deploy:docker-read', (_event, _server, _secret, request) => {
+        if (request.kind === 'monitor') {
+          samples++;
+          if (samples === 3) throw new Error('模拟资源采样失败');
+          return { kind: 'monitor', sampledAt: 1000 * samples, listCurrent: true, rows: [
+            { id: fixture.resources.containers[0].id, name: fixture.resources.containers[0].name, cpu: 2.5,
+              state: 'running', memory: { used: 1024, total: 2048 }, network: { received: 1024 * samples, sent: 2048 * samples } },
+            { id: 'd'.repeat(64), name: '另一容器', cpu: 18.1, state: 'running', memory: { used: 512, total: 2048 } },
+            ...(samples === 1 ? [{ id: 'e'.repeat(64), name: '外部停止容器', state: 'exited' }] : []),
+          ] };
+        }
         if (request.kind === 'logs' && request.range) {
           if (request.since || request.range.from !== new Date('2026-12-02T09:00').toISOString() ||
             request.range.to !== new Date('2026-12-02T10:00').toISOString()) throw new Error('自定义时段应按本机时间转换为 UTC');
@@ -401,6 +412,22 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1000, 650));
     await expectViewport(page, 1000, 650);
     await checkRowLayout();
+    await button('资源监控').click();
+    const monitor = page.getByRole('table', { name: '容器资源用量' });
+    await expect(monitor.locator('tbody tr').first()).toContainText('另一容器');
+    await expect(monitor.getByRole('row', { name: /外部停止容器/ })).toContainText('已停止');
+    await button('内存').click();
+    await expect(monitor.locator('tbody tr').first()).toContainText(containerName);
+    await expect(monitor.getByText('等待下一次采样', { exact: true })).toBeVisible();
+    await button('刷新容器资源').click();
+    await expect(monitor.getByText('估算 1 KB/s / 2 KB/s', { exact: true })).toBeVisible();
+    await expect(monitor.getByRole('row', { name: /外部停止容器/ })).toHaveCount(0);
+    await button('刷新容器资源').click();
+    await expect(page.getByRole('alert')).toContainText('正在显示上次成功采样');
+    await expect(monitor.getByText('估算 1 KB/s / 2 KB/s', { exact: true })).toBeVisible();
+    await expect(page.getByRole('checkbox', { name: '自动刷新' })).not.toBeChecked();
+    await button('返回容器列表').click();
+    await expect(monitor).toHaveCount(0);
     await button('任务记录').click();
     const jobList = page.getByRole('dialog', { name: '任务记录', exact: true });
     const jobServer = jobList.getByRole('combobox', { name: '服务器', exact: true });

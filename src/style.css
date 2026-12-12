@@ -3395,6 +3395,28 @@ th {
   background: var(--bg-subtle);
   padding: var(--space-4);
 }
+.operation-resource {
+  padding: var(--space-2) var(--space-3);
+}
+.operation-resource dd,
+.operation-resource small { overflow-wrap: anywhere; }
+.operation-resource progress { width: 100%; height: 5px; margin-block: var(--space-1); }
+.docker-monitor {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  gap: var(--space-2);
+}
+.docker-monitor-table { min-width: 460px; }
+.docker-monitor-table th .button { padding-inline: 0; }
+.docker-monitor-table td { font-variant-numeric: tabular-nums; }
+.docker-monitor-table td > small { display: block; color: var(--text-3); }
+.docker-monitor-state { width: 70px; }
+.docker-monitor-cpu { width: 64px; }
+.docker-monitor-memory { width: 17%; }
+.docker-monitor-network { width: 26%; }
+.docker-monitor-actions { width: 54px; }
 .operation-state strong[data-tone='good'] {
   color: var(--success-text);
 }

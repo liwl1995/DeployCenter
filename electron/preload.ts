@@ -12,6 +12,7 @@ const api: DesktopAPI = {
   endRelease: () => invoke('release-end'),
   operationsList: (target) => invoke('operations-list', target),
   operationsStatus: (target, credential) => invoke('operations-status', target, credential),
+  operationsInspect: (target, kind, credential) => invoke('operations-inspect', target, kind, credential),
   operationsPrepare: (target, action) => invoke('operations-prepare', target, action),
   operationsRun: (token, confirmation, stopped, credential) => invoke('operations-run', token, confirmation, stopped, credential),
   operationsSettle: (target, record, confirmation, credential) => invoke('operations-settle', target, record, confirmation, credential),

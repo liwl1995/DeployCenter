@@ -12,6 +12,9 @@ export function operationHealthSkipReason(health: Health) {
 }
 
 export const operationLabels = { start: '启动', stop: '停止', restart: '重启' } as const;
+export const operationError = (error: unknown) =>
+  (error instanceof Error ? error.message : String(error))
+    .replace(/^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/, '');
 export type ServiceOperation = keyof typeof operationLabels;
 export type OperationStatus = {
   state: 'running' | 'stopped' | 'matched' | 'not-found' | 'unknown';
@@ -23,6 +26,34 @@ export type OperationStatus = {
   health?: OperationHealth;
   message?: string;
 };
+export type OperationResource = 'server' | 'java';
+export type ResourceUsage = { used: number; total: number };
+export type ServerResources = {
+  kind: 'server';
+  sampledAt: number;
+  cpu?: number;
+  memory?: ResourceUsage;
+  disk?: ResourceUsage & { mount: string };
+  diskIssue?: string;
+  load?: [number, number, number];
+  uptime?: number;
+};
+export type JavaResources = {
+  kind: 'java';
+  sampledAt: number;
+  source: 'host' | 'container';
+  state: 'matched' | 'ambiguous' | 'not-found' | 'stopped';
+  candidates: number[];
+  pid?: number;
+  uptime?: number;
+  version?: string;
+  cpu?: number;
+  rss?: number;
+  maxHeap?: number;
+  ports?: string[];
+  mappings?: string[];
+};
+export type OperationResources = ServerResources | JavaResources;
 export const operationStateLabels: Record<OperationStatus['state'], string> = {
   running: '运行中', stopped: '已停止', matched: '发现匹配进程',
   'not-found': '未发现匹配进程', unknown: '状态未知',
