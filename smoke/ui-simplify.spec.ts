@@ -1,5 +1,5 @@
 import { desktopEnvironment } from './electron-env';
-import { expectViewport } from './window-size';
+import { expectSearchPlaceholderFits, expectViewport } from './window-size';
 import Sqlite from 'better-sqlite3';
 import { Storage } from '../electron/storage';
 import { createTask } from '../src/engine';
@@ -534,6 +534,7 @@ test('部署目标工具栏切换长短服务名时保持稳定', async () => {
   await expect(service).toHaveValue('workspace-smoke');
   expect(await layout()).toEqual(narrow);
   await expect(toolbar.getByRole('button', { name: '添加部署目标' })).toBeInViewport({ ratio: 1 });
+  await expectSearchPlaceholderFits(toolbar.getByRole('textbox', { name: '搜索部署目标' }));
   await boundaries();
 });
 
@@ -960,6 +961,7 @@ test('部署历史全文搜索按服务和目标限定范围，保留超出片�
   const noisyRow = page.getByRole('row', { name: '查看任务：高频命中的部署' });
   const rareHit = page.getByRole('button', { name: /目标日志 · 第 1 行.*稀有片段/ });
   await button('部署历史').click();
+  await expectSearchPlaceholderFits(search);
   await search.fill('跨服务检索词');
   await expect(page.getByText('命中 2 个任务，222 处匹配，展示前 200 处。')).toBeVisible();
   await expect(quietRow).toHaveCount(1);

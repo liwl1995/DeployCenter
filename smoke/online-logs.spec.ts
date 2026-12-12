@@ -7,7 +7,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { emptyDatabase, newService, newTargetTemplate } from '../src/defaults';
 import { Storage } from '../electron/storage';
-import { expectViewport } from './window-size';
+import { expectSearchPlaceholderFits, expectViewport } from './window-size';
 
 const distro = process.env.DEPLOY_CENTER_IMAGE_TEST_WSL;
 test.skip(process.platform !== 'win32' || !distro, '需指定本机 WSL 发行版来执行真实只读日志命令');
@@ -347,6 +347,18 @@ test('服务工作台与目标详情共享日志界面，通过回环 SSH 跟随
       (await BrowserWindow.getAllWindows()[0].webContents.capturePage()).toPNG().toString('base64'),
     );
     await writeFile(info.outputPath('线上日志-浅色-125.png'), Buffer.from(preview, 'base64'));
+    await app.evaluate(({ BrowserWindow }) => {
+      const window = BrowserWindow.getAllWindows()[0];
+      window.setContentSize(900, 600);
+      window.webContents.setZoomFactor(1.5);
+    });
+    await expectViewport(page, 600, 400);
+    const expand = button('展开侧栏');
+    if (await expand.count()) await expand.click();
+    await expectSearchPlaceholderFits(page.getByRole('textbox', { name: '过滤已加载日志' }));
+    await button('服务器历史').click();
+    await page.getByRole('checkbox', { name: '正则' }).check();
+    await expectSearchPlaceholderFits(page.getByRole('textbox', { name: '服务器历史搜索' }));
   } finally {
     await app?.close();
     await new Promise<void>((resolve) => server.close(() => resolve()));

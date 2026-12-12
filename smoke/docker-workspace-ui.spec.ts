@@ -7,7 +7,7 @@ import ssh2 from 'ssh2';
 import { seed } from '../src/model';
 import type { DockerJob, DockerSnapshot, DockerWrite } from '../src/docker-management';
 import type { ImageJob } from '../src/images';
-import { expectViewport } from './window-size';
+import { expectSearchPlaceholderFits, expectViewport } from './window-size';
 
 test.skip(process.platform !== 'win32', '桌面验收在 Windows 运行');
 
@@ -343,6 +343,7 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
     const jobResult = jobList.getByRole('combobox', { name: '执行结果', exact: true });
     const jobKind = jobList.getByRole('combobox', { name: '类型', exact: true });
     const jobSearch = jobList.getByRole('searchbox', { name: '搜索任务' });
+    await expectSearchPlaceholderFits(jobSearch);
     await expect(jobList.getByText('另一台服务器的任务', { exact: true })).toBeVisible();
     await expect(jobList.getByRole('alert')).toContainText('模拟镜像任务读取失败');
     await jobList.getByRole('button', { name: '重新读取镜像任务' }).click();
@@ -534,6 +535,7 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
     await expect(detail.getByText('已复制', { exact: true })).toHaveCount(0);
     expect(await idField.boundingBox()).toEqual(idBounds);
     await tab('Compose 项目').click();
+    await expectSearchPlaceholderFits(page.locator('.docker-toolbar').getByRole('searchbox'));
     const composeTable = page.getByRole('table', { name: 'Compose 项目列表' });
     await expect(composeTable.locator('.docker-state-good .docker-state-count')).toHaveText('3/3');
     await expect(composeTable.locator('.docker-state-warn .docker-state-count')).toHaveText('2/3');
@@ -707,6 +709,7 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
       });
       await expectViewport(page, 600, 400);
       await checkRowLayout();
+      await expectSearchPlaceholderFits(page.locator('.docker-toolbar').getByRole('searchbox'));
       if (theme === 'dark') {
         await button('展开侧栏').click();
         await expect(page.locator('.service-sidebar')).toHaveAttribute('data-collapsed', 'false');
@@ -738,6 +741,7 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
         ['数据卷', 'cccccccccccc…', '备份到本机'],
       ]) {
         await tab(pageTitle).click();
+        await expectSearchPlaceholderFits(page.locator('.docker-toolbar').getByRole('searchbox'));
         const resourceTable = page.getByRole('table', { name: pageTitle + '列表' });
         await expect.poll(() => resourceTable.evaluate((table) => {
           const scroll = table.closest('.docker-table-wrap')!;

@@ -1327,7 +1327,8 @@ p.code,
   padding-block: var(--space-2) var(--space-1);
 }
 .docker-toolbar .search-box {
-  width: 156px;
+  flex: none;
+  width: min(184px, 100%);
 }
 .docker-group-option, .docker-updated, .docker-runtime { color: var(--text-3); font-size: var(--fs-caption); }
 .docker-group-option { white-space: nowrap; }
@@ -3469,7 +3470,7 @@ th {
 }
 .online-log-search {
   display: flex;
-  flex: 1 1 128px;
+  flex: 1 1 216px;
   min-width: 0;
   align-items: center;
   gap: var(--space-2);
