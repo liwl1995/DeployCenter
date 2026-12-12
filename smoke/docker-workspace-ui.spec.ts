@@ -248,6 +248,10 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
           if (automaticReads === 2) throw new Error('模拟连接中断');
           return { kind: 'text', text: automaticReads === 1 ? 'Last successful read' : 'Recovered log' };
         }
+        if (request.kind === 'logs' && request.since === '1h') return {
+          kind: 'text',
+          text: Array.from({ length: 80 }, (_, index) => `[WARN] 验收容器日志 ${index}`).join('\n'),
+        };
         if (request.kind === 'logs') return { kind: 'text', text: request.since === '15m'
           ? '2026-12-02T01:02:04.000000000Z \x1b[32mFiltered\x1b[0m fixture'
           : '2026-12-02T01:02:03.000000000Z An isolated log line with enough text to check the console width.\n  at fixture.source\n2026-12-02T01:02:03.000000000Z A same-time fixture' };
@@ -425,6 +429,35 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
     await expect(page.getByText(/An isolated log line/)).toBeVisible();
     const range = page.getByRole('combobox', { name: '时间范围' });
     await expect(range).toHaveValue('');
+    const logLevel = page.getByRole('combobox', { name: '日志级别' });
+    const follow = page.getByRole('checkbox', { name: '跟随最新' });
+    await expect(button('复制已加载日志')).toHaveCount(0);
+    await expect.poll(() => logLevel.evaluate((select) => {
+      const control = select.nextElementSibling?.getBoundingClientRect();
+      const level = select.getBoundingClientRect();
+      return !!control && control.left > level.right && control.top >= level.top && control.bottom <= level.bottom;
+    })).toBe(true);
+    await range.selectOption('1h');
+    await follow.check();
+    await logLevel.selectOption('warning');
+    const search = page.getByRole('textbox', { name: '搜索日志' });
+    await search.fill('验收容器日志');
+    const viewport = page.getByRole('log', { name: '容器日志内容' });
+    const last = viewport.getByText('[WARN] 验收容器日志 79', { exact: true });
+    await expect(last).toBeInViewport();
+    await viewport.hover();
+    await page.mouse.wheel(0, -5000);
+    const jump = button('回到最新 ↓');
+    await expect(jump).toBeVisible();
+    await expect(follow).not.toBeChecked();
+    await expect(jump).toHaveCSS('position', 'absolute');
+    await page.screenshot({ path: info.outputPath('container-logs-jump.png') });
+    await jump.click();
+    await expect(last).toBeInViewport();
+    await expect(follow).toBeChecked();
+    await expect(jump).toHaveCount(0);
+    await expect(logLevel).toHaveValue('warning');
+    await expect(search).toHaveValue('验收容器日志');
     await range.selectOption('15m');
     await expect(page.getByText('Filtered fixture', { exact: true })).toBeVisible();
     await expect(page.getByText(/An isolated log line/)).toHaveCount(0);
@@ -432,7 +465,6 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
     await app.evaluate(({ dialog }, file) => {
       dialog.showSaveDialog = async () => ({ canceled: false, filePath: file });
     }, exportFile);
-    const logLevel = page.getByRole('combobox', { name: '日志级别' });
     await logLevel.selectOption('error');
     await expect(page.getByText('Filtered fixture', { exact: true })).toHaveCount(0);
     await button('导出已加载日志').press('Enter');

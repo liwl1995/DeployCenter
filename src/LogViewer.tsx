@@ -28,6 +28,7 @@ function rowAt(offsets: number[] | undefined, position: number) {
 export function VirtualLogs({
   active = true,
   compact = false,
+  containerControls = false,
   initialFollow = true,
   following,
   onFollowingChange,
@@ -46,6 +47,7 @@ export function VirtualLogs({
   entries: LogLine[];
   active?: boolean;
   compact?: boolean;
+  containerControls?: boolean;
   initialFollow?: boolean;
   following?: boolean;
   onFollowingChange?: (follow: boolean) => void;
@@ -87,6 +89,7 @@ export function VirtualLogs({
     [unread, setUnread] = useState(0),
     [jump, setJump] = useState<string>(),
     [message, setMessage] = useState('');
+  const [awayFromLatest, setAwayFromLatest] = useState(false);
   const visibleEntries = selected ? frozen.current : entries;
   if (!selected) frozen.current = entries;
   // 只转换展示副本，保留原始行 ID、字节偏移和导出数据。
@@ -221,8 +224,12 @@ export function VirtualLogs({
   }, [focusError, entries]);
   useEffect(() => {
     const el = viewport.current;
-    if (!el || !active || !onAwayFromLatestChange) return;
-    const report = () => onAwayFromLatestChange(isAwayFromEnd(el));
+    if (!el || !active || (!containerControls && !onAwayFromLatestChange)) return;
+    const report = () => {
+      const away = isAwayFromEnd(el);
+      if (containerControls) setAwayFromLatest(away);
+      onAwayFromLatestChange?.(away);
+    };
     report();
     el.addEventListener('scroll', report, { passive: true });
     const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(report) : undefined;
@@ -232,7 +239,7 @@ export function VirtualLogs({
       el.removeEventListener('scroll', report);
       observer?.disconnect();
     };
-  }, [active, onAwayFromLatestChange]);
+  }, [active, containerControls, onAwayFromLatestChange]);
   const previousLayout = useRef({ rows, offsets });
   useLayoutEffect(() => {
     const el = viewport.current;
@@ -335,6 +342,20 @@ export function VirtualLogs({
       }
     }
   }
+  const followControl = (
+    <label className="check-row">
+      <input
+        type="checkbox"
+        className="ui-checkbox"
+        checked={follow}
+        onChange={(event) => {
+          setFollow(event.target.checked);
+          if ((compact || containerControls) && event.target.checked) setJump(undefined);
+        }}
+      />
+      跟随最新
+    </label>
+  );
   return (
     <div className={'log-viewer' + (deployment ? ' deploy-execution-log' : '')} ref={root}>
       {showToolbar && (compact ? (
@@ -349,18 +370,7 @@ export function VirtualLogs({
             <option value="warning">警告及错误</option>
             <option value="error">只看错误</option>
           </select>
-          <label className="check-row">
-            <input
-              type="checkbox"
-              className="ui-checkbox"
-              checked={follow}
-              onChange={(event) => {
-                setFollow(event.target.checked);
-                if (event.target.checked) setJump(undefined);
-              }}
-            />
-            跟随最新
-          </label>
+          {followControl}
         </div>
       ) : (
         <>
@@ -388,17 +398,10 @@ export function VirtualLogs({
               <option value="warning">警告及错误</option>
               <option value="error">只看错误</option>
             </select>
+            {containerControls && followControl}
           </div>
-          <div className="row wrap mt">
-            <label className="check-row">
-              <input
-                type="checkbox"
-                className="ui-checkbox"
-                checked={follow}
-                onChange={(e) => setFollow(e.target.checked)}
-              />
-              跟随最新
-            </label>
+          {!containerControls && <div className="row wrap mt">
+            {followControl}
             {!follow && (
               <Button
                 variant="neutral" size="compact"
@@ -421,7 +424,7 @@ export function VirtualLogs({
                 导出完整日志
               </Button>
             )}
-          </div>
+          </div>}
           <p className="note">
             {grouped && '显示接收时间与接收时的步骤上下文；旧日志缺失的信息标为未记录。'}共 {entries.length}{' '}
             行，当前筛选 {filtered.length} 行。
@@ -518,14 +521,16 @@ export function VirtualLogs({
           {!deployment && trailing}
         </div>
       </div>
-      {deployment && !follow && unread > 0 && (
+      {!follow && (deployment ? unread > 0 : containerControls && awayFromLatest) && (
         <Button className="log-jump-latest" size="compact" onClick={() => {
-          setLevel('all');
-          setCollapsed(new Set());
+          if (deployment) {
+            setLevel('all');
+            setCollapsed(new Set());
+          }
           setJump(undefined);
           setFollow(true);
         }}>
-          {unread} 条新日志 ↓
+          {deployment ? `${unread} 条新日志 ↓` : '回到最新 ↓'}
         </Button>
       )}
     </div>

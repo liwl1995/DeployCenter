@@ -1550,6 +1550,7 @@ p.code,
 .docker-mount-list code { display: block; overflow-wrap: anywhere; }
 .docker-mount-mode { text-align: right; }
 .docker-container-logs .log-viewer { width: 100%; }
+.docker-container-logs .log-toolbar .check-row { white-space: nowrap; }
 @container (max-width: 560px) {
   .docker-server-compose { display: none; }
   .docker-table[data-resource] .docker-status-column { width: 76px; }
@@ -3819,7 +3820,7 @@ th {
   background: var(--action-bg);
 }
 .deploy-log-body .terminal-upload { margin: 0; }
-:is(.deploy-execution-log, .online-log-console) > .log-jump-latest {
+:is(.deploy-execution-log, .online-log-console, .docker-container-logs .log-viewer) > .log-jump-latest {
   position: absolute;
   inset: auto auto var(--space-3) 50%;
   z-index: 3;

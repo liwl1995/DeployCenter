@@ -222,7 +222,7 @@ export function DockerLogWorkspace({ name, server, request, read, followLogs, on
         {!customDirty && <p className="note docker-log-status">{resultStatus}</p>}
         <div className="online-log-console docker-container-logs">
           {customDirty ? <div className="online-log-empty">等待查询自定义时间范围。</div>
-            : entries.length ? <VirtualLogs grouped={false} label="容器日志内容" initialFollow={followLogs} entries={entries} />
+            : entries.length ? <VirtualLogs containerControls grouped={false} label="容器日志内容" initialFollow={followLogs} entries={entries} />
             : <div className="online-log-empty" role="status">{pending ? '正在读取容器日志…' : error ? '可刷新重试。' : '所选范围内没有容器日志。'}</div>}
         </div>
       </div>
