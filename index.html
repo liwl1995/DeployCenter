@@ -11,56 +11,119 @@
     /* 骨架首帧不依赖应用脚本，尺寸与工作台对应。 */
     #startup-shell {
       --startup-app: #fff;
-      --startup-sidebar: #f5f5f7;
-      --startup-line: #e3e3e9;
-      --startup-block: #efeff2;
-      --startup-text: #18181b;
+      --startup-gutter: 24px;
       position: fixed;
       inset: 0;
       display: grid;
       grid-template-columns: 200px minmax(0, 1fr);
       overflow: hidden;
-      background: var(--startup-app);
-      color: var(--startup-text);
-      font: 600 13px/1.5 'Segoe UI', 'Microsoft YaHei UI', sans-serif;
+      background: var(--bg-app, var(--startup-app));
+      color: var(--text-1);
+      font: 600 var(--fs-body)/var(--lh-body) var(--font-app);
     }
     html[data-startup-theme="light"]:has(#startup-shell) { color-scheme: light; }
     html[data-startup-theme="dark"]:has(#startup-shell) { color-scheme: dark; }
     html[data-startup-theme="dark"] #startup-shell {
       --startup-app: #1c1c1e;
-      --startup-sidebar: #161618;
-      --startup-line: #3b3b40;
-      --startup-block: #26262a;
-      --startup-text: #e4e4e7;
     }
-    #startup-shell aside { background: var(--startup-sidebar); border-right: 1px solid var(--startup-line); }
-    .startup-brand { height: 44px; padding: 0 12px; display: flex; align-items: center; gap: 8px; }
-    .startup-brand img { width: 21px; height: 21px; }
-    .startup-services { display: grid; gap: 8px; padding: 12px 8px; }
-    .startup-bar, .startup-card { background: var(--startup-block); border-radius: 6px; }
-    .startup-services .startup-bar { height: 28px; }
-    .startup-heading { height: 52px; border-bottom: 1px solid var(--startup-line); display: flex; align-items: center; padding: 0 24px; }
-    .startup-heading .startup-bar { width: 112px; height: 20px; }
-    .startup-body { padding: 0 24px; }
-    .startup-tabs { height: 36px; display: flex; align-items: center; gap: 16px; border-bottom: 1px solid var(--startup-line); }
-    .startup-tabs .startup-bar { width: 52px; height: 12px; }
-    .startup-artifact { width: 172px; height: 32px; margin: 16px 0 36px; }
-    .startup-card { height: 64px; margin-bottom: 8px; border: 1px solid var(--startup-line); border-radius: 10px; }
+    .startup-sidebar, .startup-workspace { min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+    .startup-sidebar { background: var(--bg-sidebar); border-right: 1px solid var(--border); }
+    .startup-brand, .startup-heading, .startup-artifact, .startup-tabs, .startup-card,
+    .startup-footer, .startup-actions, .startup-side-footer {
+      display: flex; align-items: center; gap: var(--space-2);
+    }
+    .startup-brand { height: 44px; flex: none; padding: 0 var(--space-3); white-space: nowrap; }
+    .startup-bar { display: block; width: 56px; max-width: 100%; height: 10px; background: var(--bg-subtle); border-radius: var(--radius-control); }
+    .startup-stack { min-width: 0; display: grid; gap: var(--space-1); }
+    .startup-stack > .startup-bar + .startup-bar { width: 80%; height: 8px; }
+    .startup-services, .startup-nav { margin-inline: var(--space-2); }
+    .startup-services { flex: 1; min-height: 0; overflow: hidden; padding-top: 30px; }
+    .startup-nav { min-height: min(224px, 32vh); padding-block: var(--space-2); border-top: 1px solid var(--border); flex: none; }
+    .startup-side-row { height: calc(var(--h-nav-row) + 2px); display: flex; align-items: center; padding-inline: var(--space-3); }
+    .startup-side-row:nth-child(even) .startup-bar { width: 72px; }
+    .startup-services .startup-side-row:first-child {
+      background: var(--bg-subtle); border-radius: var(--radius-control);
+    }
+    .startup-services .startup-side-row:first-child .startup-bar { background: var(--bg-selected); }
+    .startup-side-footer {
+      height: 40px; flex: none; justify-content: space-around; margin-inline: var(--space-2); border-top: 1px solid var(--border);
+    }
+    .startup-side-footer .startup-bar { width: 38px; }
+    .startup-heading {
+      height: 52px; flex: none; border-bottom: 1px solid var(--border); padding-inline: var(--startup-gutter) var(--window-inset);
+    }
+    .startup-heading > .startup-bar { width: 104px; height: 18px; }
+    .startup-tabs {
+      height: 36px; flex: none; margin-inline: var(--startup-gutter); gap: var(--space-4); border-bottom: 1px solid var(--border);
+    }
+    .startup-tabs .startup-bar { width: 48px; }
+    .startup-body { flex: 1; min-height: 0; overflow: hidden; padding: 0 var(--startup-gutter); }
+    .startup-artifact { height: 91px; border-bottom: 1px solid var(--border); }
+    .startup-artifact-icon { width: 30px; height: 30px; flex: none; }
+    .startup-artifact .startup-stack { width: 172px; }
+    .startup-artifact .startup-stack > .startup-bar:first-child { width: 104px; }
+    .startup-filter { width: 104px; margin: 20px 0 21px; }
+    .startup-card {
+      min-height: calc(var(--h-card) + 8px); margin-bottom: var(--space-2); padding-inline: var(--space-4);
+      border: 1px solid var(--border); border-radius: var(--radius-panel); justify-content: space-between;
+    }
+    .startup-card .startup-stack { width: min(45%, 180px); }
+    .startup-card > .startup-bar { width: 64px; }
+    .startup-footer {
+      flex: none; justify-content: space-between; min-height: 62px; border-top: 1px solid var(--border);
+      padding: var(--space-3) var(--startup-gutter);
+    }
+    .startup-footer > .startup-bar { width: 104px; }
+    .startup-actions .startup-bar { width: 112px; height: var(--h-control); }
+    .startup-actions .startup-bar:last-child { width: 76px; }
+    @media (width < 960px) {
+      #startup-shell { --startup-gutter: 16px; grid-template-columns: 72px minmax(0, 1fr); }
+      .startup-brand, .startup-side-row { justify-content: center; }
+      .startup-brand-name { display: none; }
+      .startup-sidebar .startup-bar { width: 16px; height: 16px; }
+      .startup-side-footer { gap: var(--space-1); }
+    }
   </style>
 </head>
 <body>
   <div id="root">
     <div id="startup-shell" role="status" aria-label="正在启动 YOTOO 部署中心">
-      <aside aria-hidden="true">
-        <div class="startup-brand"><img src="/assets/brand-mark.svg" alt="">YOTOO 部署中心</div>
-        <div class="startup-services"><div class="startup-bar"></div><div class="startup-bar"></div><div class="startup-bar"></div><div class="startup-bar"></div></div>
+      <aside class="startup-sidebar" aria-hidden="true">
+        <div class="startup-brand"><span class="startup-brand-mark"></span><span class="startup-brand-name">YOTOO 部署中心</span></div>
+        <div class="startup-services">
+          <div class="startup-side-row"><span class="startup-bar"></span></div>
+          <div class="startup-side-row"><span class="startup-bar"></span></div>
+          <div class="startup-side-row"><span class="startup-bar"></span></div>
+          <div class="startup-side-row"><span class="startup-bar"></span></div>
+        </div>
+        <div class="startup-nav">
+          <div class="startup-side-row"><span class="startup-bar"></span></div>
+          <div class="startup-side-row"><span class="startup-bar"></span></div>
+          <div class="startup-side-row"><span class="startup-bar"></span></div>
+        </div>
+        <div class="startup-side-footer"><span class="startup-bar"></span><span class="startup-bar"></span></div>
       </aside>
-      <div aria-hidden="true">
-        <div class="startup-heading"><div class="startup-bar"></div></div>
+      <div class="startup-workspace" aria-hidden="true">
+        <div class="startup-heading"><span class="startup-bar"></span></div>
+        <div class="startup-tabs"><span class="startup-bar"></span><span class="startup-bar"></span><span class="startup-bar"></span><span class="startup-bar"></span></div>
         <div class="startup-body">
-          <div class="startup-tabs"><div class="startup-bar"></div><div class="startup-bar"></div><div class="startup-bar"></div></div>
-          <div class="startup-artifact startup-bar"></div>
-          <div class="startup-card"></div><div class="startup-card"></div>
+          <div class="startup-artifact">
+            <span class="startup-bar startup-artifact-icon"></span>
+            <div class="startup-stack"><span class="startup-bar"></span><span class="startup-bar"></span></div>
+          </div>
+          <div class="startup-filter startup-bar"></div>
+          <div class="startup-card">
+            <div class="startup-stack"><span class="startup-bar"></span><span class="startup-bar"></span></div>
+            <span class="startup-bar"></span>
+          </div>
+          <div class="startup-card">
+            <div class="startup-stack"><span class="startup-bar"></span><span class="startup-bar"></span></div>
+            <span class="startup-bar"></span>
+          </div>
+        </div>
+        <div class="startup-footer">
+          <span class="startup-bar"></span>
+          <div class="startup-actions"><span class="startup-bar"></span><span class="startup-bar"></span></div>
         </div>
       </div>
     </div>

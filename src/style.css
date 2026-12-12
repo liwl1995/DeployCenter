@@ -378,7 +378,8 @@ hr {
   display: flex;
   flex: none;
 }
-.sidebar-brand-mark {
+.sidebar-brand-mark,
+.startup-brand-mark {
   width: 21px;
   height: 21px;
   flex: none;
@@ -1328,7 +1329,7 @@ p.code,
 }
 .docker-toolbar .search-box {
   flex: none;
-  width: min(184px, 100%);
+  width: 184px;
 }
 .docker-group-option, .docker-updated, .docker-runtime { color: var(--text-3); font-size: var(--fs-caption); }
 .docker-group-option { white-space: nowrap; }

@@ -91,7 +91,8 @@
     --shadow-lg: 0 20px 40px rgba(16, 24, 40, 0.16), 0 4px 12px rgba(16, 24, 40, 0.08);
   }
 
-  .dark {
+  .dark,
+  :root[data-startup-theme='dark']:has(#startup-shell) {
     --bg-app: #1c1c1e;
     --border: #3e3e46;
     --focus-rgb: 216 121 61;

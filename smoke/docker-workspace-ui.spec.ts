@@ -321,6 +321,16 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
       })).toEqual({ compact: true, nameClipped: true, imageClipped: true, rowFits: true });
       await expect(button(containerName + ' 的更多操作')).toBeInViewport({ ratio: 1 });
     };
+    const checkToolbarAlignment = async (allControls = false) => {
+      const selector = 'input[type="search"], select' + (allControls ? ', .docker-updated, .docker-group-option, button' : '');
+      await expect.poll(() => page.locator('.docker-toolbar').evaluate((toolbar, query) => {
+        const centers = [...toolbar.querySelectorAll(query)].map((control) => {
+          const { top, bottom } = control.getBoundingClientRect();
+          return (top + bottom) / 2;
+        });
+        return Math.max(...centers) - Math.min(...centers);
+      }, selector)).toBeLessThanOrEqual(1);
+    };
     // 首次进入的首帧就应展示容器管理外壳及选服入口。
     const firstFrame = await button('容器管理').evaluate(async (entry) => {
       (entry as HTMLButtonElement).click();
@@ -536,6 +546,8 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
     expect(await idField.boundingBox()).toEqual(idBounds);
     await tab('Compose 项目').click();
     await expectSearchPlaceholderFits(page.locator('.docker-toolbar').getByRole('searchbox'));
+    await checkToolbarAlignment(true);
+    await page.screenshot({ path: info.outputPath('compose-search-toolbar.png') });
     const composeTable = page.getByRole('table', { name: 'Compose 项目列表' });
     await expect(composeTable.locator('.docker-state-good .docker-state-count')).toHaveText('3/3');
     await expect(composeTable.locator('.docker-state-warn .docker-state-count')).toHaveText('2/3');
@@ -710,6 +722,7 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
       await expectViewport(page, 600, 400);
       await checkRowLayout();
       await expectSearchPlaceholderFits(page.locator('.docker-toolbar').getByRole('searchbox'));
+      await checkToolbarAlignment();
       if (theme === 'dark') {
         await button('展开侧栏').click();
         await expect(page.locator('.service-sidebar')).toHaveAttribute('data-collapsed', 'false');
@@ -742,6 +755,7 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
       ]) {
         await tab(pageTitle).click();
         await expectSearchPlaceholderFits(page.locator('.docker-toolbar').getByRole('searchbox'));
+        await checkToolbarAlignment();
         const resourceTable = page.getByRole('table', { name: pageTitle + '列表' });
         await expect.poll(() => resourceTable.evaluate((table) => {
           const scroll = table.closest('.docker-table-wrap')!;

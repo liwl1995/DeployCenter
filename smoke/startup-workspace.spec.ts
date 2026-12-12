@@ -4,7 +4,7 @@ import path from 'node:path';
 
 test.skip(process.platform !== 'win32', '在 Windows 的 Electron 中核对原生主题和启动首帧');
 
-test('启动骨架、工作台首帧与原生主题一致，更新提醒同步显示', async () => {
+test('启动骨架、工作台首帧与原生主题一致，更新提醒同步显示', async ({}, info) => {
   test.setTimeout(60000);
   const root = path.resolve('.test-data');
   await fs.mkdir(root, { recursive: true });
@@ -20,10 +20,13 @@ test('启动骨架、工作台首帧与原生主题一致，更新提醒同步�
         setOpacity(opacity);
         if (opacity !== 1) return;
         globalThis.revealTime = Date.now();
-        globalThis.firstVisibleFrame = window.webContents.capturePage({ x: 30, y: 50, width: 1, height: 24 })
+        globalThis.firstVisibleFrame = window.webContents.capturePage({ x: 16, y: 45, width: 36, height: 64 })
           .then((image) => {
             const bitmap = image.toBitmap();
-            return bitmap.length > 4 && bitmap[0] !== bitmap[bitmap.length - 4];
+            for (let offset = 4; offset < bitmap.length; offset += 4) {
+              if (bitmap[offset] !== bitmap[0]) return true;
+            }
+            return false;
           });
         window.webContents.executeJavaScript(\`
           new MutationObserver((_, observer) => {
@@ -66,8 +69,9 @@ test('启动骨架、工作台首帧与原生主题一致，更新提醒同步�
       observer.observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-startup-theme'] });
     });
     for (const theme of ['dark', 'light', 'system'] as const) {
-      const dark = await app.evaluate(({ ipcMain, nativeTheme }, { boot, theme }) => {
+      const dark = await app.evaluate(({ BrowserWindow, ipcMain, nativeTheme }, { boot, theme }) => {
         nativeTheme.themeSource = theme;
+        BrowserWindow.getAllWindows()[0].setContentSize(theme === 'system' ? 900 : 1000, 650);
         ipcMain.removeHandler('deploy:load');
         ipcMain.handle('deploy:load', async () => {
           await new Promise((resolve) => setTimeout(resolve, 1200));
@@ -84,8 +88,27 @@ test('启动骨架、工作台首帧与原生主题一致，更新提醒同步�
       const mediaDark = await page.evaluate(() => matchMedia('(prefers-color-scheme: dark)').matches);
       console.log(`启动主题 ${theme}：nativeTheme=${dark ? 'dark' : 'light'}，媒体查询=${mediaDark ? 'dark' : 'light'}`);
       await expect(skeleton).toHaveCSS('background-color', color);
+      const brand = await skeleton.evaluate((shell) => {
+        const icon = getComputedStyle(shell.querySelector('.startup-brand-mark')!);
+        const sidebar = shell.querySelector('.startup-sidebar')!.getBoundingClientRect();
+        const footer = shell.querySelector('.startup-footer')!.getBoundingClientRect();
+        const target = shell.querySelector('.startup-card')!.getBoundingClientRect();
+        return {
+          color: icon.backgroundColor, mask: icon.maskImage,
+          sidebarWidth: sidebar.width, footerAtBottom: footer.bottom === innerHeight,
+          firstTargetTop: target.top,
+        };
+      });
+      expect(brand.sidebarWidth).toBe(theme === 'system' ? 72 : 200);
+      expect(brand.footerAtBottom).toBe(true);
+      expect(brand.firstTargetTop).toBeGreaterThanOrEqual(220);
+      expect(brand.mask).not.toBe('none');
+      if (theme !== 'system') await skeleton.screenshot({ path: info.outputPath(`startup-${theme}.png`) });
       await expect(page.locator('.desktop-shell')).toBeVisible();
       await expect(skeleton).toHaveCount(0);
+      const workspaceBrand = page.locator('.service-sidebar .sidebar-brand-mark');
+      await expect(workspaceBrand).toHaveCSS('background-color', brand.color);
+      await expect(workspaceBrand).toHaveCSS('mask-image', brand.mask);
       await expect(page.locator('html')).toHaveAttribute('data-skeleton-colors', JSON.stringify([color]));
       await expect(page.locator('html')).toHaveAttribute('data-first-workspace-color', color);
     }

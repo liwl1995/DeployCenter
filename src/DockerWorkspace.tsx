@@ -577,12 +577,14 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
             </div>}
             <div className="row spread wrap docker-toolbar">
               <div className="row wrap">
-                <label className="search-box"><Search size={15} /><input type="search" aria-label={'搜索' + (dockerTabs.find((item) => item.value === page)?.label || '资源')}
-                  placeholder={'搜索' + (dockerTabs.find((item) => item.value === page)?.label || '资源')}
-                  value={activeView.query} onChange={(e) => setActiveView({ query: e.target.value })} /></label>
-                <select value={activeFilter} aria-label="筛选状态" onChange={(e) => setActiveView({ filter: e.target.value })}>
-                  <option value="">全部</option>{filterOptions.map((state) => <option key={state} value={state}>{state}</option>)}
-                </select>
+                <div className="row">
+                  <label className="search-box"><Search size={15} /><input type="search" aria-label={'搜索' + (dockerTabs.find((item) => item.value === page)?.label || '资源')}
+                    placeholder={'搜索' + (dockerTabs.find((item) => item.value === page)?.label || '资源')}
+                    value={activeView.query} onChange={(e) => setActiveView({ query: e.target.value })} /></label>
+                  <select value={activeFilter} aria-label="筛选状态" onChange={(e) => setActiveView({ filter: e.target.value })}>
+                    <option value="">全部</option>{filterOptions.map((state) => <option key={state} value={state}>{state}</option>)}
+                  </select>
+                </div>
                 {page === 'containers' && <label className="row docker-group-option"><input type="checkbox" checked={!!activeView.grouped}
                   onChange={(e) => setActiveView({ grouped: e.target.checked })} />按项目分组</label>}
               </div>
