@@ -1,45 +1,23 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { createWriteStream } from 'node:fs';
-import { mkdir, open, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { finished, pipeline } from 'node:stream/promises';
-import { Transform } from 'node:stream';
-import { stripVTControlCharacters } from 'node:util';
 import { z } from 'zod';
 import type { Database, Server } from '../src/model';
-import { dockerConfirmation, dockerImageIdPattern, dockerJobLimit, dockerJobTabs, dockerLogLineLimit, dockerLogServerKey, type DockerJob, type DockerLogRead, type DockerRead, type DockerReadResult, type DockerRow, type DockerSnapshot, type DockerTab, type DockerVolumeTransfer, type DockerWrite } from '../src/docker-management';
-import { SshOutputLimitError, type Transport } from './ssh';
+import { dockerConfirmation, dockerImageIdPattern, dockerJobTabs, type DockerJob, type DockerRead, type DockerReadResult, type DockerRow, type DockerSnapshot, type DockerTab, type DockerVolumeTransfer, type DockerWrite } from '../src/docker-management';
+import type { Transport } from './ssh';
 import type { ReadConnector, ReadTransport } from './ssh-read-pool';
 import { dockerResources } from './docker-resources';
-import { DockerConnectionError, dockerCommand, dockerExec, dockerRunArgs } from './docker-command';
+import { dockerCommand, dockerExec, dockerRunArgs } from './docker-command';
 import { dockerTargets, readDockerSnapshot, type ComposeProject } from './docker-inventory';
 import { composeArgs, findComposeDirectory, previewComposeFile, putComposeFile, readComposeFile, validateCompose } from './docker-compose-workspace';
-import { dockerFailureReason, dockerProgressLine } from './docker-output';
-import { LogLineBuffer } from './log-redactor';
 import { MemoryCredentials } from './native-capabilities';
 import { plainPath } from './managed-path';
+import { DockerLogReader, type DockerConnector } from './docker-log-reader';
+import { DockerJobJournal, DockerJobRecordError, appendJobLine, type DockerJobHistory, type DockerRunningJob } from './docker-job-journal';
+import { DockerExit, runWrite, runStreamingWrite, transfer, verifyLocalVolume } from './docker-execution';
 
-type Connect = (server: Server, credential: string, signal?: AbortSignal) => Promise<{ transport: Transport; credential?: string }>;
-type LogConnection = {
-  viewId: string;
-  containerId: string;
-  serverKey: string;
-  identity: string;
-  abort: AbortController;
-  ready: ReturnType<Connect>;
-  transport?: Transport;
-  established?: boolean;
-  idle?: ReturnType<typeof setTimeout>;
-  reads: number;
-};
 type FilePicker = (kind: 'save-image' | 'backup-volume' | 'restore-volume', name: string) => Promise<string | undefined>;
 type Inventory = Awaited<ReturnType<typeof readDockerSnapshot>>;
-type Job = DockerJob & { abort: AbortController; cleanupReported?: boolean; report?: () => void };
-type JobHistory = {
-  listDockerJobs(): DockerJob[];
-  saveDockerJob(job: DockerJob): void;
-};
-
 const localNames = { containers: '容器', images: '镜像', compose: 'Compose 项目', networks: '网络', volumes: '数据卷' };
 const operationNames: Record<string, string> = { start: '启动', stop: '停止', restart: '重启', pause: '暂停', unpause: '恢复运行', rm: '删除',
   rename: '重命名', tag: '添加标签', push: '推送', save: '保存', up: '应用配置', pull: '拉取', connect: '连接容器', disconnect: '断开容器',
@@ -60,8 +38,6 @@ function titleOf(command: DockerWrite) {
   return operationNames[command.action] + { container: '容器', image: '镜像', compose: ' Compose 项目', network: '网络', volume: '数据卷' }[command.kind];
 }
 
-class DockerExit extends Error {}
-class DockerJobRecordError extends Error {}
 class ComposeRegistrationsUnavailable extends Error {}
 const registrationPath = z.string().refine((value) => path.posix.isAbsolute(value) && !/[\0\r\n]/.test(value));
 const registrationFile = z.record(z.string(), z.array(z.object({
@@ -70,142 +46,22 @@ const registrationFile = z.record(z.string(), z.array(z.object({
   directory: registrationPath.optional(),
 }).passthrough()).refine((projects) => new Set(projects.map((project) => project.name)).size === projects.length));
 const registrationWarning = '无法读取本机 Compose 登记文件 compose.json。当前仅显示服务器可发现的资源，容器管理暂时只读。';
-const writeTimeout = 10 * 60_000;
-const connectionFailure = '远端连接中断或命令超时';
-function appendJobLine(job: DockerJob, text: string, time = Date.now()) {
-  const times = job.lineTimes ??= job.lines.map(() => null);
-  job.lines.push(text);
-  times.push(time);
-}
-function writeFailure(reason?: string) {
-  return new DockerExit(reason ? 'Docker 操作失败：' + reason : 'Docker 返回失败，请刷新列表核实已执行的步骤及服务器权限');
-}
-async function runWrite(transport: Transport, args: string[], input?: string) {
-  const response = await transport.exec(dockerCommand(args), { input, timeout: writeTimeout, maxOutput: 4 * 1024 * 1024 });
-  if (response.code < 0 || response.code === 255) throw new Error(connectionFailure);
-  if (response.code) throw writeFailure(dockerFailureReason(response.stderr) || dockerFailureReason(response.stdout));
-}
-
-async function runStreamingWrite(transport: Transport, args: string[], job: Job, credential: string) {
-  const channel = await transport.channel(dockerCommand(args));
-  const secrets = new MemoryCredentials({ active: credential });
-  const reasons: (string | undefined)[] = [];
-  let timedOut = false;
-  let inputFailed = false;
-  const append = (message: string) => {
-    if (job.lines.at(-1) === message) return;
-    // 保留任务开头和最近的进度，避免长任务把 IPC 快照撑得过大。
-    if (job.lines.length >= 200) {
-      job.lines.splice(2, 1);
-      job.lineTimes?.splice(2, 1);
-    }
-    appendJobLine(job, message);
-    job.report?.();
-  };
-  const readers = [channel.output, channel.error].map((stream, index) => {
-    const buffer = new LogLineBuffer();
-    let overflow = false;
-    const consume = (chunk: string) => {
-      for (const raw of chunk.split(/[\r\n]+/)) {
-        const line = stripVTControlCharacters(raw).trim();
-        if (!line) continue;
-        reasons[index] = dockerFailureReason(line) || reasons[index];
-        const progress = dockerProgressLine(secrets.redact(line));
-        if (progress) append(progress);
-      }
-    };
-    const onData = (data: Buffer) => {
-      if (overflow) return;
-      try {
-        // 进度可能用回车刷新，逐行缓冲也能保护跨 SSH 分片的凭据。
-        const chunk = data.includes(13) ? Buffer.from(data) : data;
-        if (chunk !== data) {
-          for (let i = 0; i < chunk.length; i++) if (chunk[i] === 13) chunk[i] = 10;
-        }
-        consume(buffer.write(chunk));
-      } catch {
-        overflow = true;
-        append('部分远端输出超过单行限制，任务继续执行');
-      }
-    };
-    stream.on('data', onData);
-    const drained = finished(stream, { writable: false, cleanup: true });
-    return {
-      drained,
-      flush: () => { if (!overflow) consume(buffer.end()); },
-      close: () => stream.off('data', onData),
-    };
-  });
-  const timer = setTimeout(() => { timedOut = true; channel.stop(); }, writeTimeout);
-  const onInputError = () => { inputFailed = true; channel.stop(); };
-  channel.input.on('error', onInputError);
-  try {
-    channel.input.end();
-    const [result, ...drained] = await Promise.allSettled([channel.done, ...readers.map((reader) => reader.drained)]);
-    for (const reader of readers) reader.flush();
-    if (timedOut || inputFailed || result.status === 'rejected' || drained.some((entry) => entry.status === 'rejected') ||
-        result.value < 0 || result.value === 255) throw new Error(connectionFailure);
-    if (result.value) throw writeFailure(reasons[1] || reasons[0]);
-  } finally {
-    clearTimeout(timer);
-    channel.input.off('error', onInputError);
-    for (const reader of readers) reader.close();
-    secrets.clear();
-  }
-}
-
 export class DockerManagement {
   private readonly file: string;
   private readonly registrationBackup: string;
   private recoveringRegistration = false;
-  private readonly jobs: DockerJob[];
-  private active?: Job;
-  private logConnection?: LogConnection;
+  private readonly journal: DockerJobJournal;
+  private active?: DockerRunningJob;
+  private readonly logs: DockerLogReader;
   private inventoryRead?: { id: string; abort: AbortController };
 
-  constructor(dataDir: string, private readonly connect: Connect, private readonly pick: FilePicker, private readonly blocked: () => string | undefined,
-    private readonly logIdentity: (server: Server, supplied: string) => string = () => '', private readonly history?: JobHistory,
-    private readonly onJob?: (job: DockerJob) => void, private readonly connectRead: ReadConnector = connect) {
+  constructor(dataDir: string, private readonly connect: DockerConnector, private readonly pick: FilePicker, private readonly blocked: () => string | undefined,
+    logIdentity: (server: Server, supplied: string) => string = () => '', history?: DockerJobHistory,
+    onJob?: (job: DockerJob) => void, private readonly connectRead: ReadConnector = connect) {
     this.file = path.join(dataDir, 'docker-management', 'compose.json');
     this.registrationBackup = this.file + '.backup';
-    this.jobs = (history?.listDockerJobs() || []).map((job) => {
-      if (job.status !== 'running') return job;
-      const recovered: DockerJob = { ...this.jobSnapshot(job), status: 'unknown', canCancel: false };
-      appendJobLine(recovered, '应用退出前未确认执行结果，请刷新列表并核实远端状态。');
-      try { history?.saveDockerJob(recovered); }
-      catch { appendJobLine(recovered, '本地任务记录暂时无法更新。'); }
-      return recovered;
-    });
-  }
-  private jobSnapshot({ id, server, serverId, refreshTabs, title, target, status, started, finished, lines, lineTimes, canCancel, volumeTransfer }: DockerJob): DockerJob {
-    return { id, server, serverId, refreshTabs, title, target, status, started, finished, lines: [...lines], canCancel,
-      ...(lineTimes && { lineTimes: [...lineTimes] }),
-      ...(volumeTransfer && { volumeTransfer }) };
-  }
-  private redactJob(job: DockerJob, credentials: Record<string, string>) {
-    const record = this.jobSnapshot(job);
-    const mask = new MemoryCredentials(credentials);
-    try {
-      record.server = mask.redact(record.server).slice(0, 256);
-      record.title = mask.redact(record.title).slice(0, 512);
-      if (record.target) record.target = mask.redact(record.target).slice(0, 512);
-      record.lines = record.lines.map((line) => mask.redact(line).slice(0, 4096));
-      return record;
-    } finally {
-      mask.clear();
-    }
-  }
-  private saveJob(job: DockerJob, credentials: Record<string, string>) {
-    if (!this.history) return;
-    try {
-      this.history.saveDockerJob(this.redactJob(job, credentials));
-    } catch {
-      throw new DockerJobRecordError('无法写入本地容器任务记录，请检查数据目录。');
-    }
-  }
-  private emitJob(job: DockerJob, credentials: Record<string, string>) {
-    try { this.onJob?.(this.redactJob(job, credentials)); }
-    catch { /* 关闭窗口期间无法发送事件时，仍完成任务并保存结果。 */ }
+    this.logs = new DockerLogReader(connect, logIdentity);
+    this.journal = new DockerJobJournal(history, onJob);
   }
   cancelInventory(id?: string) {
     const query = this.inventoryRead;
@@ -213,101 +69,12 @@ export class DockerManagement {
     this.inventoryRead = undefined;
     query.abort.abort();
   }
-  closeLogConnection(viewId?: string) {
-    const connection = this.logConnection;
-    if (!connection || (viewId && connection.viewId !== viewId)) return;
-    this.logConnection = undefined;
-    clearTimeout(connection.idle);
-    connection.abort.abort();
-    connection.transport?.close();
-  }
+  closeLogConnection(viewId?: string) { this.logs.closeLogConnection(viewId); }
+  reconcileLogConnection(servers: Server[]) { this.logs.reconcileLogConnection(servers); }
 
-  reconcileLogConnection(servers: Server[]) {
-    const connection = this.logConnection;
-    if (connection && !servers.some((server) => dockerLogServerKey(server) === connection.serverKey)) this.closeLogConnection();
-  }
-
-  private async readLogText(session: Awaited<ReturnType<Connect>>, request: DockerLogRead): Promise<DockerReadResult> {
-    const args = ['container', 'logs', '--timestamps'];
-    // Docker 的 --tail 可能先取容器最新日志，再按时间过滤，导致较早时段漏读。
-    if (request.range) args.push('--since', request.range.from, '--until', request.range.to);
-    else args.push('--tail', String(dockerLogLineLimit));
-    if (request.since) args.push('--since', request.since);
-    // 远端合并 Docker 的两个输出流，保留同一时间戳和无时间戳行的原始顺序。
-    let stdout: string;
-    try {
-      ({ stdout } = await dockerExec(session.transport, [...args, '--', request.id],
-        { message: '无法读取容器日志，请检查容器状态和日志驱动', mergeStderr: true }));
-    } catch (reason) {
-      if (reason instanceof SshOutputLimitError) throw new Error('容器日志超过读取上限，请缩短时间范围后重试。');
-      throw reason;
-    }
-    let limited = false;
-    if (request.range) {
-      let boundary = stdout.endsWith('\n') ? stdout.length - 1 : stdout.length;
-      for (let line = 0; line < dockerLogLineLimit && boundary >= 0; line++) {
-        boundary = boundary > 0 ? stdout.lastIndexOf('\n', boundary - 1) : -1;
-      }
-      limited = boundary >= 0;
-      stdout = stdout.slice(boundary + 1);
-    }
-    const text = session.credential ? stdout.split(session.credential).join('••••••') : stdout;
-    return { kind: 'text', text, ...(limited && { limited }) };
-  }
-
-  private async readLogWithConnection(server: Server, supplied: string, request: DockerLogRead & { viewId: string }, retry = true): Promise<DockerReadResult> {
-    const serverKey = dockerLogServerKey(server);
-    const identity = createHash('sha256').update(JSON.stringify([this.logIdentity(server, supplied), supplied])).digest('hex');
-    let connection = this.logConnection;
-    if (!connection || connection.viewId !== request.viewId || connection.containerId !== request.id || connection.identity !== identity ||
-      connection.serverKey !== serverKey || (connection.established && connection.transport?.isConnected?.() === false)) {
-      this.closeLogConnection();
-      const abort = new AbortController();
-      const next: LogConnection = {
-        serverKey, viewId: request.viewId, containerId: request.id, identity, abort, reads: 0,
-        ready: Promise.resolve().then(async () => {
-          abort.signal.throwIfAborted();
-          const session = await this.connect(server, supplied, abort.signal);
-          if (abort.signal.aborted) {
-            session.transport.close();
-            abort.signal.throwIfAborted();
-          }
-          next.transport = session.transport;
-          await session.transport.connect();
-          abort.signal.throwIfAborted();
-          next.established = true;
-          return session;
-        }),
-      };
-      this.logConnection = connection = next;
-    }
-    clearTimeout(connection.idle);
-    connection.reads++;
-    let ready = false;
-    try {
-      const session = await connection.ready;
-      connection.abort.signal.throwIfAborted();
-      ready = true;
-      const result = await this.readLogText(session, request);
-      connection.abort.signal.throwIfAborted();
-      return result;
-    } catch (error) {
-      if (this.logConnection !== connection) throw error;
-      const interrupted = error instanceof DockerConnectionError || connection.transport?.isConnected?.() === false;
-      if (!ready || interrupted) this.closeLogConnection();
-      if (retry && ready && interrupted) return this.readLogWithConnection(server, supplied, request, false);
-      throw error;
-    } finally {
-      connection.reads--;
-      if (this.logConnection === connection && !connection.reads) {
-        connection.idle = setTimeout(() => { if (this.logConnection === connection) this.closeLogConnection(); }, 30_000);
-        connection.idle.unref();
-      }
-    }
-  }
   busy() { return !!this.active || this.recoveringRegistration; }
   listJobs(): DockerJob[] {
-    return this.jobs.map((job) => this.jobSnapshot(job));
+    return this.journal.list();
   }
   cancel(id: string) {
     if (this.active?.id !== id || !this.active.canCancel) throw new Error('任务已进入远端执行阶段，请等待结果');
@@ -428,7 +195,7 @@ export class DockerManagement {
   async read(db: Database, server: Server, supplied: string, request: DockerRead,
     onInventory?: (snapshot: DockerSnapshot) => void): Promise<DockerReadResult> {
     if (request.kind === 'logs' && request.viewId && server.auth !== 'alias') {
-      return this.readLogWithConnection(server, supplied, { ...request, viewId: request.viewId });
+      return this.logs.readWithConnection(server, supplied, { ...request, viewId: request.viewId });
     }
     if (request.kind === 'list' && request.requestId && onInventory) {
       this.cancelInventory();
@@ -489,7 +256,7 @@ export class DockerManagement {
     const session = await this.connect(server, supplied);
     try {
       // OpenSSH 别名的日志命令本身会完整认证，省去额外的探测连接。
-      if (request.kind === 'logs' && server.auth === 'alias') return await this.readLogText(session, request);
+      if (request.kind === 'logs' && server.auth === 'alias') return await this.logs.readText(session, request);
       await session.transport.connect();
       const t = session.transport;
       if (request.kind === 'storage') {
@@ -513,7 +280,7 @@ export class DockerManagement {
         }
         return { kind: 'text', text: (await dockerExec(t, ['system', 'df'], { timeout })).stdout };
       }
-      if (request.kind === 'logs') return await this.readLogText(session, request);
+      if (request.kind === 'logs') return await this.logs.readText(session, request);
       if (request.kind === 'compose-config' || request.kind === 'compose-file' || request.kind === 'compose-check' || request.kind === 'compose-services') {
         const inventory = await this.inventory(t, db, server, 'read', { tabs: ['compose'] });
         const project = this.project(inventory, request.id);
@@ -539,27 +306,26 @@ export class DockerManagement {
     if (reason) throw new Error(reason);
     const required = dockerConfirmation(command, server.name, dockerTargets(db, server).some((target) => target.production));
     if (required && confirmation !== required) throw new Error('确认内容不匹配');
-    const job: Job = {
+    const job: DockerRunningJob = {
       id: randomUUID(), server: server.name, serverId: server.id, refreshTabs: dockerJobTabs(command), title: titleOf(command), status: 'running',
       started: Date.now(), lines: [], canCancel: true, abort: new AbortController(),
     };
     appendJobLine(job, '准备操作，等待 SSH 连接和资源核对', job.started);
     if ('id' in command && !(command.kind === 'image' && command.action === 'save')) job.target = command.id;
     if (command.kind === 'cleanup') job.target = command.entries.length + ' 项资源';
-    this.saveJob(job, { supplied });
+    this.journal.saveJob(job, { supplied });
     this.active = job;
-    this.jobs.unshift(job);
-    this.jobs.splice(dockerJobLimit);
-    this.emitJob(job, { supplied });
+    this.journal.add(job);
+    this.journal.emitJob(job, { supplied });
     void this.execute(db, server, supplied, command, job);
-    return this.redactJob(job, { supplied });
+    return this.journal.redactJob(job, { supplied });
   }
-  private async execute(db: Database, server: Server, supplied: string, command: DockerWrite, job: Job) {
+  private async execute(db: Database, server: Server, supplied: string, command: DockerWrite, job: DockerRunningJob) {
     let transport: Transport | undefined;
     let secret = supplied;
     let update: ReturnType<typeof setTimeout> | undefined;
-    const publish = () => this.emitJob(job, { supplied, active: secret });
-    if (this.onJob) job.report = () => {
+    const publish = () => this.journal.emitJob(job, { supplied, active: secret });
+    if (this.journal.publishing) job.report = () => {
       if (update) return;
       update = setTimeout(() => { update = undefined; publish(); }, 160);
       update.unref();
@@ -580,7 +346,7 @@ export class DockerManagement {
       job.abort.signal.throwIfAborted();
       job.canCancel = false;
       appendJobLine(job, command.kind === 'compose-rebind' ? '配置核对通过，正在更新本机 Compose 登记' : '资源核对通过，正在执行远端操作');
-      this.saveJob(job, { supplied, active: secret });
+      this.journal.saveJob(job, { supplied, active: secret });
       publish();
       await perform();
       job.status = 'done';
@@ -604,7 +370,7 @@ export class DockerManagement {
         }
       }
       job.finished = Date.now();
-      try { this.saveJob(job, { supplied, active: secret }); }
+      try { this.journal.saveJob(job, { supplied, active: secret }); }
       catch { appendJobLine(job, '当前任务结果未能保存到本地记录。'); }
       finally {
         clearTimeout(update);
@@ -647,7 +413,7 @@ export class DockerManagement {
     // 使用用户确认的标签或无标签镜像 ID，禁止强制删除或连带清理父镜像。
     await runWrite(t, ['image', 'rm', '--no-prune', '--', row.id]);
   }
-  private async prepare(t: Transport, db: Database, server: Server, state: Inventory, command: DockerWrite, job: Job, credential: string): Promise<() => Promise<unknown>> {
+  private async prepare(t: Transport, db: Database, server: Server, state: Inventory, command: DockerWrite, job: DockerRunningJob, credential: string): Promise<() => Promise<unknown>> {
     switch (command.kind) {
       case 'run': {
         const config = command.config;
@@ -850,7 +616,7 @@ export class DockerManagement {
             try {
               await item.perform!();
               appendJobLine(job, redact('已移除 · ' + item.name));
-              this.saveJob(job, { active: credential });
+              this.journal.saveJob(job, { active: credential });
               job.report?.();
             } catch (reason) {
               if (!(reason instanceof DockerJobRecordError)) appendJobLine(job, redact(
@@ -868,87 +634,5 @@ export class DockerManagement {
   private ensureName(state: Inventory, tab: DockerTab, name: string) {
     if (state.snapshot.resources[tab].some((item) => item.name === name))
       throw new Error('已存在同名' + localNames[tab]);
-  }
-}
-
-async function verifyLocalVolume(transport: Transport, name: string, label: string, value: string) {
-  const { stdout } = await dockerExec(transport, ['volume', 'inspect', '--format', '{{json .}}', '--', name],
-    { message: '无法复核数据卷属性' });
-  const spec = z.object({ Name: z.string(), Driver: z.string(), Scope: z.string(),
-    Labels: z.record(z.string(), z.string()).nullable(), Options: z.record(z.string(), z.string()).nullable() })
-    .parse(JSON.parse(stdout));
-  if (spec.Name !== name || spec.Driver !== 'local' || spec.Scope !== 'local' || Object.keys(spec.Options || {}).length ||
-      spec.Labels?.[label] !== value) throw new DockerExit('仅支持普通本地数据卷，或数据卷的归属已变化。');
-}
-
-type TransferFile = { input: string } | { output: string };
-
-async function transfer(transport: Transport, args: string[], file: TransferFile, report?: (progress: DockerVolumeTransfer) => void,
-  verify?: () => Promise<void>) {
-  const output = 'output' in file ? file.output : undefined;
-  const input = 'input' in file ? await open(file.input, 'r').catch(() => { throw new DockerExit('无法打开本机备份文件。'); }) : undefined;
-  try {
-    const info = await input?.stat();
-    if (info && (!info.isFile() || !info.size)) throw new DockerExit('请选择非空的本机备份文件。');
-    const total = info?.size;
-    const sizeChanged = '本机备份文件大小在恢复过程中发生变化，请核实目标卷状态。';
-    const kind = input ? 'restore' : 'backup';
-    let bytes = 0;
-    report?.({ kind, bytes, total });
-    const channel = await transport.channel(dockerCommand(args));
-    channel.error.resume();
-    const abort = new AbortController();
-    const temporary = output ? output + '.' + randomUUID() + '.partial' : undefined;
-    let stalled = false;
-    const timer = setTimeout(() => {
-      stalled = true;
-      abort.abort();
-      channel.stop();
-    }, 10 * 60_000);
-    const meter = new Transform({
-      transform(chunk: Buffer, _encoding, callback) {
-        const next = bytes + chunk.length;
-        if (total !== undefined && next > total) return callback(new Error(sizeChanged));
-        bytes = next;
-        if (report) {
-          // 数据卷按无进展时间判定超时，持续传输时重新计时。
-          timer.refresh();
-          report({ kind, bytes, total });
-        }
-        callback(null, chunk);
-      },
-    });
-    const options = { signal: abort.signal };
-    let transferBytes: Promise<void> | undefined;
-    try {
-      if (temporary) {
-        channel.input.end();
-        transferBytes = pipeline(channel.output, meter, createWriteStream(temporary, { flags: 'wx' }), options);
-      } else {
-        channel.output.resume();
-        transferBytes = pipeline(input!.createReadStream({ autoClose: false }), meter, channel.input, options);
-      }
-      const [code] = await Promise.all([channel.done, transferBytes.then(() => {
-        if (input && bytes !== total) throw new Error(sizeChanged);
-        report?.({ kind, bytes, total, awaitingConfirmation: true });
-      })]);
-      clearTimeout(timer);
-      if (code) throw new Error(input ? '恢复没有完成，请核实数据卷状态。恢复要求目标卷为空。' : '远端导出没有完成。');
-      await verify?.();
-      if (temporary) await rename(temporary, output!);
-    } catch (reason) {
-      if (stalled && report) throw new Error(input
-        ? '连续 10 分钟无传输进展或远端完成响应，恢复已中断，目标卷可能已部分写入。'
-        : '连续 10 分钟无传输进展或远端完成响应，备份已中断。');
-      throw reason;
-    } finally {
-      clearTimeout(timer);
-      abort.abort();
-      channel.stop();
-      await transferBytes?.catch(() => {});
-      if (temporary) await rm(temporary, { force: true });
-    }
-  } finally {
-    await input?.close();
   }
 }

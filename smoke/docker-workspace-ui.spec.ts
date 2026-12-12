@@ -114,9 +114,11 @@ test('容器管理仅保存验证成功的 SSH 密码，重新进入自动连接
     await expect(button('输入 SSH 凭据')).toBeVisible();
     releaseNetwork?.();
     networkGate = undefined;
-    await expect.poll(() => clients.size).toBe(0);
     await expect(button('展开 log-fixture 详情')).toHaveCount(0);
+    // 切换服务器丢弃旧清单，空闲的只读 SSH 会话仍可复用，页面重载时统一释放。
+    expect(clients.size).toBe(1);
     await page.reload();
+    await expect.poll(() => clients.size).toBe(0);
     await enter();
     await expect(page.locator('.docker-server-status')).toBeVisible();
     await expect(button('输入 SSH 凭据')).toHaveCount(0);
@@ -145,7 +147,6 @@ test('容器管理仅保存验证成功的 SSH 密码，重新进入自动连接
     expect(await readFile(registrationFile, 'utf8')).toBe('{}');
     await expect(page.getByRole('alert')).toHaveCount(0);
     await expect(button('创建网络')).toBeEnabled();
-    await expect.poll(() => clients.size).toBe(0);
     const beforeLogs = authenticated;
     await page.getByRole('tab', { name: '容器', exact: true }).click();
     await button('展开 log-fixture 详情').click();

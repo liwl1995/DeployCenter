@@ -5,7 +5,6 @@ import {
   dialog,
   ipcMain,
   Menu,
-  net,
   nativeTheme,
   Notification,
   powerMonitor,
@@ -23,15 +22,11 @@ import { spawnSync } from 'node:child_process';
 import { z } from 'zod';
 import { LogSessions, observeTask } from './observation';
 import { OnlineLogs, onlineSearchSchema } from './online-logs';
-import { exportDockerLoadedLogs } from './log-export';
 import { Storage } from './storage';
-import { AppUpdater } from './app-updater';
-import { createUpdateFetch } from './update-network';
-import { launchInstallerAfterExit } from './update-installer';
+import type { AppUpdater } from './app-updater';
 import { DesktopPreferenceStore, fitWindow, preferencesSchema } from './desktop-preferences';
 import { createTrayPanel } from './tray-panel';
 import { checkForUpdateOnStartup } from './background-updates';
-import type { DesktopPreferences } from '../src/desktop-preferences';
 import { cleanCompletedInstallerBackups, dataPaths, DirectoryLocator } from './data-paths';
 import { StorageCleanup, storageCleanupKinds } from './storage-cleanup';
 import { StorageUsageCache } from './storage-usage-cache';
@@ -51,8 +46,6 @@ import { ServiceOperations } from './service-operations';
 import { SshReadPool, type ReadConnector } from './ssh-read-pool';
 import { dockerLogServerKey } from '../src/docker-management';
 import { DockerManagement } from './docker-management';
-import { dockerReadSchema, dockerWriteSchema } from './docker-command';
-import { dockerRunFieldLabel } from '../src/docker-run-validation';
 import { parseApproval } from './validate';
 import { Controller } from './controller';
 import { detectJdks, inspectJar, checkJdk, serviceInfo } from './files';
@@ -78,6 +71,10 @@ import { shellQuote, safeConfigJson, validDatabase, type Service } from '../src/
 import { isMavenExecutable, mavenInstallationName, mavenInstallations, mavenPathKey } from '../src/maven';
 import type { DesktopEvent } from '../src/platform';
 import type { WorkerMessage } from './contracts';
+import { id, text } from './desktop-ipc';
+import { attachWindowState } from './desktop-window-state';
+import { createDesktopUpdater, registerUpdateHandlers } from './desktop-update-ipc';
+import { registerDockerHandlers } from './desktop-docker-ipc';
 
 app.setName('YOTOO 部署中心');
 const windowsAppId = 'local.deploycenter.desktop';
@@ -344,12 +341,6 @@ const finishedTask = (task: import('../src/model').Task, credentials: Record<str
   });
   notification.show();
 };
-const text = (v: unknown, max = 32760) => z.string().max(max).parse(v);
-const id = (v: unknown) =>
-  z
-    .string()
-    .regex(/^[a-zA-Z0-9_-]{1,150}$/)
-    .parse(v);
 async function boot() {
   await app.whenReady();
   try {
@@ -753,68 +744,9 @@ async function boot() {
       if (notice) emit({ kind: 'show-install-tutorial', id: notice });
     };
     activateWindow = foreground;
-    const applyZoom = () => win?.webContents.setZoomFactor(preferences.preferences.zoom / 100);
-    win.webContents.on('did-finish-load', applyZoom);
-    let saveBoundsTimer: ReturnType<typeof setTimeout> | undefined;
-    const captureBounds = () => {
-      if (!preferences.preferences.rememberWindow || migrating || pendingRestart || smoke || !win || win.isDestroyed() || win.isMinimized()) return;
-      try { preferences.save(preferences.preferences, { ...win.getNormalBounds(), maximized: win.isMaximized() }); }
-      catch (error) { console.warn('写入窗口位置失败', error); }
-    };
-    const mainWindow = win;
-    const defaultBounds = (workArea: Electron.Rectangle) =>
-      fitWindow({ ...mainWindow.getNormalBounds(), ...defaultWindowSize }, workArea);
-    const canResetWindowSize = () => {
-      const current = mainWindow.getBounds();
-      const { workArea, scaleFactor } = screen.getDisplayMatching(current);
-      const target = defaultBounds(workArea);
-      // 非整数 DPI 下，逻辑坐标换算为 Win32 窗口边界再读回时最多会多出两个像素。
-      const tolerance = Number.isInteger(scaleFactor) ? 0 : 2;
-      return mainWindow.isMaximized()
-        || Math.abs(current.width - target.width) > tolerance
-        || Math.abs(current.height - target.height) > tolerance;
-    };
-    let lastCanResetWindowSize = canResetWindowSize();
-    const publishWindowSize = () => {
-      const canReset = canResetWindowSize();
-      if (canReset === lastCanResetWindowSize) return;
-      lastCanResetWindowSize = canReset;
-      emit({ kind: 'window-size', canReset });
-    };
-    const onWindowBoundsChange = () => {
-      publishWindowSize();
-      clearTimeout(saveBoundsTimer);
-      saveBoundsTimer = setTimeout(captureBounds, 300);
-    };
-    mainWindow.on('move', onWindowBoundsChange);
-    mainWindow.on('resize', onWindowBoundsChange);
-    mainWindow.on('maximize', onWindowBoundsChange);
-    mainWindow.on('unmaximize', onWindowBoundsChange);
-    const savePreferences = (value: unknown) => {
-      const previous = preferences.preferences;
-      const changes = preferencesSchema.partial().parse(value);
-      const next: DesktopPreferences = { ...previous, ...changes };
-      if (Object.keys(changes).length === 1 && changes.lastWorkspacePage) {
-        if (next.lastWorkspacePage !== previous.lastWorkspacePage) preferences.save(next);
-        return next;
-      }
-      if (next.launchAtLogin !== previous.launchAtLogin) {
-        if (!installed || testing) throw new Error('开机启动仅在正式 Windows 安装版中可设置');
-        app.setLoginItemSettings({ ...login, openAtLogin: next.launchAtLogin });
-        if (app.getLoginItemSettings(login).openAtLogin !== next.launchAtLogin)
-          throw new Error('Windows 未保存开机启动设置');
-      }
-      try { preferences.save(next); }
-      catch (error) {
-        if (next.launchAtLogin !== previous.launchAtLogin)
-          app.setLoginItemSettings({ ...login, openAtLogin: previous.launchAtLogin });
-        throw error;
-      }
-      if (next.rememberWindow && !previous.rememberWindow) captureBounds();
-      if (next.zoom !== previous.zoom) applyZoom();
-      emit({ kind: 'desktop-preferences', preferences: next });
-      return next;
-    };
+    const { captureBounds, canResetWindowSize, resetWindowSize, savePreferences, cancelBoundsSave } =
+      attachWindowState(win, { preferences, smoke, interrupted: () => migrating || pendingRestart,
+        defaultWindowSize, login, allowLoginSettings: installed && !testing, emit });
     if (windowsChrome && !smoke) {
       try {
         trayPanel = createTrayPanel(icon, () => {
@@ -955,13 +887,7 @@ async function boot() {
     });
     handle('desktop-preferences', () => preferences.preferences);
     handle('can-reset-window-size', canResetWindowSize);
-    handle('reset-window-size', () => {
-      if (!canResetWindowSize()) return;
-      const target = defaultBounds(screen.getDisplayMatching(mainWindow.getBounds()).workArea);
-      if (mainWindow.isMaximized()) mainWindow.unmaximize();
-      mainWindow.setBounds(target);
-      publishWindowSize();
-    });
+    handle('reset-window-size', resetWindowSize);
     handle('startup-painted', async () => {
       if (startupPainted) return;
       startupPainted = true;
@@ -979,19 +905,9 @@ async function boot() {
       if (showOnStartup) await new Promise<void>((resolve) => setTimeout(resolve, 1000));
     });
     handle('save-desktop-preferences', savePreferences);
-    updater = new AppUpdater({
-      currentVersion: app.getVersion(),
-      directory: dataPaths(dataDir).updates,
-      fetch: createUpdateFetch((options) => net.request(options)),
-      cacheProtection: {
-        protect: async (value) => {
-          if (!(await safeStorage.isAsyncEncryptionAvailable()))
-            throw new Error('无法保存下载校验记录');
-          return safeStorage.encryptStringAsync(value);
-        },
-        unprotect: async (value) => (await safeStorage.decryptStringAsync(value)).result,
-      },
-      emit: (update) => emit({ kind: 'update', update }),
+    updater = createDesktopUpdater({
+      dataDir, nativeHelper, runtimeDirectory: runtimePaths.runtime, executable, installerTemp, emit,
+      confirmExit: confirmScheduleExit, resetScheduleExit: () => { confirmedScheduleExit = false; },
       installBlocked: () => {
         if (!installed)
           return '请在 Windows x64 安装版中安装更新';
@@ -1006,41 +922,8 @@ async function boot() {
         if (scheduler?.isDispatching()) return '定时发布正在启动，请稍后再安装更新';
         return undefined;
       },
-      launch: async (file, hash, version) => {
-        if (!(await confirmScheduleExit())) throw new Error('已取消安装更新，继续等待发布计划');
-        try {
-          await launchInstallerAfterExit(
-            file,
-            hash,
-            path.dirname(app.getPath('exe')),
-            dataPaths(dataDir).updateLogs,
-            nativeHelper,
-            runtimePaths.runtime,
-            { version, executable },
-            installerTemp,
-          );
-        } catch (error) {
-          confirmedScheduleExit = false;
-          throw error;
-        }
-        // 助手已持有本进程句柄，只会在正常退出后启动安装器。
-        setImmediate(() => app.quit());
-      },
     });
-    await fsp.mkdir(dataPaths(dataDir).updates, { recursive: true });
-    handle('update-state', () => updater!.restore());
-    handle('open-update-cache', async () => {
-      const location = await updater!.location();
-      if (location.file) shell.showItemInFolder(location.file);
-      else {
-        const error = await shell.openPath(location.directory);
-        if (error) throw new Error(error);
-      }
-    });
-    handle('check-update', () => updater!.check());
-    handle('download-update', () => updater!.download());
-    handle('cancel-update', () => updater!.cancel());
-    handle('install-update', () => updater!.install());
+    await registerUpdateHandlers(handle, updater, dataDir);
     handle('load', async () => ({
       database: storage.database(),
       version: app.getVersion(),
@@ -1422,38 +1305,8 @@ async function boot() {
     });
     win.webContents.on('render-process-gone', closeDockerReads);
     win.once('closed', closeDockerReads);
-    handle('docker-close-log', (value) => dockerManagement.closeLogConnection(z.uuid().parse(value)));
-    handle('docker-cancel-inventory', (value) => dockerManagement.cancelInventory(z.uuid().parse(value)));
-    handle('docker-export-loaded-logs', (name, content) => exportDockerLoadedLogs(name, content, chooseLogExportFile));
-    handle('docker-read', async (serverId, supplied, raw) => {
-      const server = getServer(serverId);
-      const secret = text(supplied, 8192);
-      const credentialUnchanged = storage.credentialSaveGuard(server.id);
-      const request = dockerReadSchema.parse(raw);
-      const result = await dockerManagement.read(storage.database(), server, secret, request, (snapshot) => {
-        if (request.kind === 'list' && request.requestId) emit({ kind: 'docker-inventory', requestId: request.requestId, snapshot });
-      });
-      if (result.kind !== 'list' || !secret || server.auth === 'alias' || server.credentialMode !== 'windows') return result;
-      // 仅在凭据已通过连接验证且服务器身份未变时保存。
-      await storage.saveCredential(server.id, secret, () => {
-        if (migrating || pendingRestart || !credentialUnchanged()) return false;
-        const current = storage.database().servers.find((entry) => entry.id === server.id);
-        return !!current && current.credentialMode === 'windows' && sameServer(server, current);
-      });
-      return { ...result, credentialSaved: true };
-    });
-    handle('docker-start', (serverId, supplied, raw, approval) => {
-      const parsed = dockerWriteSchema.safeParse(raw);
-      if (!parsed.success) {
-        const issue = parsed.error.issues[0];
-        const label = issue.path[0] === 'config' ? dockerRunFieldLabel(issue.path.slice(1)) + '：' : '';
-        throw new Error(label + (issue.path[0] === 'config' || issue.code === 'custom' ? issue.message : 'Docker 操作参数无效，请检查输入。'));
-      }
-      return dockerManagement.start(storage.database(), getServer(serverId), text(supplied, 8192), parsed.data, text(approval, 1000));
-    });
-    handle('docker-jobs', () => dockerManagement.listJobs());
-    handle('docker-restore-compose-registration', () => dockerManagement.restoreComposeRegistration());
-    handle('docker-cancel', (value) => dockerManagement.cancel(text(value, 100)));
+    registerDockerHandlers(handle, { dockerManagement, storage, getServer, emit,
+      chooseLogExportFile, interrupted: () => migrating || pendingRestart });
     handle('image-distributions', () => imageDistributions());
     handle('image-probe-engine', (value) => probeImageEngine(imageEngineSchema.parse(value)));
     handle('image-list', async () => ({ directory: imageJobs.directory, jobs: await imageJobs.list() }));
@@ -2168,7 +2021,7 @@ async function boot() {
       foreground();
     });
     win.once('closed', () => {
-      clearTimeout(saveBoundsTimer);
+      cancelBoundsSave();
       trayPanel?.close();
       trayPanel = undefined;
     });

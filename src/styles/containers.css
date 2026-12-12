@@ -1,0 +1,612 @@
+.image-workspace,
+.image-panel {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.image-content {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding: var(--space-4) var(--space-6);
+}
+.image-content > * {
+  flex-shrink: 0;
+}
+.image-package-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+.image-task-search { width: 190px; max-width: 100%; }
+.image-footer {
+  justify-content: flex-end;
+}
+.image-embedded-task {
+  flex: none;
+  padding: var(--space-2) var(--space-6);
+  border-bottom: 1px solid var(--line);
+}
+.image-build-header h2 {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.image-build-actions {
+  flex: none;
+  white-space: nowrap;
+}
+.docker-workspace,
+.docker-tools:not([hidden]) {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+.docker-tabs {
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+.docker-tabs > [role='tablist'] {
+  min-width: max-content;
+  width: 100%;
+}
+.docker-tabs > [role='tablist'] > button:last-of-type {
+  margin-left: auto;
+}
+.docker-resource-panel {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  container-type: inline-size;
+}
+.docker-resources {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  padding-inline: var(--space-6);
+}
+.docker-server {
+  flex: 1;
+  min-width: 0;
+  gap: var(--space-3);
+  margin-inline-start: var(--space-2);
+}
+.docker-server select {
+  width: 132px;
+  flex: 0 1 132px;
+  min-width: 100px;
+  text-overflow: ellipsis;
+}
+.docker-header { gap: var(--space-2); container-type: inline-size; }
+.docker-header h1 { flex-shrink: 0; }
+.docker-header .docker-server-status {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.docker-server-status > span { text-overflow: ellipsis; overflow: hidden; }
+.docker-jobs-button { position: relative; }
+.docker-jobs-button > i {
+  position: absolute;
+  inset: 2px 2px auto auto;
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-circle);
+  background: var(--warning-text);
+}
+.docker-credential-action { justify-content: center; }
+.docker-toolbar {
+  flex: none;
+  padding-block: var(--space-2) var(--space-1);
+}
+.docker-toolbar .search-box {
+  flex: none;
+  width: 184px;
+}
+.docker-group-option, .docker-updated, .docker-runtime { color: var(--text-3); font-size: var(--fs-caption); }
+.docker-group-option { white-space: nowrap; }
+.docker-refreshing { animation: docker-refresh 900ms linear infinite; }
+@keyframes docker-refresh { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .docker-refreshing { animation: none; } }
+.docker-table-wrap {
+  container-type: inline-size;
+  max-width: 100%;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.docker-table {
+  width: 100%;
+  table-layout: fixed;
+  font-size: var(--fs-body);
+  text-align: left;
+  border-collapse: separate;
+  border-spacing: 0 6px;
+}
+.docker-status-column { width: 86px; }
+.docker-table[data-resource='compose'] .docker-status-column { width: 112px; }
+.docker-meta-column { width: 88px; }
+.docker-value-column { width: 30%; }
+.docker-action-column {
+  width: calc(var(--h-control-sm) + 2 * var(--space-2) + 4px);
+}
+.docker-table[data-resource='containers'] .docker-status-column { width: 122px; }
+.docker-table[data-resource='containers'] .docker-meta-column { width: 135px; }
+.docker-table[data-resource='containers'] .docker-value-column { width: 23%; }
+.docker-table[data-resource='images'] .docker-meta-column { width: 69px; }
+.docker-table[data-resource='images'] .docker-value-column { width: 116px; }
+.docker-table[data-resource='networks'] .docker-status-column,
+.docker-table[data-resource='volumes'] .docker-status-column { width: 64px; }
+.docker-table[data-resource='networks'] .docker-meta-column { width: 30%; }
+.docker-table[data-resource='networks'] .docker-value-column { width: 106px; }
+.docker-table[data-resource='volumes'] .docker-value-column { width: 76px; }
+.docker-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--bg-app);
+  padding: 0 var(--space-2);
+  color: var(--text-3);
+  font-weight: 400;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.docker-table thead th:last-child {
+  text-align: right;
+}
+.docker-record > td {
+  border-block: 1px solid var(--line);
+  height: 48px;
+  padding: var(--space-1) var(--space-2);
+  white-space: nowrap;
+}
+.docker-record { cursor: pointer; }
+.docker-group-heading th { font-weight: 400; text-align: start; }
+.docker-runtime { display: block; }
+.docker-record:hover > td,
+.docker-record[data-expanded='true'] > td {
+  background: var(--bg-subtle);
+}
+.docker-record > td:first-child {
+  border-left: 1px solid var(--line);
+  border-top-left-radius: var(--radius-panel);
+  border-bottom-left-radius: var(--radius-panel);
+}
+.docker-record > td:last-child {
+  border-right: 1px solid var(--line);
+  border-top-right-radius: var(--radius-panel);
+  border-bottom-right-radius: var(--radius-panel);
+}
+.docker-record[data-expanded='true'] > td { border-color: rgb(var(--focus-rgb)); }
+.docker-identity {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  text-align: left;
+  color: var(--text-1);
+  background: transparent;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+.docker-identity .record-icon {
+  flex: none;
+  width: 28px;
+  height: 28px;
+}
+.docker-identity-text {
+  min-width: 0;
+}
+.docker-identity-line { display: flex; align-items: center; gap: var(--space-2); }
+.docker-identity-text > small,
+.docker-identity-line > strong,
+.docker-cell-text {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.docker-identity-text small {
+  color: var(--text-3);
+}
+.docker-identity-text .docker-ownership {
+  flex: none;
+  white-space: nowrap;
+  padding-inline: var(--space-1);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  color: var(--text-2);
+}
+.docker-actions {
+  justify-content: flex-end;
+  gap: var(--space-1);
+}
+.docker-state {
+  display: inline-flex;
+  max-width: 100%;
+  align-items: center;
+  gap: var(--space-1);
+  white-space: nowrap;
+  color: var(--text-2);
+  font-size: var(--fs-caption);
+}
+.docker-state > i {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-circle);
+  background: currentColor;
+}
+.docker-state-good { color: var(--success-text); }
+.docker-state-warn { color: var(--warning-text); }
+.docker-state-bad { color: var(--danger-text); }
+.docker-state-count { flex: none; font-variant-numeric: tabular-nums; }
+.docker-detail-facts,
+.docker-confirm-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(135px, 1fr));
+  gap: var(--space-2) var(--space-3);
+  margin: 0;
+}
+.docker-detail-facts > div,
+.docker-confirm-facts > div {
+  min-width: 0;
+  padding: var(--space-1) 0;
+}
+.docker-confirm-facts > div {
+  border-bottom: 1px solid var(--line);
+}
+.docker-detail-facts dt,
+.docker-confirm-facts dt { color: var(--text-3); }
+.docker-detail-facts dd,
+.docker-confirm-facts dd { margin: 0; overflow-wrap: anywhere; }
+.docker-detail-id { display: inline-flex; align-items: center; gap: var(--space-1); max-width: 100%; }
+.docker-detail-id > code { min-width: 0; color: var(--text-1); overflow-wrap: anywhere; }
+.docker-detail-id > button {
+  flex: none;
+  min-height: 24px;
+  padding-inline: var(--space-1);
+  color: var(--text-3);
+  font-weight: 600;
+}
+.docker-detail-group,
+.docker-detail-footer {
+  margin-top: var(--space-2);
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--line);
+}
+.docker-detail-group h3 {
+  margin: 0 0 var(--space-1);
+  font-size: var(--fs-body);
+  font-weight: 600;
+}
+.docker-detail-tags,
+.docker-mount-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.docker-detail-tags,
+.docker-port-summary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+.docker-detail-tags { flex-wrap: wrap; }
+.docker-detail-tags > li { min-width: 0; max-width: 100%; }
+.docker-detail-tag {
+  display: inline-block;
+  max-width: 100%;
+  padding: 0 var(--space-1);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--bg-app);
+  overflow-wrap: anywhere;
+}
+.docker-port-summary .docker-detail-tag {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.docker-port-count { flex: none; color: var(--text-3); font-size: var(--fs-caption); }
+.docker-mount-list > li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) max-content;
+  gap: var(--space-2);
+  padding-block: var(--space-1);
+  border-bottom: 1px solid var(--line);
+}
+.docker-mount-list > li:last-child { border-bottom: 0; }
+.docker-mount-list span { display: block; color: var(--text-3); font-size: var(--fs-caption); }
+.docker-mount-list code { display: block; overflow-wrap: anywhere; }
+.docker-mount-mode { text-align: right; }
+.docker-container-logs .log-viewer { width: 100%; }
+.docker-container-logs .log-toolbar .check-row { white-space: nowrap; }
+@container (max-width: 560px) {
+  .docker-server-compose { display: none; }
+  .docker-table[data-resource] .docker-status-column { width: 76px; }
+  .docker-table[data-resource] .docker-meta-column { width: 82px; }
+  .docker-table[data-resource] .docker-value-column { width: 18%; }
+  .docker-table[data-resource='compose'] .docker-status-column { width: 106px; }
+  .docker-table[data-resource='images'] .docker-meta-column { width: 62px; }
+  .docker-table[data-resource='networks'] .docker-status-column,
+  .docker-table[data-resource='volumes'] .docker-status-column { width: 64px; }
+  .docker-table[data-resource='networks'] .docker-meta-column { width: clamp(98px, 35cqi, 132px); }
+  .docker-table[data-resource='volumes'] .docker-meta-column { width: 70px; }
+}
+@container (max-width: 480px) {
+  /* 窄内容区给名称与操作留空间，其余信息可在抽屉查看。 */
+  .docker-table[data-resource] .docker-value-column { width: 0; }
+  .docker-table th:nth-child(4),
+  .docker-record > td:nth-child(4) { visibility: hidden; padding-inline: 0; }
+  .docker-updated { display: none; }
+  .docker-resource-panel > .docker-drawer { width: min(360px, calc(100% - 48px)); }
+}
+@container (max-width: 360px) {
+  .docker-server-status > span { display: none; }
+  .docker-table[data-resource='containers'] .docker-meta-column { width: 62px; }
+}
+@container (max-width: 300px) {
+  .docker-header > div:first-child > span { display: none; }
+  .docker-header h1 { flex-shrink: 1; }
+  .docker-header > div:first-child > div { min-width: 104px; }
+  .docker-header .docker-server { margin-inline-start: 0; }
+  .docker-header .docker-server-status { display: none; }
+}
+.docker-drawer {
+  position: absolute;
+  inset: 0 0 0 auto;
+  z-index: 3;
+  width: min(360px, calc(100% - 88px));
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-subtle);
+  border-left: 1px solid var(--line);
+  box-shadow: -8px 0 24px rgb(0 0 0 / 15%);
+}
+.docker-drawer > :is(header, footer, .docker-drawer-body) { padding: var(--space-3) var(--space-4); }
+.docker-drawer > header, .docker-drawer > footer { flex: none; }
+.docker-drawer > header { align-items: flex-start; }
+.docker-drawer > footer { border-top: 1px solid var(--line); }
+.docker-drawer-actions { flex-wrap: nowrap; overflow-x: auto; gap: var(--space-1); }
+.docker-drawer-actions > * { flex: none; }
+.docker-drawer-actions button { white-space: nowrap; }
+[data-docker-lifecycle='start'] { --docker-action-color: var(--docker-start-bg); }
+[data-docker-lifecycle='stop'] { --docker-action-color: var(--action-stop-bg); }
+[data-docker-lifecycle='restart'] { --docker-action-color: var(--docker-restart-bg); }
+.button[data-docker-lifecycle]:not(.stop-action) {
+  color: var(--docker-action-fg);
+  background: var(--docker-action-color);
+  border-color: transparent;
+}
+.button[data-docker-lifecycle]:not(.stop-action):hover:not(:disabled) {
+  background: color-mix(in srgb, var(--docker-action-color) 92%, var(--docker-action-fg));
+}
+.button[data-docker-lifecycle]:disabled {
+  opacity: 1;
+  background: color-mix(in srgb, var(--docker-action-color) 42%, var(--text-3));
+  border-color: transparent;
+}
+.docker-drawer-heading { min-width: 0; }
+.docker-drawer-heading h2, .docker-drawer-heading p { overflow-wrap: anywhere; margin: 0; }
+.docker-drawer-body { flex: 1; min-height: 0; overflow: auto; }
+.docker-drawer .docker-detail-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.docker-drawer .docker-mount-list > li { grid-template-columns: minmax(0, 1fr) max-content; gap: var(--space-1) var(--space-2); }
+.docker-drawer .docker-mount-list > li > div:not(.docker-mount-mode) { grid-column: 1; }
+.docker-drawer .docker-mount-mode { grid-area: 1 / 2 / span 2 / 3; }
+.docker-tools .image-tool-tabs { margin-top: var(--space-2); }
+.image-build-context {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-2) var(--space-3);
+}
+.image-build-context > .field:first-child { width: min(176px, 100%); }
+.image-build-distro { width: min(152px, 100%); }
+.image-build-distro[data-inactive='true'],
+.image-build-wsl-error[data-inactive='true'] { visibility: hidden; }
+.docker-member-good { color: var(--success-text); }
+.docker-member-warn { color: var(--warning-text); }
+.docker-storage-summary { width: 100%; border-collapse: collapse; text-align: start; }
+.docker-storage-summary :is(th, td) { padding: var(--space-1) var(--space-2); border-bottom: 1px solid var(--line); text-align: start; }
+.docker-count { padding-top: var(--space-1); }
+.docker-modal-stack,
+.docker-run-form {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+}
+.docker-form-group,
+.docker-cleanup-group {
+  padding-block: var(--space-3);
+  border-top: 1px solid var(--line);
+}
+.docker-form-group > summary { cursor: pointer; }
+.docker-form-group > .form-grid { margin-top: var(--space-3); }
+.docker-env-group {
+  min-width: 0;
+  margin: 0;
+  padding-inline: 0;
+  border-inline: 0;
+  border-bottom: 0;
+}
+.docker-form-row {
+  display: grid;
+  align-items: end;
+  grid-template-columns: repeat(4, minmax(0, 1fr)) auto;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+.docker-form-row-short { grid-template-columns: repeat(2, minmax(0, 1fr)) auto; }
+.docker-env-value { display: flex; align-items: center; gap: var(--space-1); }
+.docker-env-value input { flex: 1; min-width: 0; }
+.docker-env-value button { flex: none; }
+.docker-run-form .field-error { color: var(--danger-text); }
+.docker-run-form [aria-invalid='true'] { border-color: var(--danger-text); }
+.docker-yaml,
+.docker-command-output { font-family: var(--mono); }
+.docker-command-output {
+  margin: 0;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: var(--space-3);
+  background: var(--bg-subtle);
+  border-radius: var(--radius-control);
+}
+.modal-content:has(> .docker-task-log-detail) { display: flex; flex-direction: column; }
+.docker-task-log-detail {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.docker-task-log-detail > .note { margin: 0; }
+.docker-log-body { display: flex; flex: 1; min-width: 0; min-height: 96px; }
+.docker-log-body > .log-viewer {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.docker-log-body .log-viewport { flex: 1; height: auto; }
+.docker-task-row { padding-block: var(--space-2); border-bottom: 1px solid var(--line); }
+.docker-task-summary { min-width: 0; overflow-wrap: anywhere; }
+.docker-task-summary > p { margin: 0; }
+.docker-job-filters { position: sticky; top: -4px; z-index: 2; padding-block: 4px; background: var(--bg-card); }
+.docker-job-filters label { white-space: nowrap; }
+.docker-job-filters select { max-width: 200px; text-overflow: ellipsis; }
+.docker-job-filters input[type='search'] { width: 190px; max-width: 100%; }
+.docker-volume-transfer { display: grid; gap: var(--space-1); font-size: var(--fs-caption); }
+.docker-volume-transfer progress { width: 100%; accent-color: var(--action-bg); }
+.docker-cleanup-group label { padding-top: var(--space-2); overflow-wrap: anywhere; }
+.docker-compose-diff {
+  display: grid;
+  min-width: 0;
+  gap: var(--space-2);
+}
+.docker-compose-diff > :is(h3, p) { margin: 0; }
+.docker-diff-lines {
+  list-style: none;
+  margin: 0;
+  padding: var(--space-1) 0;
+  max-height: min(38vh, 280px);
+  overflow: auto;
+  background: var(--bg-subtle);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+}
+.docker-diff-lines li {
+  display: grid;
+  grid-template-columns: 8ch minmax(0, 1fr);
+  padding-inline: var(--space-2);
+  font-family: var(--mono);
+}
+.docker-diff-lines li[data-kind='removed'] { color: var(--danger-text); }
+.docker-diff-lines li[data-kind='added'] { color: var(--success-text); }
+.docker-diff-lines code { white-space: pre-wrap; overflow-wrap: anywhere; }
+.docker-compose-files { display: grid; gap: var(--space-1); }
+.docker-compose-files button { justify-content: flex-start; white-space: normal; overflow-wrap: anywhere; text-align: start; height: auto; }
+.docker-compose-files button[aria-pressed='true'] { border-color: rgb(var(--focus-rgb)); }
+.docker-compose-preview { max-height: min(36vh, 260px); }
+@media (max-width: 960px) {
+  .docker-resources, .image-embedded-task { padding-inline: var(--space-4); }
+}
+@media (max-width: 660px) {
+  .docker-form-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+.image-list-error {
+  margin: var(--space-2) var(--space-6) 0;
+}
+.image-artifact {
+  padding-block: var(--space-2);
+  border-block: 1px solid var(--line);
+}
+.image-state-col { width: 86px; }
+.image-reference-col { width: 30%; }
+.image-time-col { width: 56px; }
+.image-elapsed-col { width: 110px; }
+.image-action-col { width: 108px; }
+.image-package-table time,
+.image-elapsed {
+  font-size: var(--fs-caption);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+@media (max-width: 740px) {
+  .image-state-col { width: 76px; }
+  .image-reference-col { width: 24%; }
+  .image-time-col { width: 48px; }
+  .image-elapsed-col { width: 96px; }
+}
+.task-page.image-task {
+  padding-top: var(--space-3);
+}
+.image-build-history {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-height: 0;
+  min-width: 0;
+}
+.image-build-history .image-logs { min-height: 112px; }
+.image-build-task .task-result-summary { overflow-wrap: anywhere; }
+.image-result {
+  flex: none;
+  border-top: 1px solid var(--line);
+  white-space: nowrap;
+}
+.image-facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--space-2) var(--space-3);
+  align-items: baseline;
+}
+.image-facts dt {
+  color: var(--text-3);
+}
+.image-facts dd {
+  margin: 0;
+}
+.image-workspace :is(.note, .warning, .path),
+.image-import-task :is(.note, .warning, .path),
+.image-facts .path {
+  overflow-wrap: anywhere;
+}
+.image-workspace .warning {
+  white-space: pre-wrap;
+}
+.warning.image-failure {
+  color: var(--danger-text);
+  background: var(--danger-soft);
+}
+.image-import-task {
+  display: grid;
+  gap: var(--space-2);
+}
+.image-import-task .task-stages {
+  grid-auto-flow: row;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.image-import-task .image-logs {
+  height: clamp(180px, 35vh, 360px);
+}

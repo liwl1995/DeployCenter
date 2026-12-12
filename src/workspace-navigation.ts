@@ -1,4 +1,5 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import type { History, Task } from './model';
 import type { WorkspacePage } from './workspace-model';
 
 type View = { page: WorkspacePage; returnPage: WorkspacePage; taskSource?: WorkspacePage };
@@ -6,6 +7,8 @@ type View = { page: WorkspacePage; returnPage: WorkspacePage; taskSource?: Works
 /** 任务是从工作区打开的详情。切换任务时保留原来的返回位置。 */
 export function useWorkspaceNavigation(initialPage: WorkspacePage = 'deploy') {
   const [view, setView] = useState<View>({ page: initialPage, returnPage: 'deploy' });
+  const [historySnapshot, setHistorySnapshot] = useState<History>();
+  const [viewedTask, setViewedTask] = useState<Task>();
   const current = useRef(view);
   const mainRef = useRef<HTMLElement>(null);
   const serviceScrollRef = useRef<HTMLDivElement>(null);
@@ -29,7 +32,11 @@ export function useWorkspaceNavigation(initialPage: WorkspacePage = 'deploy') {
     setView(current.current);
   }, []);
 
-  const openTask = useCallback((source?: WorkspacePage) => navigate('task', source), [navigate]);
+  const openTask = useCallback((source?: WorkspacePage, detail?: { history: History } | { task: Task }) => {
+    setHistorySnapshot(detail && 'history' in detail ? detail.history : undefined);
+    setViewedTask(detail && 'task' in detail ? detail.task : undefined);
+    navigate('task', source);
+  }, [navigate]);
   const returnFromTask = () => navigate(current.current.returnPage);
 
   useLayoutEffect(() => {
@@ -38,5 +45,6 @@ export function useWorkspaceNavigation(initialPage: WorkspacePage = 'deploy') {
     if (serviceScrollRef.current) serviceScrollRef.current.scrollTop = saved?.service ?? 0;
   }, [view.page]);
 
-  return { ...view, navigate, openTask, returnFromTask, mainRef, serviceScrollRef };
+  return { ...view, navigate, openTask, returnFromTask, mainRef, serviceScrollRef,
+    historySnapshot, setHistorySnapshot, viewedTask, setViewedTask };
 }

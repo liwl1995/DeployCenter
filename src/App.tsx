@@ -1,7 +1,7 @@
-import { TargetObservationOverride } from './TargetObservationOverride';
-import { DeploymentTargetRow } from './DeploymentTargetRow';
 import { DeployFailurePolicy } from './DeployFailurePolicy';
-import { ArtifactInfo, niceSize } from './ArtifactInfo';
+import { DeploymentArtifactPanel } from './DeploymentArtifactPanel';
+import { DeploymentTargetList } from './DeploymentTargetList';
+import { HistorySnapshotWorkspace } from './HistorySnapshotWorkspace';
 import { Confirm } from './Confirm';
 import { HistoryDetail } from './HistoryDetail';
 import { WorkspaceSearch, type SearchDestination } from './WorkspaceSearch';
@@ -12,15 +12,11 @@ import type { ReleaseSchedule, ReleaseScheduleView } from './schedules';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Rocket,
-  Box,
   ChevronDown,
   Plus,
   ArrowLeft,
-  RotateCcw,
-  GitBranch,
   Pencil,
   Loader2,
-  FolderOpen,
   ScrollText,
 } from 'lucide-react';
 import {
@@ -28,7 +24,6 @@ import {
   validDatabase,
   safeConfigJson,
   artifactFor,
-  localJar,
   serverAddress,
   statusLabel,
   fmtTime,
@@ -50,7 +45,7 @@ import { copyText } from './clipboard';
 import { createTask, startTask, tick, cancelTask, requestFailure } from './engine';
 import { recordTask, pruneHistory, canRollback as rollbackAllowed, historyLogs } from './records';
 import { CredentialSession } from './credentials';
-import { Badge, Card, Field, Modal, Demo, PathInput, download, hasOpenModal } from './ui';
+import { Badge, Card, Field, Modal, PathInput, download, hasOpenModal } from './ui';
 import { ServiceForm, ServerForm, TargetForm } from './forms';
 import { DraftModal } from './UnsavedChanges';
 import { IconPicker } from './IconPicker';
@@ -71,7 +66,7 @@ import {
   cloneTarget,
   deletionReason,
 } from './presentation';
-import { deploymentBlockReason, HashValue, PrecheckPanel, VersionFacts } from './DeployDetails';
+import { deploymentBlockReason, PrecheckPanel, VersionFacts } from './DeployDetails';
 import type { LocalPrecheck } from './features';
 import { RemoteBackups, BackupAudit } from './RemoteBackups';
 import { WorkbenchReviewPanel } from './WorkbenchReview';
@@ -79,6 +74,7 @@ import { PresetShelf, EmptyServiceWorkspace } from './WorkspaceHome';
 import { preparePreset, workspacePages, type WorkspacePage } from './workspace-model';
 import { releaseHistoryView, TaskHistory, type HistoryViewState } from './TaskHistory';
 import { useWorkspaceNavigation } from './workspace-navigation';
+import { CurrentTaskSidebarItem, WorkspaceSidebarItems } from './WorkspaceSidebarItems';
 import { ServerCredentials } from './ServerCredentials';
 import { MoreMenu, DeleteEntity } from './EntityActions';
 import { BuildEnvironment, useBuildEnvironmentChecks } from './BuildEnvironment';
@@ -88,7 +84,7 @@ import { TargetsWorkspace } from './TargetsWorkspace';
 import { ServicesWorkspace } from './ServicesWorkspace';
 import { DateRangeFilter } from './DateRangeFilter';
 import { withinDateRange, type DateRange } from './date-range';
-import { taskProgress, readExpandedTargets, saveExpandedTargets } from './layout-state';
+import { readExpandedTargets, saveExpandedTargets } from './layout-state';
 import { Disclosure, type EntityLocation } from './WorkspaceLayout';
 import { DiagnosticPanel } from './TaskExtras';
 import { TaskView } from './TaskView';
@@ -99,8 +95,6 @@ import { settingsIcons, workspaceIcons } from './design/shell/workspace-icons';
 import { sidebarServices } from './sidebar-services';
 import { Button } from './design/ui/button';
 import { PageTabs } from './design/ui/page-tabs';
-import { BuildArtifactChoice } from './BuildArtifactChoice';
-import { SegmentedControl } from './design/ui/segmented-control';
 import { newService, newTargetTemplate, emptyDatabase, prototype } from './defaults';
 import {
   desktop,
@@ -135,9 +129,6 @@ type Dialog =
   | { kind: 'delete'; entity: 'service' | 'target' | 'server' | 'jdk'; id: string }
   | { kind: 'jdk' }
   | null;
-const globalPages = ['targets', 'servers', 'tools', 'history', 'schedules', 'release-manifest', 'images'] as const;
-const CurrentTaskIcon = workspaceIcons.task;
-const HistoryIcon = workspaceIcons.history;
 const uid = () => Math.random().toString(36).slice(2, 10);
 const isActive = (t: Task | null) => !!t && ['running', 'cancelling'].includes(t.status);
 const failedStatuses = ['failed', 'rolledback'];
@@ -157,17 +148,8 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
   const [failureOverride, setFailureOverride] = useState<
     Database['settings']['failurePolicy'] | null
   >(null);
-  const { page, returnPage: taskReturnPage, taskSource, navigate: setPage, openTask: navigateToTask, returnFromTask, mainRef, serviceScrollRef } = useWorkspaceNavigation(initialPage);
-  const [historySnapshot, setHistorySnapshot] = useState<History>();
-  const [viewedTask, setViewedTask] = useState<Task>();
-  const openTask = (
-    source?: Parameters<typeof navigateToTask>[0],
-    detail?: { history: History } | { task: Task },
-  ) => {
-    setHistorySnapshot(detail && 'history' in detail ? detail.history : undefined);
-    setViewedTask(detail && 'task' in detail ? detail.task : undefined);
-    navigateToTask(source);
-  };
+  const { page, returnPage: taskReturnPage, taskSource, navigate: setPage, openTask, returnFromTask,
+    mainRef, serviceScrollRef, historySnapshot, setHistorySnapshot, viewedTask, setViewedTask } = useWorkspaceNavigation(initialPage);
   const [buildEnvironmentOpened, setBuildEnvironmentOpened] = useState(page === 'tools');
   useEffect(() => {
     if (page === 'tools') setBuildEnvironmentOpened(true);
@@ -1472,26 +1454,13 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
         }}
         onSearch={() => setDialog({ kind: 'search' })}
         settingsNavigation={<div id="settings-directory" className="settings-directory" />}
-        task={taskRunning && currentTask && <button className="sidebar-link sidebar-task"
-          aria-current={page === 'task' && !historySnapshot && task?.id === currentTask.id ? 'page' : undefined}
-          onClick={() => {
-            setInspected(-1);
-            openTask();
-          }} aria-label="当前任务">
-          <CurrentTaskIcon size={16} aria-hidden="true" /><span>当前任务</span><small>{taskProgress(currentTask)}%</small>
-        </button>}
-        global={globalPages.filter(isWorkspacePageVisible).map((id) => {
-          const name = workspacePages.find((entry) => entry.page === id)?.name;
-          const Icon = workspaceIcons[id];
-          return (
-            <button className="sidebar-link" key={id} aria-label={name} aria-current={page === id ? 'page' : undefined} onClick={() => {
-              if (id === 'images' && page !== id) setDockerServer('');
-              setPage(id);
-            }} title={name}>
-              <Icon size={17} strokeWidth={1.6} aria-hidden="true" /><span>{name}</span>
-            </button>
-          );
-        })}
+        task={taskRunning && currentTask && <CurrentTaskSidebarItem task={currentTask}
+          current={page === 'task' && !historySnapshot && task?.id === currentTask.id}
+          onOpen={() => { setInspected(-1); openTask(); }} />}
+        global={<WorkspaceSidebarItems page={page} isVisible={isWorkspacePageVisible} onNavigate={(id) => {
+          if (id === 'images' && page !== id) setDockerServer('');
+          setPage(id);
+        }} />}
       />
       <div className="workspace" id="content-area">
         {page !== 'task' && page !== 'images' && (
@@ -1655,156 +1624,23 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
                     }} />
                 ) : <>
                   <div ref={serviceScrollRef} className="service-workspace-scroll">
-                    <BuildArtifactChoice name={build === 'existing' ? artifact.name || service.jarName : service.jarName}
-                      summary={build === 'existing'
-                        ? artifact.exists ? niceSize(artifact.size) + ' · ' + fmtTime(artifact.modified) : '尚无可用 JAR'
-                        : '部署前构建一次，所有目标共用同一份产物'}
-                      mode={build} onMode={setBuild} onPick={() => void pickJar()} />
-                    <details className="build-details">
-                      <summary>构建与产物详情</summary>
-                      {build === 'rebuild' ? (
-                        <>
-                          <p className="code">
-                            {service.tool === 'auto' ? 'Wrapper 优先，备选 ' : ''}
-                            {service.tool === 'wrapper' ? '.\\mvnw.cmd' : service.mavenPath || 'mvn.cmd'}{' '}
-                            {service.args}
-                            {service.profiles ? ' -P' + service.profiles : ''}
-                          </p>
-                          <div className="metadata">
-                            <span>工作目录：{service.workDir || '.'}</span>
-                            <span>JDK 仅作用于构建进程</span>
-                          </div>
-                          <p className="path">产物：{localJar(service)}</p>
-                        </>
-                      ) : (
-                        <>
-                          <ArtifactInfo value={artifact} service={displayService} />
-                          <p className="note">
-                            {fixture
-                              ? '测试夹具只提供文件名、大小和修改时间。'
-                              : '已读取本地文件信息；选择文件或确认部署前会检查 JAR 完整性。'}
-                          </p>
-                          <div className="row wrap">
-                            {fixture && (
-                              <Button variant="neutral" size="compact" onClick={() => void pickJar()}>
-                                <FolderOpen size={16} />
-                                选择本地 JAR
-                              </Button>
-                            )}
-                            {fixture && db.settings.demoMode && (
-                              <Demo>
-                                {' '}
-                                <Button
-                                  variant="link" size="compact"
-                                  onClick={() => setArtifact(artifactFor(service))}
-                                >
-                                  使用示例产物
-                                </Button>
-                                <Button
-                                  variant="link" size="compact"
-                                  onClick={() =>
-                                    setArtifact((old) => ({
-                                      ...old,
-                                      modified: '2026-11-01T08:00:00+08:00',
-                                    }))
-                                  }
-                                >
-                                  查看旧产物提醒
-                                </Button>
-                              </Demo>
-                            )}
-                          </div>
-                        </>
-                      )}
-                      <p className="branch build-git-info">
-                        <span className="build-git-branch">
-                          <GitBranch size={14} aria-hidden="true" />
-                          {displayService.git.branch}
-                        </span>
-                        <HashValue
-                          label="Git 提交"
-                          value={displayService.git.commit}
-                          onCopy={(value) => void copy(value)}
-                        />
-                        {displayService.git.dirty && <Badge kind="warn">有未提交修改</Badge>}
-                        <span className="muted">
-                          {desktop
-                            ? localInfoBusy
-                              ? '正在读取本地信息…'
-                              : localInfo?.serviceId === serviceId
-                                ? /^[a-f0-9]{7,64}$/i.test(displayService.git.commit)
-                                  ? '提交时间：' + fmtTime(displayService.git.time)
-                                  : '未找到 Git 仓库或本机 Git 不可用'
-                                : '等待读取本地信息'
-                            : 'Git 示例信息'}
-                        </span>
-                      </p>
-                      {desktop && (
-                        <>
-                          {localInfo?.serviceId === serviceId && localInfo.artifactError && (
-                            <p className="warning" role="status">
-                              {localInfo.artifactError}
-                            </p>
-                          )}
-                          {localInfoError && (
-                            <p className="warning" role="alert">
-                              {localInfoError}
-                            </p>
-                          )}
-                          <div className="row wrap local-info-actions">
-                            <Button
-                              variant="neutral" size="compact"
-                              disabled={localInfoBusy}
-                              onClick={() => setInfoRefresh((n) => n + 1)}
-                            >
-                              <RotateCcw size={15} />
-                              刷新 JAR / Git 信息
-                            </Button>
-                            {jarSelection && (
-                              <Button variant="link" size="compact" onClick={() => setJarSelection(undefined)}>
-                                使用配置的产物路径
-                              </Button>
-                            )}
-                          </div>
-                        </>
-                      )}
-                    </details>
+                    <DeploymentArtifactPanel service={service} displayService={displayService} artifact={artifact}
+                      setArtifact={setArtifact} build={build} setBuild={setBuild} desktop={!!desktop} fixture={fixture}
+                      demoMode={db.settings.demoMode} localInfo={localInfo?.serviceId === serviceId ? localInfo : undefined}
+                      localInfoBusy={localInfoBusy} localInfoError={localInfoError} jarSelection={jarSelection}
+                      pickJar={pickJar} copy={copy} onRefresh={() => setInfoRefresh((n) => n + 1)}
+                      onUseConfiguredJar={() => setJarSelection(undefined)} />
 
-                    <div className="target-toolbar">
-                      <SegmentedControl aria-label="环境筛选" size="sm" value={targetEnvironment} onValueChange={setTargetEnvironment}
-                        items={[{ value: 'all', label: '全部目标' }, { value: 'test', label: '非正式' }, { value: 'production', label: '正式' }]} />
-                      {chosen.some((target) => !visibleTargets.includes(target)) && (
-                        <span className="muted">有已选目标被当前筛选隐藏</span>
-                      )}
-                      <span className="grow" />
-                      {!!expanded.length && <Button size="compact" variant="quiet" onClick={() => setExpanded([])}>全部收起</Button>}
-                    </div>
-                    <div className="deployment-targets">
-                      {visibleTargets.map((t) => {
-                        const s = db.servers.find((server) => server.id === t.serverId);
-                        const b = effective(t);
-                        const open = expanded.includes(t.id);
-                        const toggleDetails = () => setExpanded((old) => open ? old.filter((id) => id !== t.id) : [...old, t.id]);
-                        return <DeploymentTargetRow key={t.id} target={t} server={s}
-                          checked={selected.includes(t.id)} onChecked={() => toggleTarget(t)} open={open} onOpen={toggleDetails}
-                          backup={b} onBackup={(value) => changeBackup(t.id, value)} overridden={!!overrides[t.id]}
-                          onRestore={() => setOverrides((old) => { const next = { ...old }; delete next[t.id]; return next; })}
-                          onCopy={(value) => void copy(value)} onEdit={() => setDialog({ kind: 'target', value: t })}
-                          onLogs={desktop ? () => openOperations(t, true) : undefined}>
-                          {desktop && <TargetObservationOverride target={t} override={observationOverrides[t.id]}
-                            onChange={(value) => setObservationOverrides((old) => {
-                              const next = { ...old };
-                              if (value) next[t.id] = value;
-                              else delete next[t.id];
-                              return next;
-                            })} />}
-                        </DeploymentTargetRow>;
-                      })}
-                      {!targets.length && <div className="empty service-empty"><Box size={25} strokeWidth={1.4} /><strong>还没有部署目标</strong>
-                        {!db.servers.length && <span>先添加服务器，再创建部署目标。</span>}
-                        <Button variant="neutral" onClick={() => db.servers.length ? setDialog({kind:'target',value:newTarget()}) : setPage('servers')}>{db.servers.length ? '添加部署目标' : '去添加服务器'}</Button></div>}
-                      {!!targets.length && !visibleTargets.length && <p className="empty">没有匹配的部署目标。</p>}
-                    </div>
+                    <DeploymentTargetList servers={db.servers} targets={targets} visibleTargets={visibleTargets}
+                      chosen={chosen} selected={selected} expanded={expanded} setExpanded={setExpanded}
+                      targetEnvironment={targetEnvironment} setTargetEnvironment={setTargetEnvironment}
+                      effective={effective} overrides={overrides} changeBackup={changeBackup}
+                      onResetBackup={(id) => setOverrides((old) => { const next = { ...old }; delete next[id]; return next; })}
+                      onEdit={(target) => setDialog({ kind: 'target', value: target })}
+                      onLogs={desktop ? (target) => openOperations(target, true) : undefined}
+                      onCreate={() => db.servers.length ? setDialog({ kind: 'target', value: newTarget() }) : setPage('servers')}
+                      toggleTarget={toggleTarget} copy={copy}
+                      observationOverrides={observationOverrides} setObservationOverrides={setObservationOverrides} />
                     <Disclosure title="部署预检明细">
                       <PrecheckPanel check={desktop ? preflight : null} pending={preflightBusy} />
                     </Disclosure>
@@ -2020,35 +1856,15 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
             />
           )}
           {page === 'task' && historySnapshot && (
-            <section className="task-page history-snapshot-page">
-              <header className="task-page-header">
-                <div className="task-title">
-                  <HistoryIcon className="task-title-icon" aria-hidden="true" size={20} strokeWidth={1.5} />
-                  <h1>{historySnapshot.service.name} · {historySnapshot.target.name} · 历史记录</h1>
-                </div>
-                <Button variant="neutral" size="compact" onClick={returnFromTask}>
-                  <ArrowLeft size={15} />{taskReturnPage === 'deploy' ? '返回发布记录' : '返回部署历史'}
-                </Button>
-              </header>
-              {db.history.filter((record) => record.taskId === historySnapshot.taskId).length > 1 && (
-                <div className="task-target-tabs" role="group" aria-label="选择任务目标">
-                  {db.history.filter((record) => record.taskId === historySnapshot.taskId).map((record) =>
-                    <Button key={record.id} variant="neutral" size="compact"
-                      aria-pressed={record.id === historySnapshot.id}
-                      onClick={() => setHistorySnapshot(record)}>{record.target.name}</Button>)}
-                </div>
-              )}
-              <div className="history-snapshot-scroll" key={historySnapshot.id}>
-                <HistoryDetail value={historySnapshot} fullPage
-                  taskRecord={db.taskHistory[historySnapshot.taskId]}
-                  canRollback={canRollback(historySnapshot)}
-                  onRollback={() => {
-                    const current = db.targets.find((target) => target.id === historySnapshot.target.id);
-                    if (current && canRollback(historySnapshot)) void launch([current], historySnapshot);
-                  }}
-                  onExport={() => void nativeAction(() => desktop!.exportLogs(historySnapshot.taskId, historySnapshot.target.id))} />
-              </div>
-            </section>
+            <HistorySnapshotWorkspace historySnapshot={historySnapshot} taskReturnPage={taskReturnPage}
+              relatedTargets={db.history.filter((record) => record.taskId === historySnapshot.taskId)}
+              taskRecord={db.taskHistory[historySnapshot.taskId]} setHistorySnapshot={setHistorySnapshot}
+              returnFromTask={returnFromTask} canRollback={canRollback(historySnapshot)}
+              onRollback={() => {
+                const current = db.targets.find((target) => target.id === historySnapshot.target.id);
+                if (current && canRollback(historySnapshot)) void launch([current], historySnapshot);
+              }}
+              onExport={() => void nativeAction(() => desktop!.exportLogs(historySnapshot.taskId, historySnapshot.target.id))} />
           )}
           {page === 'task' && task && !historySnapshot && (
                 <TaskView

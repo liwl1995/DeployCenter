@@ -1,4 +1,4 @@
-import { Clock3, Container, Database as DatabaseIcon, KeyRound, Layers, Network, Plus, RefreshCw, Search, Upload, X } from 'lucide-react';
+import { Clock3, Database as DatabaseIcon, KeyRound, Layers, Plus, RefreshCw, Search, Upload, X } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { AppPageHeader } from './design/shell/AppPageHeader';
 import { workspaceIcons } from './design/shell/workspace-icons';
@@ -7,18 +7,21 @@ import { PageTabs } from './design/ui/page-tabs';
 import { DockerActionForm, DockerCleanup, DockerComposeDiff, DockerComposeEditor, DockerLogWorkspace, DockerReadModal, dockerError, type DockerComposeDraft, type TextField } from './DockerDialogs';
 import type { Notify } from './Toast';
 import { EntitySelect } from './EntitySelect';
-import { DockerPortSummary, DockerResourceDetails, shortDockerId } from './DockerResourceDetails';
+import { DockerResourceDetails } from './DockerResourceDetails';
 import { dockerConfirmation, dockerDefaultPortBinding, dockerJobTabs, dockerLogServerKey, dockerTabs, imageIdValue, type DockerJob, type DockerLogRead, type DockerRead, type DockerRow, type DockerRun, type DockerTab, type DockerWrite } from './docker-management';
-import { MoreMenu, type MenuAction } from './EntityActions';
+import { MoreMenu } from './EntityActions';
 import { DockerTaskHistory, type DockerTaskKey } from './DockerTaskHistory';
 import { operationLabels } from './operations';
 import type { Database } from './model';
 import type { DesktopAPI } from './platform';
-import { Badge, Field, Modal } from './ui';
+import { Field, Modal } from './ui';
 import { useImageJobs } from './use-image-jobs';
 import { useDockerInventory } from './use-docker-inventory';
 import { DockerResourceMonitor } from './DockerResourceMonitor';
 import { useDockerJobs } from './use-docker-jobs';
+import { DockerResourceTable, type DockerResourceView } from './DockerResourceTable';
+import { dockerResourceActions } from './docker-resource-actions';
+import { containerOwner, dateLabel, healthLabels, resourceDisplayName, resourceFilters, runtimeLabel } from './docker-resource-presentation';
 
 type Page = DockerTab | 'tools';
 type EditableDialog =
@@ -34,32 +37,11 @@ type Dialog = EditableDialog
   | { kind: 'members'; row: DockerRow }
   | { kind: 'jobs'; key?: DockerTaskKey };
 
-const icons = { containers: Container, images: Layers, compose: Layers, networks: Network, volumes: DatabaseIcon };
 const DockerIcon = workspaceIcons.images;
 const ImageWorkspace = lazy(() => import('./ImageWorkspace').then(({ ImageWorkspace }) => ({ default: ImageWorkspace })));
 const DockerRunForm = lazy(() => import('./DockerRunForm').then(({ DockerRunForm }) => ({ default: DockerRunForm })));
-const columns: Record<DockerTab, [string, string, string, string]> = {
-  containers: ['名称 / 镜像', '状态', '归属', '端口'],
-  images: ['镜像', '使用情况', '大小', '镜像 ID'],
-  compose: ['项目 / 目录', '状态', '服务', '容器'],
-  networks: ['名称', '驱动', '子网', '连接容器'],
-  volumes: ['名称', '驱动', '使用情况', '范围'],
-};
 const tabs = [...dockerTabs, { value: 'tools' as const, label: <span className="row"><Layers size={14} />镜像工具</span> }];
 
-const healthLabels: Record<string, string> = { healthy: '健康', unhealthy: '不健康', starting: '健康检查启动中' };
-const resourceFilters = (page: Page, row: DockerRow) => {
-  if (page === 'networks' || page === 'volumes') return [
-    row.members?.length ? '有引用' : '无引用', ...(row.protected ? ['受保护'] : []),
-  ];
-  return page === 'containers' ? [row.state, row.columns[0]] : [row.state];
-};
-const containerOwner = (row: DockerRow) => row.project && row.columns[0] !== '部署目标' ? 'Compose · ' + row.project : row.columns[0];
-const imageTag = (name: string) => name.lastIndexOf(':') > name.lastIndexOf('/') && !name.startsWith('sha256:') ? name.lastIndexOf(':') : -1;
-const nameForImage = (row: DockerRow, page: Page) => page === 'images' && row.id.startsWith('sha256:') ? imageIdValue(row.id) : row.name;
-const resourceDisplayName = (row: DockerRow, page: Page) =>
-  (page === 'images' && row.id.startsWith('sha256:')) || (page === 'volumes' && row.name.length > 28)
-    ? shortDockerId(nameForImage(row, page)) : row.name;
 const lifecycleKind = (label: string) => {
   if (label.startsWith(operationLabels.start) || label === '恢复运行') return 'start';
   if (label.startsWith(operationLabels.stop)) return 'stop';
@@ -69,21 +51,6 @@ const lifecycleKind = (label: string) => {
 const isStopAction = (command: DockerWrite) =>
   ((command.kind === 'container' || command.kind === 'compose') && command.action === 'stop') ||
   (command.kind === 'network' && command.action === 'disconnect');
-const shortPath = (path: string) => path.length > 40 ? path.slice(0, 12) + '…' + path.slice(-27) : path;
-const validTime = (time?: string) => time && !time.startsWith('0001-') ? Date.parse(time) : NaN;
-const dateLabel = (time: string) => Number.isFinite(validTime(time)) ? new Date(time).toLocaleString() : '—';
-function runtimeLabel(row: DockerRow) {
-  const start = validTime(row.startedAt);
-  if (row.running && Number.isFinite(start)) {
-    const minutes = Math.max(0, Math.floor((Date.now() - start) / 60_000));
-    if (minutes >= 1440) return '运行 ' + Math.floor(minutes / 1440) + ' 天';
-    if (minutes >= 60) return '运行 ' + Math.floor(minutes / 60) + ' 小时';
-    return minutes ? '运行 ' + minutes + ' 分钟' : '运行不足 1 分钟';
-  }
-  if (row.exitCode !== undefined && ['已停止', '重启中', '异常退出'].includes(row.state)) return '退出码 ' + row.exitCode;
-  return '';
-}
-
 function runDetails(config: DockerRun): [string, string][] {
   return [
     ['容器', config.name], ['镜像', imageIdValue(config.image)], ['网络', config.network], ['重启策略', config.restart],
@@ -124,7 +91,7 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
   const [confirmation, setConfirmation] = useState('');
   const [credentials, setCredentials] = useState('');
   const [aliasAddresses, setAliasAddresses] = useState<Record<string, string>>({});
-  const [view, setView] = useState<Record<string, { query: string; filter: string; expanded?: string; grouped?: boolean; folded?: string[] }>>({});
+  const [view, setView] = useState<Record<string, DockerResourceView>>({});
   const [logs, setLogs] = useState<{ name: string; serverKey: string; request: DockerLogRead & { viewId: string } }>();
   const [monitor, setMonitor] = useState(false);
   const resources = useRef<HTMLDivElement>(null);
@@ -289,121 +256,10 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
   ], (values) => ({ kind: 'compose-register', name: values.name.trim(), directory: values.directory.trim(), yaml: importing ? values.yaml : undefined }),
   importing ? '服务器校验通过后保存到项目目录。导入后可在项目列表应用配置。' : '使用服务器目录中已有的 Compose 配置。', true);
 
-  const getMenu = (tab: DockerTab, row: DockerRow): MenuAction[] => {
-    const protect = !!row.protected || locked;
-    const command = (label: string, write: DockerWrite, disabled = locked,
-      { message, destructive, reason }: { message?: string; destructive?: boolean; reason?: string } = {}): MenuAction =>
-      ({ label, onClick: () => confirm(label, write, [['资源', nameForImage(row, tab)]], message), disabled,
-        reason: disabled ? row.protected || reason || lockReason : undefined, destructive });
-    const label = (name: string, onClick: () => void, disabled = false, reason?: string): MenuAction =>
-      ({ label: name, onClick, disabled, reason: disabled ? reason : undefined });
-    if (tab === 'containers') {
-      const imageId = row.facts.find(([name]) => name === '镜像 ID')?.[1];
-      const source = snapshot?.resources.images.find((item) => item.facts[0][1] === imageId);
-      const lifecycle = (name: string, action: Extract<DockerWrite, { kind: 'container' }>['action'], disabled: boolean) =>
-        command(name, { kind: 'container', id: row.id, action }, protect || disabled);
-      return [
-        label('查看日志', () => openLogs(row)),
-        label('资源使用', () => inspect('资源使用 · ' + row.name, { kind: 'stats', id: row.id }), !row.running),
-        label('查看进程（只读）', () => inspect('容器进程 · ' + row.name, { kind: 'top', id: row.id }), !row.running),
-        lifecycle('启动', 'start', !!row.running || row.state === '已暂停'), lifecycle('停止', 'stop', !row.running),
-        lifecycle('重启', 'restart', !row.running), row.state === '已暂停' ? lifecycle('恢复运行', 'unpause', false) : lifecycle('暂停', 'pause', !row.running),
-        label('重命名', () => form('重命名容器', [{ name: 'name', label: '新容器名称', value: row.name }],
-          (value) => ({ kind: 'container', id: row.id, action: 'rename', name: value.name.trim() })), protect),
-        label('复制为新容器', () => {
-          if (!source) return;
-          const restart = row.facts.find(([name]) => name === '重启策略')?.[1] as DockerRun['restart'] | undefined;
-          const network = row.facts.find(([name]) => name === '网络')?.[1].split('、')[0];
-          startForm({ name: row.name + '-copy', image: source.id,
-            ...(restart && ['no', 'always', 'unless-stopped', 'on-failure'].includes(restart) ? { restart } : {}),
-            ...(snapshot?.resources.networks.some((item) => item.name === network && item.protected !== '由 Compose 项目管理') ? { network } : {}) });
-        }, protect || !source || !canRun, !canRun ? '等待运行容器所需的资源清单。' : undefined),
-        command('删除容器', { kind: 'container', action: 'rm', id: row.id }, locked || !row.removable,
-          { message: '删除容器可写层，保留镜像和数据卷。', destructive: true }),
-      ];
-    }
-    if (tab === 'images') {
-      const imageId = row.facts.find(([label]) => label === '镜像 ID')?.[1];
-      const untag = row.id !== imageId && (row.imageTagCount || 0) > 1;
-      return [
-        label('运行容器', () => startForm({ image: row.id }), locked || !canRun, lockReason || (!canRun ? '等待运行容器所需的资源清单。' : undefined)),
-        label('添加标签', () => form('添加镜像标签', [{ name: 'name', label: '仓库名与新标签', placeholder: 'nginx:review' }],
-          (values) => ({ kind: 'image', id: row.id, action: 'tag', name: values.name.trim() })), locked, lockReason),
-        command('推送至仓库', { kind: 'image', action: 'push', id: row.id }, locked || row.id.startsWith('sha256:'),
-          { message: '使用服务器上已有的仓库凭据推送当前标签。', reason: row.id.startsWith('sha256:') ? '请先添加仓库标签。' : undefined }),
-        command('导出到本机', { kind: 'image', action: 'save', id: row.id }, locked),
-        command(untag ? '移除标签' : '删除镜像', { kind: 'image', action: untag ? 'untag' : 'rm', id: row.id, imageId },
-          locked || !imageId || (!untag && !row.removable), {
-            message: untag
-              ? '移除此标签后，其他标签仍可使用该镜像。后续按此标签启动或部署时，可能需要重新拉取或添加标签。'
-              : row.id === imageId ? '删除未被容器引用的无标签镜像。'
-                : '删除该镜像及其最后一个标签。后续按此标签启动或部署时，可能需要重新拉取或导入。',
-            destructive: true, reason: !untag && !row.removable ? '镜像仍被容器引用，或已带有其他标签。' : undefined,
-          }),
-      ];
-    }
-    if (tab === 'compose') {
-      const configReason = row.configFiles?.length === 0 ? '请先关联服务器上的 Compose 配置。' : undefined;
-      const memberReason = configReason || (!row.members?.length ? '项目尚无容器，请在查看配置中应用配置。' : undefined);
-      const lifecycle = (name: string, action: 'start' | 'stop' | 'restart' | 'rm', message?: string) =>
-        command(name, { kind: 'compose', action, id: row.id }, protect || !!memberReason,
-          { message, destructive: action === 'rm', reason: memberReason });
-      return [
-        label('服务与日志', () => open({ kind: 'members', row })),
-        label('查看配置', () => open({ kind: 'config', row })),
-        label('校验配置', () => inspect('校验配置 · ' + row.name, { kind: 'compose-check', id: row.id }), !!configReason, configReason),
-        command('拉取服务镜像', { kind: 'compose', action: 'pull', id: row.id }, protect || !!configReason, { reason: configReason }),
-        lifecycle('启动已有容器', 'start'),
-        lifecycle('停止项目', 'stop'),
-        lifecycle('重启项目', 'restart'),
-        lifecycle('移除项目容器', 'rm', '停止并移除项目容器，保留镜像和数据卷。'),
-      ];
-    }
-    if (tab === 'networks') {
-      const members = new Set(row.members);
-      const independent = snapshot?.resources.containers.filter((entry) => !entry.protected) || [];
-      const action = (name: string, connecting: boolean) => {
-        const options = independent.filter((entry) => connecting !== members.has(entry.id)).map((entry) => ({ value: entry.id, label: entry.name }));
-        return label(name, () => form(name, [{ name: 'id', label: '容器', options }],
-          (values) => ({ kind: 'network', action: connecting ? 'connect' : 'disconnect', id: row.id, container: values.id }),
-          '网络 · ' + row.name),
-        protect || !options.length, row.protected || (!options.length
-          ? connecting ? '没有可连接的独立容器。' : '没有可断开的独立容器。'
-          : lockReason));
-      };
-      return [action('连接容器', true), action('断开容器', false),
-        command('删除网络', { kind: 'network', action: 'rm', id: row.id }, locked || !row.removable,
-          { destructive: true, reason: !row.removable ? '请先断开此网络上的容器。' : undefined })];
-    }
-    const composeVolume = row.composeVolume;
-    if (composeVolume) {
-      const transferReason = row.state !== 'local' ? '仅支持本地驱动的数据卷。'
-        : !hasVolumeHelper ? '请先在镜像页拉取 busybox:1.37。' : undefined;
-      const backupReason = composeVolume.backupBlock || transferReason || lockReason;
-      return [
-        label('备份到本机', () => confirm('确认备份 Compose 数据卷', { kind: 'volume', action: 'backup-compose', id: row.id },
-          [['数据卷', row.name], ['Compose 项目', composeVolume.project]],
-          '请确认引用此卷的容器和外部写入方均已停止。备份将以只读方式访问原卷。'), !!backupReason, backupReason),
-        label('恢复到新数据卷', () => form('恢复到新数据卷', [{ name: 'name', label: '新数据卷名称', placeholder: row.name + '-restored' }],
-          (values) => ({ kind: 'volume', id: row.id, action: 'restore-copy', name: values.name.trim() }),
-          '将备份写入新建的独立空卷。核实恢复内容后，再手动切换 Compose 配置。'),
-          locked || !hasVolumeHelper, !hasVolumeHelper ? '请先在镜像页拉取 busybox:1.37。' : lockReason),
-        command('删除数据卷', { kind: 'volume', action: 'rm', id: row.id }, true, { destructive: true }),
-      ];
-    }
-    const volumeReference = row.members?.length ? '请先移除引用此卷的容器。' : undefined;
-    const canTransferVolume = row.removable && row.state === 'local' && hasVolumeHelper;
-    const transferReason = volumeReference || (row.state !== 'local' ? '仅支持本地驱动的数据卷。'
-      : !hasVolumeHelper ? '请先在镜像页拉取 busybox:1.37。' : undefined);
-    return [
-      command('备份到本机', { kind: 'volume', action: 'backup', id: row.id }, locked || !canTransferVolume,
-        { message: '备份未引用的数据卷。', reason: transferReason }),
-      command('从备份恢复', { kind: 'volume', action: 'restore', id: row.id }, locked || !canTransferVolume,
-        { message: '将备份写入空卷。', destructive: true, reason: transferReason }),
-      command('删除数据卷', { kind: 'volume', action: 'rm', id: row.id }, locked || !row.removable,
-        { message: '将永久删除卷和其中的文件。', destructive: true, reason: volumeReference }),
-    ];
-  };
+  const getMenu = (tab: DockerTab, row: DockerRow) => dockerResourceActions(tab, row, {
+    locked, lockReason, snapshot, canRun, hasVolumeHelper, confirm, form, inspect, openLogs, startForm,
+    openMembers: (row) => open({ kind: 'members', row }), openConfig: (row) => open({ kind: 'config', row }),
+  });
 
   const items = page === 'tools' ? [] : snapshot?.resources[page] || [];
   const availableFilters = new Set(tabState?.state === 'unverified' ? [] : items.flatMap((row) => resourceFilters(page, row)));
@@ -455,13 +311,6 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
     setActiveView({ expanded: undefined });
     trigger?.focus({ preventScroll: true });
   };
-  const groups = new Map<string, DockerRow[]>();
-  for (const row of filtered) {
-    const key = page === 'containers' && activeView.grouped ? row.project || '' : '';
-    const group = groups.get(key);
-    if (group) group.push(row);
-    else groups.set(key, [row]);
-  }
   const version = snapshot ? 'Docker ' + snapshot.engine + (snapshot.compose ? ' · Compose ' + snapshot.compose : '') : '';
   const lastUpdated = tabState?.updated ? new Date(tabState.updated).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
   const tabPending = tabState?.state === 'pending';
@@ -576,74 +425,14 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
                 onClick={() => void load(server.id, secrets.current.get(server.id), [page])}>重试此页</Button>
             </div>}
             {page === 'compose' && tabState?.state === 'ready' && !snapshot.compose && <p className="notice">该服务器未检测到 Docker Compose V2。</p>}
-            <div className="docker-table-wrap" ref={resources} aria-busy={tabPending && !error}
-              onScroll={(event) => scrollPositions.current.set(activeViewKey, event.currentTarget.scrollTop)}>
-              <table className="docker-table" data-resource={page} aria-label={dockerTabs.find((item) => item.value === page)?.label + '列表'}>
-                <colgroup>
-                  <col />
-                  <col className="docker-status-column" />
-                  {page !== 'compose' && <><col className="docker-meta-column" /><col className="docker-value-column" /></>}
-                  <col className="docker-action-column" />
-                </colgroup>
-                <thead><tr>{[...(page === 'compose' ? columns.compose.slice(0, 2) : columns[page]), '操作'].map((column) => <th scope="col" key={column}>{column}</th>)}</tr></thead>
-                {[...groups].map(([group, rows]) => {
-                  const grouped = page === 'containers' && !!activeView.grouped;
-                  const folded = grouped && !!activeView.folded?.includes(group);
-                  return <tbody key={group}>
-                    {grouped && <tr className="docker-group-heading"><th colSpan={5}><Button variant="quiet" size="compact" aria-expanded={!folded}
-                      onClick={() => { const collapsed = activeView.folded || []; setActiveView({ folded: folded ? collapsed.filter((entry) => entry !== group) : [...collapsed, group] }); }}>
-                      {group ? 'Compose · ' + group : '其他容器'} · {rows.length}
-                    </Button></th></tr>}
-                    {!folded && rows.map((row) => {
-                      const Icon = icons[page];
-                      const expanded = row.id === activeView.expanded;
-                      const expand = () => setActiveView({ expanded: expanded ? undefined : row.id });
-                      const actions = getMenu(page, row);
-                      const imageId = page === 'images' ? row.facts.find(([label]) => label === '镜像 ID')?.[1] : undefined;
-                      const tagAt = page === 'images' ? imageTag(row.name) : -1;
-                      const displayName = resourceDisplayName(row, page);
-                      const name = tagAt >= 0 ? row.name.slice(0, tagAt) : displayName;
-                      const subtitle = tagAt >= 0 ? row.name.slice(tagAt + 1)
-                        : page === 'containers' && row.subtitle ? imageIdValue(row.subtitle) : row.subtitle;
-                      const health = row.health ? healthLabels[row.health] : undefined;
-                      const runtime = page === 'containers' ? runtimeLabel(row) : '';
-                      const managed = (page === 'volumes' || page === 'networks') && row.protected;
-                      return <tr key={row.id} className="docker-record" data-expanded={expanded} onClick={(event) => {
-                          if (!(event.target as HTMLElement).closest('button, a, input, [role="menu"]')) expand();
-                        }}>
-                          <td><button type="button" className="docker-identity" ref={expanded ? selectedTrigger : undefined}
-                            onClick={(event) => { expand(); if (!expanded && event.detail === 0) requestAnimationFrame(() => drawerClose.current?.focus()); }}
-                            aria-label={(expanded ? '收起 ' : '展开 ') + displayName + ' 详情'} aria-expanded={expanded} aria-controls={expanded ? id + '-drawer' : undefined}>
-                            <span className="record-icon"><Icon size={16} /></span><span className="docker-identity-text">
-                              <span className="docker-identity-line"><strong title={displayName}>{name}</strong>
-                                {managed && <small className="docker-ownership" title={row.protected}>{row.protected === '系统默认网络' ? '系统默认' : 'Compose 管理'}</small>}
-                              </span>
-                              {subtitle && <small className="path" title={subtitle}>{page === 'compose' ? shortPath(subtitle) : subtitle}</small>}
-                            </span>
-                          </button></td>
-                          <td><span className={'docker-state' + (row.tone ? ' docker-state-' + row.tone : '')}>
-                            {(page === 'containers' || page === 'compose' || page === 'images') && <i />}
-                            <span className="docker-cell-text" title={row.state + (health ? ' · ' + health : '')}>{row.state}{health && ' · ' + health}</span>
-                            {!!row.containerCounts?.total && <span className="docker-state-count">{row.containerCounts.running}/{row.containerCounts.total}</span>}
-                          </span>{runtime && <small className="docker-runtime">{runtime}</small>}</td>
-                          {page !== 'compose' && <><td><span className="docker-cell-text" title={page === 'containers' ? containerOwner(row) : row.columns[0]}>{page === 'containers' ? (row.columns[0] === '部署目标' ? <Badge kind="warn">部署目标</Badge> : containerOwner(row)) : row.columns[0]}</span></td>
-                          <td className={page === 'images' ? 'path' : undefined}>{page === 'containers' && row.ports
-                            ? <DockerPortSummary ports={row.ports} />
-                            : <span className="docker-cell-text" title={imageId ? undefined : row.columns[1]}>{imageId ? shortDockerId(imageIdValue(imageId)) : row.columns[1]}</span>}</td></>}
-                          <td><div className="row docker-actions">
-                            <MoreMenu label={displayName + ' 的更多操作'} actions={actions} iconOnly trigger="···" />
-                          </div></td>
-                        </tr>;
-                    })}
-                  </tbody>;
-                })}
-              </table>
-              {!filtered.length ? <p className="empty"> {items.length ? '没有匹配的资源，请调整搜索或筛选。'
+            <DockerResourceTable page={page} filtered={filtered} activeView={activeView} setActiveView={setActiveView}
+              resources={resources} selectedTrigger={selectedTrigger} drawerClose={drawerClose} id={id}
+              getMenu={getMenu} tabPending={tabPending} error={error}
+              onScroll={(top) => scrollPositions.current.set(activeViewKey, top)}
+              emptyText={items.length ? '没有匹配的资源，请调整搜索或筛选。'
                 : error || tabError?.state === 'error' ? '当前清单读取失败，请重试。'
                 : tabError ? '容器引用尚未确认，请刷新后重试。'
-                : tabPending ? '正在读取当前清单…' : '当前服务器暂无资源。'}</p>
-              : <p className="note docker-count">共 {filtered.length} 项</p>}
-            </div>
+                : tabPending ? '正在读取当前清单…' : '当前服务器暂无资源。'} />
           </>)}
         </> : db.servers.length ? <p className="empty" role="status">请先选择服务器。</p>
           : <div className="empty"><p>尚未配置服务器。</p><Button variant="neutral" size="compact" onClick={onOpenServers}>打开服务器管理</Button></div>}

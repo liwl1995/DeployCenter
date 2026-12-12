@@ -1224,7 +1224,7 @@ test('部署统计筛选、热力图和表格可交互，两种主题与高缩�
       const custom = panel.getByRole('button', { name: '日期范围' });
       await expect(custom).toBeInViewport({ ratio: 1 });
       const cell = await firstDay.boundingBox();
-      expect(cell!.width).toBe(cell!.height);
+      expect(Math.abs(cell!.width - cell!.height)).toBeLessThan(0.01);
       expect(await firstDay.evaluate((day) => getComputedStyle(day).borderTopLeftRadius)).toBe('3px');
       if (width === 1600) await expect(days).toHaveCount(366);
       await custom.click();
