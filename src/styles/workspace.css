@@ -1208,16 +1208,6 @@ p.code,
 .path-input input {
   flex: 1;
 }
-.command-input { position: relative; min-width: 0; }
-.command-input > input { width: 100%; padding-inline-end: 64px; }
-.command-input > button {
-  position: absolute;
-  inset-inline-end: 4px;
-  top: 50%;
-  transform: translateY(-50%);
-  height: 24px;
-  min-height: 0;
-}
 .path-input .path-preview {
   text-overflow: ellipsis;
   font-family: var(--mono);

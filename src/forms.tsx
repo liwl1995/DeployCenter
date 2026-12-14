@@ -27,6 +27,7 @@ import { useDiscardChanges } from './UnsavedChanges';
 import { HealthTimingPreview } from './HealthTimingPreview';
 import { ServicePathStatus, useServicePathChecks } from './ServicePathStatus';
 import { servicePathDependents, type ServicePathField, type ServicePathIssues } from './service-paths';
+import { TargetRuntimeFields } from './TargetRuntimeFields';
 type SaveProps<T> = { initial: T; db: Database; onSave: (value: T) => void; onClose: () => void; onDirtyChange?: (changed: boolean) => void };
 
 function sameDraft(a: object, b: object) {
@@ -568,7 +569,6 @@ export function BackupFields({
               />
             </Field>
           </div>
-          <p className="note">恢复备份前，需要在回滚确认页确认。</p>
         </>
       )}
     </>
@@ -576,20 +576,6 @@ export function BackupFields({
 }
 const targetTabs = ['基本信息', '运行方式', '健康检查', '备份与安全'] as const;
 const jarFileName = /^[^/\\\x00-\x1f\x7f]+\.jar$/;
-
-function CommandInput({ id, label, value, onChange, onGenerate }: {
-  id?: string;
-  label: string;
-  value: string;
-  onChange: (value: string) => void;
-  onGenerate: () => void;
-}) {
-  return <div className="command-input">
-    <input id={id} value={value} onChange={(event) => onChange(event.target.value)} />
-    <Button type="button" variant="ghost" size="compact" aria-label={'生成' + label}
-      title="适用于支持直接执行 JAR 启停的服务" onClick={onGenerate}>生成</Button>
-  </div>;
-}
 
 export function TargetForm({ initial, db, onSave, onClose, onDirtyChange, initialTab }: SaveProps<Target> & { initialTab?: "健康检查" }) {
   const notify = useContext(ToastContext);
@@ -606,6 +592,7 @@ export function TargetForm({ initial, db, onSave, onClose, onDirtyChange, initia
   useLayoutEffect(() => onDirtyChange?.(changed), [changed, onDirtyChange]);
   const [tab, setTab] = useState<(typeof targetTabs)[number]>(initialTab ?? targetTabs[0]);
   const [error, setError] = useState('');
+  const [advancedOpen, setAdvancedOpen] = useState(true);
   const tabId = useId();
   const formScroll = useRef<HTMLDivElement>(null);
   const logObservation = useRef<HTMLDetailsElement>(null);
@@ -621,8 +608,10 @@ export function TargetForm({ initial, db, onSave, onClose, onDirtyChange, initia
     showTab('健康检查', message);
     if (logObservation.current) logObservation.current.open = true;
   };
-  const update = <K extends keyof Target>(key: K, value: Target[K]) =>
+  const update = <K extends keyof Target>(key: K, value: Target[K]) => {
+    if (key === 'mode') setError('');
     set((old) => ({ ...old, [key]: value }));
+  };
   function generateCommand(action: 'stop' | 'start') {
     if (!jarFileName.test(v.fileName) || v.fileName !== v.fileName.trim()) {
       notify('warning', '请先填写有效的远程 JAR 文件名');
@@ -648,11 +637,23 @@ export function TargetForm({ initial, db, onSave, onClose, onDirtyChange, initia
       return;
     }
     if (v.mode === 'jar' && !v.start.trim() && !v.restart.trim()) {
-      showTab('运行方式', '请补齐启动命令，或容器名称和容器内绝对 JAR 路径。');
+      showTab('运行方式', '请填写启动命令或替代重启命令。');
       return;
     }
     if (v.mode === 'docker' && (!v.container.trim() || !v.containerJar.startsWith('/'))) {
-      showTab('运行方式', '请补齐启动命令，或容器名称和容器内绝对 JAR 路径。');
+      showTab('运行方式', '请填写容器名称和容器内的绝对 JAR 路径。');
+      return;
+    }
+    const timeout = v.commandTimeout ?? 120;
+    const observation = v.stabilitySeconds ?? 5;
+    if (desktop && (!Number.isInteger(timeout) || timeout < 5 || timeout > 3600)) {
+      setAdvancedOpen(true);
+      showTab('运行方式', '远程命令超时应为 5–3600 秒。');
+      return;
+    }
+    if (desktop && v.mode === 'docker' && (!Number.isInteger(observation) || observation < 1 || observation > 300)) {
+      setAdvancedOpen(true);
+      showTab('运行方式', '容器稳定性观察应为 1–300 秒。');
       return;
     }
     if (
@@ -694,7 +695,15 @@ export function TargetForm({ initial, db, onSave, onClose, onDirtyChange, initia
       showTab('备份与安全', '请填写备份文件名模板。');
       return;
     }
-    onSave(v);
+    // 两种方式可在编辑时来回查看，保存时仅写入所选方式的变更。
+    const unchangedMode = v.mode === baseline.mode;
+    onSave(v.mode === 'jar' ? {
+      ...v, container: unchangedMode ? baseline.container : '', containerJar: unchangedMode ? baseline.containerJar : '',
+      mount: baseline.mount, stabilitySeconds: baseline.stabilitySeconds,
+    } : {
+      ...v, stop: unchangedMode ? baseline.stop : '', start: unchangedMode ? baseline.start : '',
+      restart: unchangedMode ? baseline.restart : '', chmod: unchangedMode && baseline.chmod, stopFailure: baseline.stopFailure,
+    });
   };
   return (
     <form className="modal-form" noValidate onSubmit={submit}>
@@ -747,113 +756,8 @@ export function TargetForm({ initial, db, onSave, onClose, onDirtyChange, initia
         {v.directory && v.fileName && <p className="code wide">{remoteJar(v)}</p>}
       </div>
       <div role="tabpanel" id={tabId + '-panel-运行方式'} aria-labelledby={tabId + '-运行方式'} hidden={tab !== '运行方式'}>
-        {desktop && (
-          <div className="form-grid">
-            <Field label="远程命令超时（秒）">
-              <input
-                type="number"
-                min="5"
-                max="3600"
-                value={v.commandTimeout || 120}
-                onChange={(e) => update('commandTimeout', Number(e.target.value))}
-              />
-            </Field>
-            {v.mode === 'docker' && (
-              <Field label="容器稳定性观察（秒）">
-                <input
-                  type="number"
-                  min="1"
-                  max="300"
-                  value={v.stabilitySeconds || 5}
-                  onChange={(e) => update('stabilitySeconds', Number(e.target.value))}
-                />
-              </Field>
-            )}
-          </div>
-        )}
-        <Field label="部署方式">
-          <select
-            value={v.mode}
-            onChange={(e) => {
-              const mode = e.target.value as Target['mode'];
-              set((old) => ({
-                ...old,
-                mode,
-                ...(mode === 'jar'
-                  ? {
-                      container: '',
-                      containerJar: '',
-                      stop: './' + old.fileName + ' stop',
-                      start: './' + old.fileName + ' start',
-                    }
-                  : { stop: '', start: '', restart: '', chmod: false }),
-              }));
-            }}
-          >
-            <option value="jar">普通 JAR</option>
-            <option value="docker">Docker JAR</option>
-          </select>
-        </Field>
-        {v.mode === 'jar' ? (
-          <>
-            <div className="form-grid">
-              <Field label="停止命令" hint="在远程 JAR 目录执行" wide>
-                <CommandInput label="停止命令" value={v.stop} onChange={(value) => update('stop', value)} onGenerate={() => generateCommand('stop')} />
-              </Field>
-              <Field label="启动命令" wide>
-                <CommandInput label="启动命令" value={v.start} onChange={(value) => update('start', value)} onGenerate={() => generateCommand('start')} />
-              </Field>
-              <Field
-                label="替代重启命令"
-                hint="选填；有值时在替换后使用，替换前仍执行停止步骤"
-                wide
-              >
-                <input value={v.restart} onChange={(e) => update('restart', e.target.value)} />
-              </Field>
-              <Field label="停止命令非零时">
-                <select
-                  value={v.stopFailure}
-                  onChange={(e) => update('stopFailure', e.target.value as Target['stopFailure'])}
-                >
-                  <option value="warn">作为警告（允许服务原本未运行）</option>
-                  <option value="fail">终止部署</option>
-                </select>
-              </Field>
-            </div>
-            <Switch
-              label="替换后执行 chmod +x"
-              checked={v.chmod}
-              onChange={(x) => update('chmod', x)}
-            />
-          </>
-        ) : (
-          <div className="form-grid">
-            <Field label="容器名称">
-              <input value={v.container} onChange={(e) => update('container', e.target.value)} />
-            </Field>
-            <Field
-              label="挂载方式"
-              hint="容器已停止时，替换后会按路径重新挂载，最终以容器内哈希为准。"
-            >
-              <select
-                value={v.mount}
-                onChange={(e) => update('mount', e.target.value as Target['mount'])}
-              >
-                <option value="directory">目录绑定（停容器后原子替换）</option>
-                <option value="file">单文件绑定（停容器后原子替换）</option>
-              </select>
-            </Field>
-            <Field label="容器内 JAR 路径" wide>
-              <input
-                value={v.containerJar}
-                onChange={(e) => update('containerJar', e.target.value)}
-              />
-            </Field>
-            <p className="note wide">
-              预检以 docker inspect 为准；重启后核验容器内 JAR 哈希、运行时长、重启次数和健康状态。
-            </p>
-          </div>
-        )}
+        <TargetRuntimeFields value={v} update={update} generateCommand={generateCommand}
+          advancedOpen={advancedOpen} onAdvancedOpen={setAdvancedOpen} />
       </div>
       <div role="tabpanel" id={tabId + '-panel-健康检查'} aria-labelledby={tabId + '-健康检查'} hidden={tab !== '健康检查'}>
         <div className="form-grid">

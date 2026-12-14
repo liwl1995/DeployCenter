@@ -38,6 +38,40 @@
 }
 .health-timing-fields > .field { display: grid; grid-template-rows: 1fr auto; min-width: 0; }
 .health-timing-fields input { width: 100%; min-width: 0; }
+.field-label-action { margin-inline-start: auto; }
+.target-runtime-fields { display: grid; gap: var(--space-4); min-width: 0; }
+.target-mode-fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
+.target-mode-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2); }
+.target-mode-options > label {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  background: var(--bg-card);
+  cursor: pointer;
+}
+.target-mode-options > label:hover { background: var(--bg-subtle); }
+.target-mode-options > label[data-selected='true'] { border-color: var(--action-bg); background: var(--action-soft); }
+.target-mode-options input { width: 15px; height: 15px; margin: 3px 0 0; accent-color: var(--action-bg); }
+.target-mode-options strong, .target-mode-options small { display: block; }
+.target-mode-options small { margin-top: var(--space-1); color: var(--text-2); }
+.target-mode-fieldset .note { margin: var(--space-2) 0 0; }
+.target-plain-runtime > .note { margin: 0; }
+.target-runtime-fields .target-run-command { font-family: var(--mono); }
+.target-plain-runtime > .switch-row { grid-column: 1 / -1; padding-block: 0; }
+.target-time-unit {
+  position: absolute;
+  inset-inline-end: var(--space-2);
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--text-3);
+  pointer-events: none;
+}
+.input-with-end:has(.target-time-unit) input { appearance: textfield; }
+.input-with-end:has(.target-time-unit) input::-webkit-inner-spin-button { appearance: none; }
 .health-timing-preview {
   margin-block-start: var(--space-3);
   padding: var(--space-3);

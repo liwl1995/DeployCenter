@@ -322,6 +322,32 @@ it('部署目标只在最后一步保存，日志观察只在健康检查页显�
   expect(save).toHaveBeenCalledOnce();
   expect(save.mock.calls[0][0].name).toBe('验收环境');
 });
+it('运行方式切换保留两边草稿和共用超时，保存只采用选中方式', async () => {
+  const db = seed(), user = userEvent.setup(), save = vi.fn();
+  const initial = { ...db.targets[0], mode: 'jar' as const, stop: './example.jar stop', start: './example.jar start',
+    container: '', containerJar: '', health: { ...db.targets[0].health, type: 'none' as const } };
+  render(<TargetForm initial={initial} db={db} onSave={save} onClose={() => {}} />);
+  await user.click(screen.getByRole('tab', { name: '运行方式' }));
+  const run = within(screen.getByRole('tabpanel', { name: '运行方式' }));
+  const jar = run.getByRole('radio', { name: '普通 JAR' }), docker = run.getByRole('radio', { name: 'Docker JAR' });
+  fireEvent.change(run.getByLabelText('停止命令'), { target: { value: './custom.jar stop' } });
+  expect(run.getByText('高级', { exact: true }).closest('details')?.open).toBe(true);
+  fireEvent.change(run.getByLabelText('替代重启命令'), { target: { value: './custom.jar restart' } });
+  fireEvent.change(run.getByLabelText('远程命令超时'), { target: { value: '60' } });
+  await user.click(docker);
+  fireEvent.change(run.getByLabelText('容器名称'), { target: { value: 'example-container' } });
+  fireEvent.change(run.getByLabelText('容器内 JAR 路径'), { target: { value: '/app/example.jar' } });
+  expect(run.getByLabelText('远程命令超时')).toHaveProperty('value', '60');
+  await user.click(jar);
+  expect(run.getByLabelText('停止命令')).toHaveProperty('value', './custom.jar stop');
+  expect(run.getByLabelText('替代重启命令')).toHaveProperty('value', './custom.jar restart');
+  await user.click(docker);
+  expect(run.getByLabelText('容器名称')).toHaveProperty('value', 'example-container');
+  await user.click(screen.getByRole('tab', { name: '备份与安全' }));
+  await user.click(screen.getByRole('button', { name: '保存配置' }));
+  expect(save).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ mode: 'docker', commandTimeout: 60,
+    container: 'example-container', containerJar: '/app/example.jar', stop: '', start: '', restart: '', chmod: false }));
+});
 it('普通JAR自动观察必须配置日志路径，校验失败会返回健康检查并展开设置', async () => {
   const db = seed(),
     initial = db.targets.find((t) => t.mode === 'jar')!,

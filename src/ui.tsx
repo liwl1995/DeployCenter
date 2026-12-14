@@ -161,24 +161,29 @@ export function Field({
   error,
   children,
   wide,
+  labelAction,
+  hideHelp,
 }: {
   label: string;
   hint?: string;
   error?: string;
   children: ReactNode;
   wide?: boolean;
+  labelAction?: ReactNode;
+  hideHelp?: boolean;
 }) {
   const id = useId();
   const errorId = id + '-error';
   const control = isValidElement(children)
     ? children as ReactElement<{ id?: string; 'aria-invalid'?: boolean; 'aria-describedby'?: string }>
     : undefined;
-  const help = helpFor(label);
+  const help = hideHelp ? undefined : helpFor(label);
   return (
     <div className={'field ' + (wide ? 'wide' : '')}>
       <div className="field-label">
         <label htmlFor={id}>{label}</label>
         {help && <FieldHelp label={label} text={help} />}
+        {labelAction && <span className="field-label-action">{labelAction}</span>}
       </div>
       {control
         ? cloneElement(control, { id, ...(error ? {
