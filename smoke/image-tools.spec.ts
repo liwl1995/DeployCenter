@@ -88,7 +88,7 @@ test('Windows 界面通过 WSL 构建 Docker 镜像、实时查看日志并导�
     expect(jobs[0].archive?.path).toMatch(/Data[\\/]images/);
     expect((await stat(jobs[0].archive!.path)).size).toBeGreaterThan(1024);
     await page.screenshot({ path: info.outputPath('镜像构建日志.png') });
-    await page.getByRole('button', { name: '返回镜像包' }).click();
+    await page.getByRole('button', { name: '镜像工具' }).click();
     await page
       .getByRole('table', { name: '镜像包列表' })
       .filter({ has: page.getByRole('button', { name: '导入到服务器' }) })
@@ -124,7 +124,7 @@ test('Windows 界面通过 WSL 构建 Docker 镜像、实时查看日志并导�
       await page.getByLabel('版本标签', { exact: true }).fill('cancel-smoke');
       await page.getByRole('button', { name: '构建并导出' }).click();
       await expect(page.getByRole('heading', { name: '测试镜像服务 · 镜像构建' })).toBeVisible();
-      await page.getByRole('button', { name: '返回镜像包' }).click();
+      await page.getByRole('button', { name: '镜像工具' }).click();
       const pending = page.getByRole('row', { name: /测试镜像服务/ }).first();
       await expect(pending.getByRole('button', { name: '取消构建' })).toBeVisible();
       await expect.poll(async () => {

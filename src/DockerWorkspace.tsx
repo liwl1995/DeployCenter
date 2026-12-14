@@ -1,4 +1,4 @@
-import { Clock3, Database as DatabaseIcon, KeyRound, Layers, Plus, RefreshCw, Search, Upload, X } from 'lucide-react';
+import { ArrowLeft, Clock3, Database as DatabaseIcon, KeyRound, Layers, Plus, RefreshCw, Search, Upload, X } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { AppPageHeader } from './design/shell/AppPageHeader';
 import { workspaceIcons } from './design/shell/workspace-icons';
@@ -82,6 +82,9 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
   const id = useId();
   const [page, setPage] = useState<Page>('containers');
   const [toolsOpened, setToolsOpened] = useState(false);
+  const previousResourcePage = useRef<DockerTab>('containers');
+  const historyOriginPage = useRef<Page>('containers');
+  const [imageTaskFromHistory, setImageTaskFromHistory] = useState<string>();
   const [importRequest, setImportRequest] = useState<{ server: string; id: number }>();
   const [dialog, setDialog] = useState<Dialog>();
   const [working, setWorking] = useState(false);
@@ -180,9 +183,24 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
   const open = (next: Dialog) => { setDialogError(''); setDialog(next); };
   const close = () => { setCredentials(''); setDialog(undefined); setDialogError(''); };
   const showPage = (next: Page) => {
-    if (next === 'tools') setToolsOpened(true);
+    if (next === 'tools') {
+      if (page !== 'tools') previousResourcePage.current = page;
+      setToolsOpened(true);
+    }
     setPage(next);
   };
+  const openTaskFromHistory = (key?: DockerTaskKey) => {
+    if (key?.startsWith('image:')) {
+      historyOriginPage.current = page;
+      close();
+      setImageTaskFromHistory(key.slice('image:'.length));
+      showPage('tools');
+    } else open({ kind: 'jobs', key });
+  };
+  const historyButton = <Button variant="ghost" size="icon-compact" className="docker-jobs-button"
+    title={taskRunning ? '任务记录 · 执行中' : '任务记录'} aria-label="任务记录"
+    aria-description={taskRunning ? '有任务执行中' : undefined}
+    onClick={() => open({ kind: 'jobs' })}><Clock3 size={16} />{taskRunning && <i />}</Button>;
   const confirm = (title: string, command: DockerWrite, details: [string, string][] = [], message?: string, returnTo?: EditableDialog) => {
     setConfirmation('');
     open({ kind: 'confirm', title, command, details, message, returnTo });
@@ -327,8 +345,8 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
         closeDrawer();
       }
     }}>
-      <AppPageHeader className="desktop-page-header docker-header" title="容器管理" icon={<DockerIcon size={20} strokeWidth={1.5} />} truncateTitle
-        titleExtra={page !== 'tools' && <div className="row docker-server">
+      {page !== 'tools' && <><AppPageHeader className="desktop-page-header docker-header" title="容器管理" icon={<DockerIcon size={20} strokeWidth={1.5} />} truncateTitle
+        titleExtra={<div className="row docker-server">
             <EntitySelect kind="server" aria-label="选择服务器" value={currentId || ''} disabled={working || !db.servers.length}
               onValueChange={(value) => { close(); setLogs(undefined); onServer(value); }}
               empty={{ value: '', label: '请选择服务器' }}
@@ -339,17 +357,28 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
             </small>}
         </div>}
         actions={<>
-          {page !== 'tools' && snapshot && <Button variant="ghost" size="icon-compact" title="存储与清理" aria-label="存储与清理" disabled={!ready('containers', 'images', 'networks', 'volumes') || !!error} onClick={() => open({ kind: 'cleanup' })}><DatabaseIcon size={16} /></Button>}
-          <Button variant="ghost" size="icon-compact" className="docker-jobs-button" title={taskRunning ? '任务记录 · 执行中' : '任务记录'} aria-label="任务记录"
-            aria-description={taskRunning ? '有任务执行中' : undefined}
-            onClick={() => open({ kind: 'jobs' })}><Clock3 size={16} />{taskRunning && <i />}</Button>
+          {snapshot && <Button variant="ghost" size="icon-compact" title="存储与清理" aria-label="存储与清理" disabled={!ready('containers', 'images', 'networks', 'volumes') || !!error} onClick={() => open({ kind: 'cleanup' })}><DatabaseIcon size={16} /></Button>}
+          {historyButton}
         </>} />
       <PageTabs<Page> className="service-workspace-tabs docker-tabs" aria-label="容器管理" value={page} onValueChange={showPage}
-        items={tabs} idPrefix={id} controls={(value) => id + '-' + value + '-panel'} />
-      {toolsOpened && <div className="docker-tools" id={id + '-tools-panel'} role="tabpanel" aria-labelledby={id + '-tools'} hidden={page !== 'tools'}>
-        <Suspense fallback={<p className="empty" role="status">正在加载镜像工具…</p>}>
-          <ImageWorkspace api={api} db={db} saved={saved} serviceId={serviceId} dataDir={dataDir} followLogs={followLogs} embedded
+        items={tabs} idPrefix={id} controls={(value) => id + '-' + value + '-panel'} /></>}
+      {toolsOpened && <div className="docker-tools" id={id + '-tools-panel'} hidden={page !== 'tools'}>
+        <Suspense fallback={<>
+          <AppPageHeader className="desktop-page-header docker-header" title="镜像工具" actions={historyButton}
+            leading={<Button variant="ghost" size="icon-compact" aria-label="容器管理" onClick={() => showPage(previousResourcePage.current)}><ArrowLeft size={16} /></Button>} />
+          <p className="empty" role="status">正在加载镜像工具…</p>
+        </>}>
+          <ImageWorkspace api={api} db={db} saved={saved} serviceId={serviceId} dataDir={dataDir} followLogs={followLogs}
             history={imageHistory} importServer={importRequest?.server} importSignal={importRequest?.id}
+            historyTaskId={imageTaskFromHistory} historyAction={historyButton}
+            onBackToResources={() => { setImageTaskFromHistory(undefined); showPage(previousResourcePage.current); }}
+            onLeaveHistoryTask={(returnToHistory) => {
+              setImageTaskFromHistory(undefined);
+              if (returnToHistory) {
+                showPage(historyOriginPage.current);
+                open({ kind: 'jobs' });
+              }
+            }}
             onBackToImages={importRequest ? () => showPage('images') : undefined} />
         </Suspense>
       </div>}
@@ -572,7 +601,7 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
           { kind: 'cleanup', selectedKeys })} />}
       <DockerTaskHistory api={api} open={dialog?.kind === 'jobs'} selectedKey={dialog?.kind === 'jobs' ? dialog.key : undefined}
         dockerJobs={jobs} dockerError={jobError} imageHistory={imageHistory} followLogs={followLogs} configuredServers={db.servers}
-        onSelect={(key) => open({ kind: 'jobs', key })} onClose={close} />
+        onSelect={openTaskFromHistory} onClose={close} />
     </section>
   </>);
 }

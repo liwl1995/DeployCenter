@@ -449,7 +449,10 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
     const buildTask = jobList.getByRole('button', { name: '查看详情', exact: true });
     await expect(buildTask).toHaveCount(1);
     await buildTask.press('Enter');
-    const buildDetail = page.getByRole('dialog', { name: '验收本机构建' });
+    await expect(jobList).toBeHidden();
+    await expect(page.getByRole('tablist', { name: '镜像工具' })).toHaveCount(0);
+    await expect(page.getByRole('heading', { level: 1, name: /验收本机构建 · 镜像构建/ })).toBeVisible();
+    const buildDetail = page.locator('.image-workspace');
     await expect(buildDetail.getByRole('group', { name: '构建阶段' })
       .getByRole('button', { name: '构建阶段夹具 · 构建中断' })).toBeVisible();
     await expect(buildDetail.getByText('验收镜像任务日志', { exact: true })).toBeVisible();
@@ -789,16 +792,20 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
     await tab('镜像').click();
     await expect(detail).toBeVisible();
     await button('关闭资源详情').click();
-    const topLayout = () => page.evaluate(() => ['.docker-header', '.docker-tabs'].map((selector) => {
-      const { x, y, width, height } = document.querySelector(selector)!.getBoundingClientRect();
+    const topLayout = () => page.evaluate(() => ['.docker-header', '.service-workspace-tabs'].map((selector) => {
+      const element = [...document.querySelectorAll(selector)].find((node) => node.getClientRects().length)!;
+      const { x, y, width, height } = element.getBoundingClientRect();
       return [x, y, width, height];
     }));
     const beforeTools = await topLayout();
     await button('导入镜像包').click();
-    await expect(tab('镜像工具')).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByRole('tablist', { name: '容器管理' })).toHaveCount(0);
+    await expect(page.getByRole('tab', { name: '导入到服务器', exact: true })).toHaveAttribute('aria-selected', 'true');
     await expect.poll(topLayout).toEqual(beforeTools);
     await expect(page.getByRole('combobox', { name: '选择服务器', exact: true })).toHaveCount(0);
     await expect(page.getByRole('region', { name: '导入到服务器' }).getByRole('combobox', { name: '服务器', exact: true })).toHaveValue(db.servers[0].id);
+    await page.locator('.image-tool-header').getByRole('button', { name: '容器管理', exact: true }).click();
+    await expect(tab('镜像')).toHaveAttribute('aria-selected', 'true');
 
     for (const [label, theme] of [['浅色', 'light'], ['深色', 'dark']]) {
       await button('设置').click();

@@ -1,5 +1,5 @@
-import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
-import { ArrowLeft, Container, Hammer, Loader2 } from 'lucide-react';
+import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { ArrowLeft, Hammer, Loader2 } from 'lucide-react';
 import { AppPageHeader } from './design/shell/AppPageHeader';
 import { Button } from './design/ui/button';
 import { PageTabs } from './design/ui/page-tabs';
@@ -19,6 +19,7 @@ import {
   imageSize,
 } from './images';
 import { ImageBuildStatus, ImageBuildTask } from './ImageBuildTask';
+import { OpenImageDirectoryButton } from './OpenImageDirectoryButton';
 import { VirtualLogs } from './LogViewer';
 import { fmtTime, localJar, seconds, type Artifact, type Database, type Service } from './model';
 import { type DesktopAPI } from './platform';
@@ -67,9 +68,12 @@ export function ImageWorkspace({
   followLogs,
   dataDir,
   history,
-  embedded = false,
   importServer,
   importSignal,
+  historyTaskId,
+  historyAction,
+  onBackToResources,
+  onLeaveHistoryTask,
   onBackToImages,
 }: {
   api: DesktopAPI;
@@ -79,9 +83,12 @@ export function ImageWorkspace({
   followLogs: boolean;
   dataDir: string;
   history: ImageJobHistory;
-  embedded?: boolean;
   importServer?: string;
   importSignal?: number;
+  historyTaskId?: string;
+  historyAction: ReactNode;
+  onBackToResources: () => void;
+  onLeaveHistoryTask: (returnToHistory: boolean) => void;
   onBackToImages?: () => void;
 }) {
   const [page, setPage] = useState<ImageTab>(importServer ? 'import' : 'build');
@@ -94,12 +101,17 @@ export function ImageWorkspace({
   const tabsId = useId();
   const packageScroll = useRef<HTMLDivElement>(null);
   const packageReturn = useRef<{ id: string; top: number }>(undefined);
+  const toolsBreadcrumb = useRef<HTMLButtonElement>(null);
   const [importBuild, setImportBuild] = useState('');
   const [selected, setSelected] = useState(serviceId);
   const service = db.services.find((entry) => entry.id === selected) || db.services[0];
   const busy = jobs?.some((job) => job.status === 'running') ?? false;
   const activeImport = jobs?.find((job) => job.kind === 'import' && job.status === 'running');
-  const task = jobs?.find((job) => job.id === taskId);
+  const task = jobs?.find((job) => job.id === (historyTaskId || taskId));
+  const localTaskId = historyTaskId ? undefined : task?.id;
+  useLayoutEffect(() => {
+    if (localTaskId) toolsBreadcrumb.current?.focus({ preventScroll: true });
+  }, [localTaskId]);
   useEffect(() => {
     if (importSignal === undefined) return;
     setImportBuild('');
@@ -126,8 +138,21 @@ export function ImageWorkspace({
     setCancelError('');
     void api.cancelImageUpload(id).catch((error) => setCancelError(message(error)));
   };
+  const backFromTask = () => {
+    setCancelError('');
+    if (historyTaskId) onLeaveHistoryTask(true);
+    else setTaskId('');
+  };
+  const toPackages = () => {
+    setCancelError('');
+    setTaskId('');
+    setPage('packages');
+    if (historyTaskId) onLeaveHistoryTask(false);
+  };
   const actions = task ? (
-    <ImageTaskActions job={task} onCancelUpload={cancelUpload} onBack={() => { setCancelError(''); setTaskId(''); }} />
+    <ImageTaskActions key={task.id} job={task} onCancelUpload={cancelUpload} fromHistory={!!historyTaskId}
+      onCancelBuild={() => void api.cancelImageBuild(task.id).catch((error) => setCancelError(message(error)))}
+      onBack={backFromTask} />
   ) : activeImport ? (
     <Button variant="neutral" size="compact" onClick={() => {
       setPage('packages');
@@ -138,44 +163,53 @@ export function ImageWorkspace({
       查看导入任务
     </Button>
   ) : undefined;
+  const detail = !!task || !!historyTaskId;
+  const title = task ? task.name + ' · ' + (task.kind === 'build' ? '镜像构建' : '镜像导入') : '镜像任务';
   return (
     <section className="image-workspace">
-      {embedded ? (task && (
-        <header className={'image-embedded-task row ' + (task.kind === 'build' ? 'image-build-header' : 'spread wrap')}>
-          <h2 title={task.name}>{task.name} · {task.kind === 'build' ? '镜像构建' : '镜像导入'}</h2>
-          {actions}
-        </header>
-      )) : <AppPageHeader
-        className="desktop-page-header"
-        title={
-          task ? task.name + ' · ' + (task.kind === 'build' ? '镜像构建' : '镜像导入') : '镜像工具'
-        }
+      <AppPageHeader
+        className="desktop-page-header docker-header image-tool-header"
+        title={<span className="image-tool-breadcrumb">
+          <Button variant="quiet" size="compact" onClick={() => {
+            setCancelError('');
+            setTaskId('');
+            onBackToResources();
+          }}><ArrowLeft size={14} aria-hidden="true" />容器管理</Button>
+          <span aria-hidden="true">/</span>
+          {detail ? <>
+            <Button ref={toolsBreadcrumb} variant="quiet" size="compact" onClick={toPackages}>镜像工具</Button>
+            <span aria-hidden="true">/</span>
+            <span className="image-tool-current" title={title}>{title}</span>
+          </> : <span className="button button-quiet image-tool-label" aria-current="page">镜像工具</span>}
+        </span>}
         truncateTitle
-        icon={!task ? <Container size={20} strokeWidth={1.5} /> : undefined}
-        actions={actions}
-      />}
+        actions={detail ? <>
+          {actions || <Button variant="neutral" size="compact" onClick={backFromTask}>返回任务记录</Button>}
+          {!historyTaskId && historyAction}
+        </> : historyAction}
+      />
       {cancelError && (
         <p className="image-list-error warning" role="alert">
           {cancelError}
         </p>
       )}
-      {task ? (
-        <ImageTask key={task.id} api={api} job={task} followLogs={followLogs} />
+      {detail ? (
+        task ? <ImageTask key={task.id} api={api} job={task} followLogs={followLogs} />
+          : <p className="empty" role="status">{jobs ? '任务已不在记录中。' : '正在读取镜像任务…'}</p>
       ) : (
         <>
           <PageTabs<ImageTab>
-            className={embedded ? 'service-workspace-tabs image-tool-tabs' : 'service-workspace-tabs'}
-            size={embedded ? 'sm' : undefined}
+            className="service-workspace-tabs image-tool-tabs"
             aria-label="镜像工具"
             value={page}
             onValueChange={setPage}
             items={[...tabs]}
             idPrefix={tabsId}
             controls={(value) => tabsId + '-panel-' + value}
-            trailing={embedded ? <>
+            trailing={<>
               {page === 'import' && onBackToImages && <Button variant="quiet" size="compact" onClick={onBackToImages}>返回镜像</Button>}
               {actions}
-            </> : undefined}
+            </>}
           />
           {error && (
             <div className="image-list-error warning row spread" role="alert">
@@ -770,26 +804,32 @@ function ImageTaskActions({
   job,
   onBack,
   onCancelUpload,
+  onCancelBuild,
+  fromHistory,
 }: {
   job: ImageJob;
   onBack: () => void;
   onCancelUpload: (id: string) => void;
+  onCancelBuild: () => void;
+  fromHistory: boolean;
 }) {
   const now = useImageTime(job.status === 'running');
   const back = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => back.current?.focus({ preventScroll: true }), []);
+  const backButton = fromHistory && <Button ref={back} variant="neutral" size="compact" onClick={onBack}>
+    <ArrowLeft size={16} />返回任务记录
+  </Button>;
   if (job.kind === 'build') return (
     <div className="image-build-actions row">
       <ImageBuildStatus job={job} now={now} />
-      <Button ref={back} variant="neutral" size="compact" onClick={onBack}>
-        <ArrowLeft size={16} />
-        返回镜像包
-      </Button>
+      {fromHistory && job.status === 'running' && <Button variant="neutral" size="compact"
+        disabled={job.cancelling} onClick={onCancelBuild}>取消构建</Button>}
+      {backButton}
     </div>
   );
   return (
     <>
-      <Badge
+      <span role="status"><Badge
         kind={
           job.status === 'failed'
             ? 'danger'
@@ -801,33 +841,28 @@ function ImageTaskActions({
         }
       >
         {jobStatus[job.status]}
-      </Badge>
+      </Badge></span>
       <span className="task-duration">{seconds(((job.finished || now) - job.started) / 1000)}</span>
       <ImageUploadCancel job={job} onCancel={onCancelUpload} />
-      <Button ref={back} variant="neutral" size="compact" onClick={onBack}>
-        <ArrowLeft size={16} />
-        返回镜像包
-      </Button>
+      {backButton}
     </>
   );
 }
 
-export function ImageTask({
+function ImageTask({
   api,
   job,
   followLogs,
-  inHistory = false,
 }: {
   api: DesktopAPI;
   job: ImageJob;
   followLogs: boolean;
-  inHistory?: boolean;
 }) {
   const [focus, setFocus] = useState<{ name: string; nonce: number }>();
   if (job.kind === 'build')
-    return <ImageBuildTask api={api} job={job} followLogs={followLogs} inHistory={inHistory} />;
+    return <ImageBuildTask api={api} job={job} followLogs={followLogs} />;
   return (
-    <div className={inHistory ? 'image-import-task' : 'task-page image-task'}>
+    <div className="task-page image-task">
       <ImageStages job={job} onStage={(name) => setFocus({ name, nonce: Date.now() })} />
       {job.message && (
         <p
@@ -838,8 +873,8 @@ export function ImageTask({
         </p>
       )}
       <ImageTaskLogs api={api} job={job} followLogs={followLogs} focus={focus} />
-      {inHistory && job.remoteFile && <p className="note path">远程临时包 {job.remoteFile}</p>}
-      {inHistory && job.remoteImageId && <p className="note path">镜像 ID {imageIdValue(job.remoteImageId)}</p>}
+      {job.remoteFile && <p className="note path">远程临时包 {job.remoteFile}</p>}
+      {job.remoteImageId && <p className="note path">镜像 ID {imageIdValue(job.remoteImageId)}</p>}
     </div>
   );
 }
@@ -1193,6 +1228,7 @@ function ImportImageForm({
               <Button variant="neutral" disabled={working} onClick={close}>
                 {opened === 'confirm' ? '返回' : '关闭'}
               </Button>
+              {opened === 'inspect' && archive && source && <OpenImageDirectoryButton api={api} source={source} />}
               {opened === 'check' && (
                 <Button disabled={working || !check || busy} onClick={() => setOpened('confirm')}>
                   继续导入

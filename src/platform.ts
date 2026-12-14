@@ -175,6 +175,7 @@ export interface DesktopAPI {
   readImageLogs(id: string): Promise<ImageLogChunk[]>;
   startImageBuild(build: ImageBuild): Promise<ImageJob>;
   inspectImagePackage(source: ImageSource): Promise<ImagePackage>;
+  openImagePackageDirectory(source: ImageSource): Promise<void>;
   checkImageImport(source: ImageSource, serverId: string, credential: string): Promise<ImageCheck & { token: string }>;
   startImageImport(token: string, credential: string): Promise<ImageJob>;
   cancelImageUpload(id: string): Promise<void>;

@@ -23,6 +23,7 @@ const api: DesktopAPI = {
   readImageLogs: (id) => invoke('image-logs', id),
   startImageBuild: (value) => invoke('image-start-build', value),
   inspectImagePackage: (source) => invoke('image-inspect', source),
+  openImagePackageDirectory: (source) => invoke('image-open-directory', source),
   checkImageImport: (source, server, credential) => invoke('image-check-import', source, server, credential),
   startImageImport: (token, credential) => invoke('image-start-import', token, credential),
   cancelImageUpload: (id) => invoke('image-cancel-upload', id),

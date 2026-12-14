@@ -1316,6 +1316,7 @@ async function boot() {
     handle('image-cancel-upload', (value) => imageJobs.cancelUpload(imageIdSchema.parse(value)));
     handle('image-cancel-build', (value) => imageJobs.cancelBuild(imageIdSchema.parse(value)));
     handle('image-inspect', (value) => imageJobs.archive(imageSource(value)));
+    handle('image-open-directory', async (value) => shell.showItemInFolder(await imageJobs.archivePath(imageSource(value))));
     handle('image-start-build', (value) => {
       const parsed = imageBuildSchema.safeParse(value);
       if (!parsed.success) throw new Error(parsed.error.issues[0].message);

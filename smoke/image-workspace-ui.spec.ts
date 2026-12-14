@@ -23,8 +23,9 @@ test('镜像紧凑列表、返回位置、输入控件与固定操作栏', async
     const page = await app.firstWindow();
     const button = (name: string) => page.getByRole('button', { name, exact: true });
     const openImageTools = async () => {
-      await button('容器管理').click();
-      await page.getByRole('tab', { name: '镜像工具', exact: true }).click();
+      await page.locator('.service-sidebar').getByRole('button', { name: '容器管理', exact: true }).click();
+      const entry = page.getByRole('tab', { name: '镜像工具', exact: true });
+      if (await entry.isVisible()) await entry.click();
     };
     await button('服务管理').click();
     await button('添加服务').click();
@@ -167,7 +168,7 @@ test('镜像紧凑列表、返回位置、输入控件与固定操作栏', async
       'aria-valuenow',
       '50',
     );
-    await button('返回镜像包').click();
+    await button('镜像工具').click();
     await filter.getByRole('button', { name: '已结束' }).click();
     const jobSearch = page.getByRole('searchbox', { name: '搜索镜像任务' });
     await jobSearch.fill('记录 29');
@@ -190,7 +191,7 @@ test('镜像紧凑列表、返回位置、输入控件与固定操作栏', async
       page.locator('.image-workspace > header').getByText('构建失败', { exact: true }),
     ).toBeVisible();
     await expect(page.locator('.image-workspace .task-duration')).toBeHidden();
-    await button('返回镜像包').click();
+    await button('镜像工具').click();
     await expect(row).toBeFocused();
     expect(await view.evaluate((el) => el.scrollTop)).toBe(scroll);
     await page.screenshot({ path: info.outputPath('镜像包表格.png') });
@@ -284,10 +285,10 @@ test('镜像紧凑列表、返回位置、输入控件与固定操作栏', async
       await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.setZoomFactor(1.5));
       await expectViewport(page, 600, 400);
       await quickOpen.press('Enter');
-      await expect(button('返回镜像包')).toBeFocused();
+      await expect(button('镜像工具')).toBeFocused();
       await expect(button('取消上传')).toBeInViewport({ ratio: 1 });
       if (theme === 'light') {
-        await button('返回镜像包').press('Enter');
+        await button('镜像工具').press('Enter');
         await expect(table.getByRole('row', { name: /正在导入夹具/ })).toBeFocused();
       }
     }
@@ -297,12 +298,17 @@ test('镜像紧凑列表、返回位置、输入控件与固定操作栏', async
     const history = page.getByRole('dialog', { name: '任务记录', exact: true });
     await history.getByRole('combobox', { name: '类型' }).selectOption('import');
     await history.getByRole('button', { name: '查看详情' }).press('Enter');
-    const importDetail = page.getByRole('dialog', { name: '正在导入夹具' });
+    await expect(history).toBeHidden();
+    await expect(tabs).toHaveCount(0);
+    const importDetail = page.locator('.image-workspace');
     await expect(importDetail.getByRole('progressbar', { name: '文件上传进度' })).toHaveAttribute('aria-valuenow', '50');
     await expect(importDetail.getByRole('button', { name: '取消上传' })).toBeInViewport({ ratio: 1 });
     await importDetail.getByRole('button', { name: '取消上传' }).press('Enter');
     await expect(importDetail.getByRole('status').filter({ hasText: '已取消' })).toBeVisible();
-    await importDetail.getByRole('button', { name: '关闭', exact: true }).last().click();
+    await importDetail.getByRole('button', { name: '返回任务记录', exact: true }).click();
+    await expect(history.getByRole('combobox', { name: '类型' })).toHaveValue('import');
+    await expect(history.getByRole('button', { name: '查看详情' })).toBeFocused();
+    await history.getByRole('button', { name: '关闭', exact: true }).click();
     await expect(page.getByText('已取消', { exact: true })).toBeVisible();
     await expect(button('取消上传')).toHaveCount(0);
     await app.evaluate(({ BrowserWindow }) => {
@@ -352,19 +358,21 @@ test('镜像紧凑列表、返回位置、输入控件与固定操作栏', async
         return running;
       });
     }, { fixture: jobs[1], mavenStep: imageMavenStep });
-    await button('返回镜像包').press('Enter');
+    await button('镜像工具').press('Enter');
     await tab('构建镜像包').click();
     await button('构建并导出').click();
     const failedBuild = table.getByRole('row', { name: '查看镜像任务：快速失败构建' });
-    await expect(page.getByRole('heading', { name: '快速失败构建 · 镜像构建' })).toBeVisible();
+    const failedHeading = page.getByRole('heading', { level: 1, name: /快速失败构建 · 镜像构建/ });
+    await expect(failedHeading).toBeVisible();
     await expect(table).toBeHidden();
     await expect(page.getByRole('alert').getByText('模拟构建失败', { exact: true })).toBeVisible();
     const stages = page.getByRole('group', { name: '构建阶段' });
     await expect(stages.getByRole('button')).toHaveCount(3);
     const inspection = stages.getByRole('button', { name: '构建镜像 · 失败' });
+    await failedHeading.hover();
     await inspection.hover();
     await expect(stages.getByRole('tooltip')).toContainText('构建本地镜像');
-    await page.getByRole('heading', { name: '快速失败构建 · 镜像构建' }).hover();
+    await failedHeading.hover();
     await expect(stages.getByRole('tooltip')).toHaveCount(0);
     await expect(stages.getByRole('button', { name: '导出与校验 · 未执行' })).toBeVisible();
     const log = page.getByRole('log');
@@ -391,7 +399,7 @@ test('镜像紧凑列表、返回位置、输入控件与固定操作栏', async
     await log.evaluate((element) => { element.scrollTop = 0; });
     await expect(log.locator('.deploy-log-sticky')).toHaveCount(0);
     await page.screenshot({ path: info.outputPath('镜像构建失败日志.png') });
-    await button('返回镜像包').click();
+    await button('镜像工具').click();
     await expect(failedBuild).toBeFocused();
     await expect(failedBuild.getByText('失败', { exact: true })).toBeVisible();
 
@@ -424,7 +432,7 @@ test('镜像紧凑列表、返回位置、输入控件与固定操作栏', async
     }
     await runningBuild.click();
     await expect(page.getByRole('heading', { name: '耗时验收构建 · 镜像构建' })).toBeVisible();
-    await button('返回镜像包').click();
+    await button('镜像工具').click();
     await expect(jobSearch).toHaveValue('耗时验收构建');
     await expect(runningBuild).toBeFocused();
 
@@ -434,7 +442,15 @@ test('镜像紧凑列表、返回位置、输入控件与固定操作栏', async
       window.setContentSize(1000, 650);
     });
     await expectViewport(page, 1000, 650);
+    const containerBreadcrumb = page.locator('.image-tool-header').getByRole('button', { name: '容器管理', exact: true });
+    const arrow = containerBreadcrumb.locator('svg');
+    const toolsArrow = (await arrow.boundingBox())!;
+    const toolsLabel = page.locator('.image-tool-header').getByText('镜像工具', { exact: true });
+    const toolsLabelBounds = (await toolsLabel.boundingBox())!;
     await runningBuild.press('Enter');
+    await expect.poll(() => arrow.boundingBox()).toEqual(toolsArrow);
+    await expect.poll(() => toolsLabel.boundingBox()).toEqual(toolsLabelBounds);
+    await expect(button('返回镜像包')).toHaveCount(0);
     const archive = {
       ...build.archive!,
       path: path.join(dir, ...Array(4).fill('project-with-a-long-output-directory'), 'fixture-image.tar'),
@@ -463,6 +479,14 @@ test('镜像紧凑列表、返回位置、输入控件与固定操作栏', async
     const details = page.getByRole('dialog', { name: '镜像包信息' });
     await expect(details.getByText(archive.path, { exact: true })).toBeVisible();
     await expect(details.getByText(archive.hash, { exact: true })).toBeVisible();
+    await app.evaluate(({ ipcMain }) => {
+      ipcMain.removeHandler('deploy:image-open-directory');
+      ipcMain.handle('deploy:image-open-directory', (_event, source: { buildId: string }) => {
+        Reflect.set(globalThis, 'openedImagePackage', source.buildId);
+      });
+    });
+    await details.getByRole('button', { name: '打开所在目录' }).click();
+    await expect.poll(() => app.evaluate(() => Reflect.get(globalThis, 'openedImagePackage'))).toBe(completed.id);
     await page.keyboard.press('Escape');
     await expect(result).toBeFocused();
   } finally {

@@ -27,14 +27,17 @@
 .image-footer {
   justify-content: flex-end;
 }
-.image-embedded-task {
-  flex: none;
-  padding: var(--space-2) var(--space-6);
-  border-bottom: 1px solid var(--line);
+.desktop-page-header.image-tool-header h1 { flex-shrink: 1; max-width: none; }
+.image-tool-breadcrumb {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--fs-body);
 }
-.image-build-header h2 {
-  flex: 1;
-  min-width: 0;
+.image-tool-breadcrumb :is(button, .image-tool-label) { flex: none; padding-inline: var(--space-1); }
+.image-tool-breadcrumb button { -webkit-app-region: no-drag; }
+.image-tool-label { pointer-events: none; }
+.image-tool-current {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -410,7 +413,6 @@
 .docker-drawer .docker-mount-list > li { grid-template-columns: minmax(0, 1fr) max-content; gap: var(--space-1) var(--space-2); }
 .docker-drawer .docker-mount-list > li > div:not(.docker-mount-mode) { grid-column: 1; }
 .docker-drawer .docker-mount-mode { grid-area: 1 / 2 / span 2 / 3; }
-.docker-tools .image-tool-tabs { margin-top: var(--space-2); }
 .image-build-context {
   display: flex;
   flex-wrap: wrap;
@@ -528,7 +530,7 @@
 .docker-compose-files button[aria-pressed='true'] { border-color: rgb(var(--focus-rgb)); }
 .docker-compose-preview { max-height: min(36vh, 260px); }
 @media (max-width: 960px) {
-  .docker-resources, .image-embedded-task { padding-inline: var(--space-4); }
+  .docker-resources { padding-inline: var(--space-4); }
 }
 @media (max-width: 660px) {
   .docker-form-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -560,15 +562,6 @@
 .task-page.image-task {
   padding-top: var(--space-3);
 }
-.image-build-history {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  gap: var(--space-2);
-  min-height: 0;
-  min-width: 0;
-}
-.image-build-history .image-logs { min-height: 112px; }
 .image-build-task .task-result-summary { overflow-wrap: anywhere; }
 .image-result {
   flex: none;

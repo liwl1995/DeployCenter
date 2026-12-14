@@ -5,6 +5,7 @@ import { Button } from './design/ui/button';
 import { entryLevel, type DeploymentLogStage } from './deployment-log';
 import { imageMavenStep, imageSize, type ImageJob } from './images';
 import { LogActivity } from './LogActivity';
+import { OpenImageDirectoryButton } from './OpenImageDirectoryButton';
 import { VirtualLogs } from './LogViewer';
 import { seconds } from './model';
 import type { DesktopAPI } from './platform';
@@ -44,12 +45,11 @@ export function ImageBuildStatus({ job, now }: { job: ImageJob; now: number }) {
 }
 
 export function ImageBuildTask({
-  api, job, followLogs, inHistory,
+  api, job, followLogs,
 }: {
   api: DesktopAPI;
   job: ImageJob;
   followLogs: boolean;
-  inHistory: boolean;
 }) {
   const running = job.status === 'running';
   const now = useImageTime(running);
@@ -99,8 +99,7 @@ export function ImageBuildTask({
     }
   };
 
-  return <div className={inHistory ? 'image-build-task image-build-history' : 'task-page image-task image-build-task'}>
-    {inHistory && <div className="image-build-actions row"><ImageBuildStatus job={job} now={now} /></div>}
+  return <div className="task-page image-task image-build-task">
     <TaskStageStrip stages={stages} active={running} label="构建阶段"
       previewScope={String(focusLine?.nonce ?? '')} details={(index) => {
         const stage = stages[index];
@@ -143,7 +142,10 @@ export function ImageBuildTask({
     </div>
     {job.archiveRemoved && <p className="muted">本机镜像包已清理，重新构建后可导入。</p>}
     {archive && showArchive && <Modal title="镜像包信息" onClose={() => setShowArchive(false)}
-      footer={<Button variant="neutral" size="compact" onClick={() => setShowArchive(false)}>关闭</Button>}>
+      footer={<>
+        <OpenImageDirectoryButton api={api} source={{ buildId: job.id }} />
+        <Button variant="neutral" size="compact" onClick={() => setShowArchive(false)}>关闭</Button>
+      </>}>
       <dl className="image-facts">
         <dt>文件路径</dt>
         <dd><code className="path">{archive.path}</code></dd>

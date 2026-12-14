@@ -67,6 +67,15 @@ afterEach(async () => {
   if (dir.startsWith(base + path.sep)) await rm(dir, { recursive: true, force: true });
 });
 
+it('打开本机镜像包所在目录只验证文件存在，并提示已移动的文件', async () => {
+  const manager = new ImageJobs(dir, { job: vi.fn(), log: vi.fn() });
+  const file = path.join(dir, '镜像包.tar');
+  await expect(manager.archivePath({ file })).rejects.toThrow('已移动或清理');
+  await writeFile(file, '目录定位不读取归档内容');
+  await expect(manager.archivePath({ file })).resolves.toBe(file);
+  await expect(manager.archivePath({ file: dir })).rejects.toThrow('已移动或清理');
+});
+
 it('镜像构建的 Maven 命令保留含空格、单引号和空值的参数边界', async () => {
   const root = path.join(dir, "team's project");
   const wrapper = path.join(root, process.platform === 'win32' ? 'mvnw.cmd' : 'mvnw');

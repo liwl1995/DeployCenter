@@ -1,7 +1,7 @@
-import { lazy, Suspense, useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { Button } from './design/ui/button';
 import type { DockerJob } from './docker-management';
-import { canCancelImageUpload, imageSize, type ImageJob } from './images';
+import { imageSize, type ImageJob } from './images';
 import { VirtualLogs } from './LogViewer';
 import { EntitySelect } from './EntitySelect';
 import type { Server } from './model';
@@ -9,7 +9,6 @@ import type { DesktopAPI } from './platform';
 import { Badge, Modal } from './ui';
 import { imageErrorMessage, type ImageJobHistory } from './use-image-jobs';
 
-const ImageTask = lazy(() => import('./ImageWorkspace').then(({ ImageTask }) => ({ default: ImageTask })));
 export type DockerTaskKey = `docker:${string}` | `image:${string}`;
 
 const kinds = { docker: '容器操作', build: '镜像构建', import: '镜像导入' };
@@ -61,10 +60,7 @@ export function DockerTaskHistory({ api, open, selectedKey, dockerJobs, dockerEr
   const back = useRef<HTMLButtonElement>(null);
   const origin = useRef<{ key: DockerTaskKey; top: number; reveal?: boolean }>(undefined);
   useLayoutEffect(() => {
-    if (!open) {
-      origin.current = undefined;
-      return;
-    }
+    if (!open) return;
     if (selectedKey) {
       const scroll = back.current?.closest('.modal')?.querySelector('.modal-content');
       if (scroll) scroll.scrollTop = 0;
@@ -90,7 +86,7 @@ export function DockerTaskHistory({ api, open, selectedKey, dockerJobs, dockerEr
     })),
   ];
   tasks.sort((left, right) => right.started - left.started);
-  const active = tasks.find((task) => task.key === selectedKey);
+  const active = dockerJobs.find((job) => `docker:${job.id}` === selectedKey);
   const servers = [...new Set([...tasks.flatMap((task) => task.server ? [task.server] : []), filters.server].filter(Boolean))]
     .sort((left, right) => left.localeCompare(right));
   const term = filters.query.trim().toLocaleLowerCase();
@@ -100,9 +96,6 @@ export function DockerTaskHistory({ api, open, selectedKey, dockerJobs, dockerEr
     (!term || [task.title, task.target, task.server, task.kind !== 'docker' ? task.job.archive?.name : undefined]
       .some((value) => value?.toLocaleLowerCase().includes(term))));
   const loading = dockerError === undefined || (!imageHistory.jobs && !imageHistory.error);
-  const cancel = active?.kind === 'docker' && active.job.canCancel ? { label: '取消任务', run: () => api.dockerCancel(active.job.id) }
-    : active && active.kind !== 'docker' && canCancelImageUpload(active.job) ? { label: '取消上传', run: () => api.cancelImageUpload(active.job.id) }
-    : active?.kind === 'build' && active.status === 'running' ? { label: '取消构建', run: () => api.cancelImageBuild(active.job.id) } : undefined;
 
   function backToList() {
     if (!origin.current && selectedKey) {
@@ -113,35 +106,31 @@ export function DockerTaskHistory({ api, open, selectedKey, dockerJobs, dockerEr
     onSelect();
   }
   function dismiss() {
+    origin.current = undefined;
     setCancelError(undefined);
     onClose();
   }
 
   return <Modal title={active?.title || (selectedKey ? '任务详情' : '任务记录')} wide size="detail" onClose={dismiss} footer={<>
     {selectedKey && <Button ref={back} variant="neutral" onClick={backToList}>返回任务记录</Button>}
-    {cancel && active && <Button variant="neutral" disabled={cancelling === active.key || (active.kind !== 'docker' && active.job.cancelling)}
+    {active?.canCancel && selectedKey && <Button variant="neutral" disabled={cancelling === selectedKey}
       onClick={() => {
         setCancelError(undefined);
-        setCancelling(active.key);
-        void cancel.run().catch((reason) => setCancelError({ key: active.key, message: imageErrorMessage(reason) }))
-          .finally(() => setCancelling((key) => key === active.key ? undefined : key));
-      }}>{cancel.label}</Button>}
+        setCancelling(selectedKey);
+        void api.dockerCancel(active.id).catch((reason) => setCancelError({ key: selectedKey, message: imageErrorMessage(reason) }))
+          .finally(() => setCancelling((key) => key === selectedKey ? undefined : key));
+      }}>取消任务</Button>}
     <Button variant="neutral" onClick={dismiss}>{active?.status === 'running' ? '后台执行' : '关闭'}</Button>
   </>}>
-    {selectedKey ? <div className={active && active.kind !== 'import' ? 'docker-task-log-detail' : 'docker-modal-stack'}>
+    {selectedKey ? <div className="docker-task-log-detail">
       {active ? <>
-        {active.kind !== 'build' && <p className="note" role="status">{kinds[active.kind]} · {active.server || '本机构建'} · {statuses[active.status]}
-          {active.kind === 'docker' && active.status === 'running' && !active.job.canCancel && ' · 正在执行远端操作'}</p>}
+        <p className="note" role="status">{kinds.docker} · {active.server || '本机构建'} · {statuses[active.status]}
+          {active.status === 'running' && !active.canCancel && ' · 正在执行远端操作'}</p>
         <p className="note">开始于 {new Date(active.started).toLocaleString()}{active.finished && ' · 结束于 ' + new Date(active.finished).toLocaleString()}</p>
         {active.target && <p className="note path">资源 · {active.target}</p>}
-        {active.kind === 'docker' && active.job.volumeTransfer &&
-          <VolumeTransferProgress transfer={active.job.volumeTransfer} running={active.status === 'running'} />}
-        {active.kind === 'docker'
-          ? <div className="docker-log-body"><VirtualLogs key={active.key} compact grouped={false} initialFollow={followLogs} missingTimeLabel="—"
-            entries={active.job.lines.map((text, index) => ({ text, id: String(index), time: active.job.lineTimes?.[index] ?? undefined }))} /></div>
-          : <Suspense fallback={<p className="note" role="status">正在加载镜像任务…</p>}>
-            <ImageTask key={active.key} api={api} job={active.job} followLogs={followLogs} inHistory />
-          </Suspense>}
+        {active.volumeTransfer && <VolumeTransferProgress transfer={active.volumeTransfer} running={active.status === 'running'} />}
+        <div className="docker-log-body"><VirtualLogs key={active.id} compact grouped={false} initialFollow={followLogs} missingTimeLabel="—"
+          entries={active.lines.map((text, index) => ({ text, id: String(index), time: active.lineTimes?.[index] ?? undefined }))} /></div>
       </> : <p className="note" role="status">{loading ? '正在读取任务…' : '任务已不在记录中，请返回列表。'}</p>}
       {cancelError && cancelError.key === selectedKey && <p className="warning" role="alert">{cancelError.message}</p>}
     </div> : <div ref={list} className="docker-modal-stack">

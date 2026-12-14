@@ -288,13 +288,25 @@ export class ImageJobs {
 
   async archive(source: ImageSource) {
     if ('file' in source) return inspectImageArchive(source.file);
-    const job = (await this.list()).find((candidate) => candidate.id === source.buildId);
+    const saved = await this.savedArchive(source.buildId);
+    const archive = await inspectImageArchive(saved.path);
+    if (archive.hash !== saved.hash) throw new Error('镜像包内容已发生变化，请重新构建');
+    return archive;
+  }
+
+  async archivePath(source: ImageSource) {
+    const file = 'file' in source ? source.file : (await this.savedArchive(source.buildId)).path;
+    if (!(await stat(file).catch(() => undefined))?.isFile())
+      throw new Error('镜像包已移动或清理，请重新选择文件。');
+    return file;
+  }
+
+  private async savedArchive(buildId: string) {
+    const job = (await this.list()).find((candidate) => candidate.id === buildId);
     if (job?.kind !== 'build' || job.status !== 'success' || !job.archive)
       throw new Error('请选择已生成的镜像包');
     if (job.archiveRemoved) throw new Error('本机镜像包已清理，请重新构建');
-    const archive = await inspectImageArchive(job.archive.path);
-    if (archive.hash !== job.archive.hash) throw new Error('镜像包内容已发生变化，请重新构建');
-    return archive;
+    return job.archive;
   }
 
   private start(job: ImageJob, action: (job: ImageJob, dir: string, run: JobRun) => Promise<void>) {
