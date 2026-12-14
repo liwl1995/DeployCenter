@@ -64,6 +64,7 @@ const api: DesktopAPI = {
   serviceInfo: (id, file) => invoke('service-info', id, file),
   precheck: (request) => invoke('precheck', request),
   toolInfo: (id, draft) => invoke('tool-info', id, draft),
+  checkServicePaths: (paths) => invoke('service-paths', paths),
   sshAliases: (file) => invoke('ssh-aliases', file),
   testDraft: (server, credential) => invoke('test-draft', server, credential),
   diagnose: (target, kind, credential) => invoke('diagnose', target, kind, credential),

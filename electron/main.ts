@@ -48,7 +48,7 @@ import { dockerLogServerKey } from '../src/docker-management';
 import { DockerManagement } from './docker-management';
 import { parseApproval } from './validate';
 import { Controller } from './controller';
-import { detectJdks, inspectJar, checkJdk, serviceInfo } from './files';
+import { checkServicePaths, detectJdks, inspectJar, checkJdk, serviceInfo } from './files';
 import { runBatch, runProcess } from './process';
 import { ImageJobs, imageBuildSchema, imageDistributions, imageEngineSchema, imageIdSchema, imageSourceSchema, probeImageEngine } from './images';
 import { checkImageImport } from './image-import';
@@ -1196,6 +1196,10 @@ async function boot() {
         ...db, services: [draft as Service], targets: [], presets: [],
       });
       return toolInfo(config, serviceId, path.join(dataDir, 'tmp'), true);
+    });
+    handle('service-paths', (value) => {
+      const localPath = z.string().max(32767);
+      return checkServicePaths(z.object({ root: localPath, workDir: localPath, jarDir: localPath, jarName: localPath }).parse(value));
     });
     handle('ssh-aliases', (file) => aliases(file === undefined ? undefined : text(file)));
     handle('detect-jdks', () => detectJdks());

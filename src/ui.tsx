@@ -10,6 +10,7 @@ import {
   type ReactNode,
   type ReactElement,
   type Ref,
+  type ComponentPropsWithoutRef,
 } from 'react';
 import { createPortal } from 'react-dom';
 import { helpFor } from './field-help';
@@ -501,6 +502,12 @@ export function download(name: string, content: string, type = 'text/plain') {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+export function InputWithEnd({ end, ...input }: ComponentPropsWithoutRef<'input'> & { end?: ReactNode }) {
+  return end === undefined ? <input {...input} /> : <div className="input-with-end">
+    <input {...input} />{end}
+  </div>;
+}
+
 export function PathInput({
   value,
   onChange,
@@ -514,6 +521,9 @@ export function PathInput({
   defaultPath,
   onPick,
   onError,
+  end,
+  onBlur,
+  'aria-invalid': invalid,
 }: {
   id?: string;
   value: string;
@@ -527,10 +537,13 @@ export function PathInput({
   defaultPath?: string;
   onPick?: (path: string) => void;
   onError?: (error: unknown) => void;
+  end?: ReactNode;
+  onBlur?: ComponentPropsWithoutRef<'input'>['onBlur'];
+  'aria-invalid'?: boolean;
 }) {
   return (
     <div className="path-input">
-      <input
+      <InputWithEnd
         id={id}
         aria-label={label}
         required={required}
@@ -541,6 +554,9 @@ export function PathInput({
         title={browseOnly && value ? value : undefined}
         placeholder={browseOnly ? '尚未选择' : placeholder}
         onChange={(e) => onChange(e.target.value)}
+        onBlur={onBlur}
+        aria-invalid={invalid}
+        end={end}
       />
       {desktop && (
         <Button

@@ -1,10 +1,10 @@
 import { Button } from './design/ui/button';
-import { useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode, type Ref } from 'react';
+import { useContext, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode, type Ref } from 'react';
 import { PageTabs } from './design/ui/page-tabs';
 import type { DiagnosticResult } from './features';
 import { localJar } from './model';
 import { ShieldCheck } from 'lucide-react';
-import { Field, Switch, Demo, Modal, PathInput } from './ui';
+import { Field, Switch, Demo, Modal, PathInput, InputWithEnd } from './ui';
 import { CredentialPrompt } from './DesktopViews';
 import { EntitySelect } from './EntitySelect';
 import { serverIdentity } from './ServersWorkspace';
@@ -24,6 +24,9 @@ import { prototype } from './defaults';
 import { mavenInstallations, mavenPathKey } from './maven';
 import { ToastContext, type Notify } from './Toast';
 import { useDiscardChanges } from './UnsavedChanges';
+import { HealthTimingPreview } from './HealthTimingPreview';
+import { ServicePathStatus, useServicePathChecks } from './ServicePathStatus';
+import { servicePathDependents, type ServicePathField, type ServicePathIssues } from './service-paths';
 type SaveProps<T> = { initial: T; db: Database; onSave: (value: T) => void; onClose: () => void; onDirtyChange?: (changed: boolean) => void };
 
 function sameDraft(a: object, b: object) {
@@ -47,9 +50,10 @@ const targetDraft = (target: Target) => ({
   health: { ...target.health, location: target.health.location || 'remote' },
   backup: { ...target.backup, keepLast: target.backup.keepLast ?? 0 },
 });
-const Submit = ({ onClose, children, className = 'modal-actions' }: {
+const Submit = ({ onClose, children, saving, className = 'modal-actions' }: {
   onClose: () => void;
   children?: ReactNode;
+  saving?: boolean;
   className?: string;
 }) => (
   <footer className={className}>
@@ -57,7 +61,7 @@ const Submit = ({ onClose, children, className = 'modal-actions' }: {
       取消
     </Button>
     {children}
-    <Button variant="default" size="compact" type="submit">
+    <Button variant="default" size="compact" type="submit" busy={saving}>
       保存配置
     </Button>
   </footer>
@@ -71,6 +75,20 @@ function relativeProjectDirectory(root: string, directory: string) {
   return selected.toLowerCase().startsWith(project.toLowerCase() + '/')
     ? selected.slice(project.length + 1).replace(/\//g, '\\')
     : directory;
+}
+
+const buildDirectoryLabels = { root: '项目根目录', workDir: '构建工作目录' } as const;
+function invalidBuildDirectory(issues: ServicePathIssues) {
+  if (issues.root?.status === 'error') return 'root';
+  if (issues.workDir?.status === 'error') return 'workDir';
+}
+
+function buildVerificationMessage(reason: string) {
+  const detail = reason.replace(/^Error invoking remote method '[^']+':\s*/, '').replace(/^Error:\s*/, '');
+  if (/\b(?:ENOENT|ENOTDIR)\b/.test(detail)) return '找不到构建所需的目录或程序，请检查项目目录、JDK 和 Maven 配置。';
+  if (/\b(?:EACCES|EPERM)\b/.test(detail)) return '无法访问构建所需的目录或程序，请检查本机权限。';
+  const firstLine = detail.trim().split(/\r?\n/, 1)[0];
+  return /[\u3400-\u9fff]/.test(firstLine) ? firstLine : '请检查项目目录、JDK 和 Maven 配置。';
 }
 
 export function ServiceForm({ initial, db, onSave, onClose, onDirtyChange, onNotify, inDialog = false, draft,
@@ -97,19 +115,54 @@ export function ServiceForm({ initial, db, onSave, onClose, onDirtyChange, onNot
       .filter(([key, value]) => !Object.is(value, initial[key as keyof Service]))));
   };
   const [probing, setProbing] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const form = useRef<HTMLFormElement>(null);
   const revision = useRef(0);
+  const paths = useServicePathChecks(v);
+  const existing = db.services.some((service) => service.id === initial.id);
+  const checkOpeningPaths = useEffectEvent(() => { void paths.check(); });
+  useEffect(() => { if (existing) checkOpeningPaths(); }, [existing, initial.id]);
   const update = (key: keyof Service, value: string) => set((old) => ({ ...old, [key]: value }));
   const mavens = mavenInstallations(db);
   const maven = v.mavenPath ? mavenPathKey(v.mavenPath) : '';
-  useEffect(() => () => { revision.current++; }, [v, db.jdks]);
+  useLayoutEffect(() => () => { revision.current++; }, [v, db.jdks]);
+  const pathControl = (field: ServicePathField, label: string) => {
+    const result = paths.current(field)?.result;
+    return {
+      end: desktop ? <ServicePathStatus label={label} result={result} /> : undefined,
+      'aria-invalid': result?.status === 'error' || undefined,
+      onBlur: () => {
+        if (!paths.current(field)) void paths.check(servicePathDependents[field]);
+      },
+    };
+  };
+  const pickPath = (field: 'root' | 'workDir' | 'jarDir', path: string) => {
+    const value = field === 'root' ? path : relativeProjectDirectory(v.root, path);
+    update(field, value);
+    void paths.check(servicePathDependents[field], { ...v, [field]: value });
+  };
+  function checkBuildDirectories(issues: ServicePathIssues | undefined, title: string) {
+    if (!issues) {
+      onNotify('error', title, '无法检查本机目录，请重试。');
+      return false;
+    }
+    const field = invalidBuildDirectory(issues);
+    if (!field) return true;
+    const label = buildDirectoryLabels[field];
+    onNotify('error', title, `${label}：${issues[field]!.message}`);
+    form.current?.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)?.focus();
+    return false;
+  }
   async function verify() {
-    if (!desktop || probing) return;
+    if (!desktop || probing || saving) return;
     const current = revision.current;
     setProbing(true);
     let failure: string | undefined;
     try {
+      const issues = await paths.check();
+      if (current !== revision.current || !checkBuildDirectories(issues, '构建配置验证失败')) return;
       const result = await desktop.toolInfo(v.id, v);
-      if (!result.available) failure = result.reason;
+      if (!result.available) failure = result.reason || '';
     } catch (error) {
       failure = error instanceof Error ? error.message : String(error);
     } finally {
@@ -117,13 +170,23 @@ export function ServiceForm({ initial, db, onSave, onClose, onDirtyChange, onNot
     }
     if (current !== revision.current) return;
     if (failure === undefined) onNotify('success', '构建配置验证通过');
-    else onNotify('error', '构建配置验证失败', failure || '请检查项目目录、JDK 和 Maven 配置');
+    else onNotify('error', '构建配置验证失败', buildVerificationMessage(failure));
   }
   return (<>
     <form
+      ref={form}
       className={inDialog ? 'modal-form' : 'service-build-form'}
-      onSubmit={(e) => {
+      onSubmit={async (e) => {
         e.preventDefault();
+        if (saving) return;
+        if (desktop) {
+          const current = revision.current;
+          setSaving(true);
+          const issues = await paths.check();
+          if (!form.current?.isConnected) return;
+          setSaving(false);
+          if (current !== revision.current || !checkBuildDirectories(issues, '无法保存服务配置')) return;
+        }
         onSave(v);
       }}
     >
@@ -145,12 +208,15 @@ export function ServiceForm({ initial, db, onSave, onClose, onDirtyChange, onNot
             required
             value={v.root}
             onChange={(value) => update('root', value)}
+            onPick={(value) => pickPath('root', value)}
+            {...pathControl('root', '项目根目录')}
           />
         </Field>
         <Field label="构建工作目录" hint="相对路径以项目根目录解析">
           <PathInput label="构建工作目录" kind="directory" required value={v.workDir} defaultPath={v.root}
             onChange={(value) => update('workDir', value)}
-            onPick={(value) => update('workDir', relativeProjectDirectory(v.root, value))}
+            onPick={(value) => pickPath('workDir', value)}
+            {...pathControl('workDir', '构建工作目录')}
             onError={(reason) => onNotify('error', '无法浏览构建工作目录', String(reason))} />
         </Field>
         <Field label="构建 JDK">
@@ -221,25 +287,27 @@ export function ServiceForm({ initial, db, onSave, onClose, onDirtyChange, onNot
         <Field label="产物目录">
           <PathInput label="产物目录" kind="directory" required value={v.jarDir} defaultPath={v.root} placeholder="例如 target"
             onChange={(value) => update('jarDir', value)}
-            onPick={(value) => update('jarDir', relativeProjectDirectory(v.root, value))}
+            onPick={(value) => pickPath('jarDir', value)}
+            {...pathControl('jarDir', '产物目录')}
             onError={(reason) => onNotify('error', '无法浏览产物目录', String(reason))} />
         </Field>
         <Field label="本地 JAR 文件名" hint="各部署目标可配置不同的远程文件名">
-          <input
+          <InputWithEnd
             required
             pattern="[^/\\]+\.jar"
             value={v.jarName}
             placeholder="例如 example-app.jar"
             onChange={(e) => update('jarName', e.target.value)}
+            {...pathControl('jarName', '本地 JAR 文件名')}
           />
         </Field>
       </div>
-      {v.root && v.jarDir && v.jarName && <p className="note path">本地 JAR · {localJar(v)}</p>}
+      {!desktop && v.root && v.jarDir && v.jarName && <p className="note path">本地 JAR · {localJar(v)}</p>}
       <p className="note">
         <ShieldCheck size={16} /> JAVA_HOME 和 PATH 只作用于本次构建进程，不修改系统环境变量。
       </p>
       </div>
-      <Submit onClose={inDialog ? onClose : discard.requestClose} className={inDialog ? undefined : 'deployment-footer service-build-actions'}>
+      <Submit onClose={inDialog ? onClose : discard.requestClose} saving={saving} className={inDialog ? undefined : 'deployment-footer service-build-actions'}>
         {desktop && <Button type="button" variant="neutral" size="compact" busy={probing}
           onClick={() => void verify()}>验证</Button>}
       </Submit>
@@ -565,6 +633,7 @@ export function TargetForm({ initial, db, onSave, onClose, onDirtyChange, initia
   }
   const health = <K extends keyof Health>(key: K, value: Health[K]) =>
     update('health', { ...v.health, [key]: value });
+  const canChooseHealthLocation = !!desktop && (v.health.type === 'http' || v.health.type === 'tcp');
   const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!lastStep) return;
@@ -788,7 +857,7 @@ export function TargetForm({ initial, db, onSave, onClose, onDirtyChange, initia
       </div>
       <div role="tabpanel" id={tabId + '-panel-健康检查'} aria-labelledby={tabId + '-健康检查'} hidden={tab !== '健康检查'}>
         <div className="form-grid">
-          <Field label="检查方式" wide>
+          <Field label="检查方式" wide={!canChooseHealthLocation}>
             <select
               value={v.health.type}
               onChange={(e) => health('type', e.target.value as Health['type'])}
@@ -799,8 +868,8 @@ export function TargetForm({ initial, db, onSave, onClose, onDirtyChange, initia
               <option value="command">自定义远程命令</option>
             </select>
           </Field>
-          {desktop && ['http', 'tcp'].includes(v.health.type) && (
-            <Field label="检查位置" wide>
+          {canChooseHealthLocation && (
+            <Field label="检查位置">
               <select
                 value={v.health.location || 'remote'}
                 onChange={(e) => health('location', e.target.value as 'local' | 'remote')}
@@ -825,49 +894,32 @@ export function TargetForm({ initial, db, onSave, onClose, onDirtyChange, initia
               >
                 <input value={v.health.value} onChange={(e) => health('value', e.target.value)} />
               </Field>
-              <Field label="单次超时（秒）">
-                <input
-                  type="number"
-                  min="1"
-                  value={v.health.timeout}
-                  onChange={(e) => health('timeout', +e.target.value)}
-                />
-              </Field>
-              <Field label="启动等待（秒）">
-                <input
-                  type="number"
-                  min="0"
-                  max="3600"
-                  value={v.health.startDelay}
-                  onChange={(e) => health('startDelay', +e.target.value)}
-                />
-              </Field>
-              <Field label="最长等待窗口（秒）">
-                <input
-                  type="number"
-                  min="1"
-                  max="3600"
-                  value={v.health.maxWait}
-                  onChange={(e) => health('maxWait', +e.target.value)}
-                />
-              </Field>
-              <Field label="重试间隔（秒）">
-                <input
-                  type="number"
-                  min="1"
-                  value={v.health.interval}
-                  onChange={(e) => health('interval', +e.target.value)}
-                />
-              </Field>
+              <div className="health-timing-fields wide">
+                <Field label="启动等待（秒）">
+                  <input type="number" min="0" max="3600" value={v.health.startDelay}
+                    onChange={(e) => health('startDelay', +e.target.value)} />
+                </Field>
+                <Field label="单次超时（秒）">
+                  <input type="number" min="1" value={v.health.timeout}
+                    onChange={(e) => health('timeout', +e.target.value)} />
+                </Field>
+                <Field label="最长等待窗口（秒）">
+                  <input type="number" min="1" max="3600" value={v.health.maxWait}
+                    onChange={(e) => health('maxWait', +e.target.value)} />
+                </Field>
+                <Field label="重试间隔（秒）">
+                  <input type="number" min="1" value={v.health.interval}
+                    onChange={(e) => health('interval', +e.target.value)} />
+                </Field>
+              </div>
             </>
           )}
         </div>
         {v.health.type !== 'none' && (
-          <p className="note">
-            启动命令和容器校验通过后先等待 {v.health.startDelay} 秒，再在 {v.health.maxWait}{' '}
-            秒内每隔 {v.health.interval}{' '}
-            秒探测。通过即继续，窗口结束仍未通过则判失败。有可用备份时，可在任务详情发起回滚并确认。
-          </p>
+          <>
+            <HealthTimingPreview health={v.health} />
+            <p className="note">有可用备份时，可在任务详情发起回滚并确认。</p>
+          </>
         )}
         <p className="note">
           {desktop

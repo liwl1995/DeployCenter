@@ -10,6 +10,7 @@ import {
   sameServer,
 } from '../electron/workspace';
 import { parseServer } from '../electron/validate';
+import { checkServicePaths } from '../electron/files';
 import { seed, shellQuote } from '../src/model';
 import type { ToolResult } from '../src/features';
 import type { Transport } from '../electron/ssh';
@@ -28,6 +29,30 @@ const tool = async (): Promise<ToolResult> => ({
   workDir: 'fixture',
   available: true,
   reason: '',
+});
+it('本机路径按构建规则解析，区分目录错误和待生成的 JAR', async () => {
+  const base = path.resolve('.test-data');
+  await fs.mkdir(base, { recursive: true });
+  const root = await fs.mkdtemp(path.join(base, 'service-paths-'));
+  roots.push(root);
+  const output = path.join(root, 'target');
+  const draft = { root, workDir: '.', jarDir: 'target', jarName: '未生成.jar' };
+  const noOutput = await checkServicePaths(draft);
+  expect(noOutput.jarDir).toEqual({ status: 'warning', message: '未找到目录或尚未构建', path: output });
+  expect(noOutput.jarName).toBeUndefined();
+  await fs.mkdir(output);
+  const absent = await checkServicePaths(draft);
+  expect(absent.root).toBeUndefined();
+  expect(absent.jarDir).toBeUndefined();
+  expect(absent.jarName).toEqual({ status: 'warning', message: '未找到 JAR 或尚未构建', path: path.join(output, draft.jarName) });
+  await fs.writeFile(path.join(output, draft.jarName), '路径检查无需打开归档');
+  const found = await checkServicePaths({ ...draft, workDir: path.join(output, draft.jarName), jarDir: output });
+  expect(found.jarName).toBeUndefined();
+  expect(found.workDir).toMatchObject({ status: 'error', message: '该路径不是目录' });
+  const invalidRoot = await checkServicePaths({ ...draft, root: path.join(root, 'missing') });
+  expect(invalidRoot.root).toMatchObject({ status: 'error' });
+  expect(invalidRoot.workDir).toBeUndefined();
+  expect(invalidRoot.jarDir).toBeUndefined();
 });
 describe('1.2.0 动态预检与只读操作', () => {
   it('重新构建缺少 JDK 时不可通过；现有 JAR 不依赖 JDK，并提示同线上指纹', async () => {

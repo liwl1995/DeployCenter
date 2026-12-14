@@ -7,10 +7,48 @@ import { BlobReader, ZipReader, TextWriter } from '@zip.js/zip.js';
 import { shellQuote, type Artifact, type Database, type Service } from '../src/model';
 import { copyableBatchCommand, isWindowsBatch, powerShellLiteral, runBatch, runProcess, splitArguments, type ProcessOptions } from './process';
 import type { ServiceInfo } from '../src/platform';
+import type { ServicePathField, ServicePathIssue, ServicePaths, ServicePathIssues } from '../src/service-paths';
 
 export const resolveLocal = (root: string, value: string) =>
   path.isAbsolute(value) ? path.normalize(value) : path.resolve(root, value);
 export const jarPath = (s: Service) => path.join(resolveLocal(s.root, s.jarDir), s.jarName);
+
+export async function checkServicePaths(draft: ServicePaths): Promise<ServicePathIssues> {
+  const issues: ServicePathIssues = {};
+  const inspect = async (absolute: string, field: ServicePathField): Promise<ServicePathIssue | undefined> => {
+    const jar = field === 'jarName';
+    let item;
+    try { item = await stat(absolute); }
+    catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      const missing = code === 'ENOENT' || code === 'ENOTDIR';
+      if (missing && (jar || field === 'jarDir')) return {
+        path: absolute, status: 'warning',
+        message: jar ? '未找到 JAR 或尚未构建' : '未找到目录或尚未构建',
+      };
+      return {
+        path: absolute, status: 'error',
+        message: missing ? '未找到目录' : jar ? '无法访问 JAR，请检查路径和权限' : '无法访问目录，请检查路径和权限',
+      };
+    }
+    if (jar ? !item.isFile() : !item.isDirectory()) return {
+      path: absolute, status: 'error', message: jar ? '该路径不是文件' : '该路径不是目录',
+    };
+  };
+  const root = draft.root.trim() ? path.resolve(draft.root) : '';
+  issues.root = root ? await inspect(root, 'root') : { status: 'error', path: '', message: '请填写项目根目录' };
+  if (!draft.workDir.trim()) issues.workDir = { status: 'error', path: '', message: '请填写构建工作目录' };
+  // 相对路径依赖项目根目录，根目录错误时只反馈根因。独立的绝对路径仍可检查。
+  await Promise.all((['workDir', 'jarDir'] as const).map(async (key) => {
+    const value = draft[key];
+    if (!value.trim() || (!path.isAbsolute(value) && (!root || issues.root))) return;
+    const absolute = resolveLocal(root, value);
+    issues[key] = await inspect(absolute, key);
+    if (key === 'jarDir' && !issues[key] && /^[^/\\\x00-\x1f\x7f]+\.jar$/i.test(draft.jarName))
+      issues.jarName = await inspect(path.join(absolute, draft.jarName), 'jarName');
+  }));
+  return issues;
+}
 export async function fileHash(file: string, signal?: AbortSignal): Promise<string> {
   const hash = createHash('sha256');
   for await (const chunk of createReadStream(file, { signal })) hash.update(chunk as Buffer);

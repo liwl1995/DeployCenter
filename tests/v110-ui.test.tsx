@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Field, Modal } from '../src/ui';
 import { TargetForm } from '../src/forms';
@@ -35,6 +35,7 @@ it('健康检查可保存启动等待和分钟级窗口，原配置编辑时使�
   const user = userEvent.setup();
   render(<TargetForm initial={db.targets[3]} db={db} onSave={onSave} onClose={() => {}} />);
   await user.click(screen.getByRole('tab', { name: '健康检查' }));
+  const preview = () => within(screen.getByRole('region', { name: '健康检查时间轴' }));
   await user.selectOptions(screen.getByLabelText('检查方式'), 'http');
   expect(screen.getByText(/有可用备份时，可在任务详情发起回滚并确认/)).toBeTruthy();
   await user.click(screen.getByRole('button', { name: '最长等待窗口（秒）说明' }));
@@ -46,6 +47,12 @@ it('健康检查可保存启动等待和分钟级窗口，原配置编辑时使�
   await user.type(screen.getByLabelText('启动等待（秒）'), '30');
   await user.clear(screen.getByLabelText('最长等待窗口（秒）'));
   await user.type(screen.getByLabelText('最长等待窗口（秒）'), '600');
+  expect(preview().getByText('等待 30 秒')).toBeTruthy();
+  expect(preview().getByText('从首次探测起最多 600 秒')).toBeTruthy();
+  fireEvent.change(screen.getByLabelText('单次超时（秒）'), { target: { value: '8' } });
+  fireEvent.change(screen.getByLabelText('重试间隔（秒）'), { target: { value: '11' } });
+  expect(preview().getByText('单次最多 8 秒')).toBeTruthy();
+  expect(preview().getByText('未通过后等待 11 秒再试')).toBeTruthy();
   await user.click(screen.getByRole('button', { name: '下一步' }));
   await user.click(screen.getByRole('button', { name: '保存配置' }));
   expect(onSave).toHaveBeenCalledOnce();

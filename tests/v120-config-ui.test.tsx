@@ -10,6 +10,7 @@ const bridge = vi.hoisted(() => ({
   checkTool: vi.fn(),
   detectMavens: vi.fn(),
   toolInfo: vi.fn(),
+  checkServicePaths: vi.fn(),
   choose: vi.fn(),
 }));
 vi.mock('../src/platform', async (original) => ({
@@ -21,6 +22,7 @@ import { MoreMenu, DeleteEntity } from '../src/EntityActions';
 import { BuildEnvironment, useBuildEnvironmentChecks } from '../src/BuildEnvironment';
 import { seed, type Database } from '../src/model';
 import { useState } from 'react';
+import type { ServicePathIssues } from '../src/service-paths';
 beforeEach(() => {
   vi.clearAllMocks();
   bridge.sshAliases.mockResolvedValue({
@@ -35,6 +37,7 @@ beforeEach(() => {
     time: '2026-11-04T00:00:00Z',
   });
   bridge.save.mockResolvedValue(undefined);
+  bridge.checkServicePaths.mockResolvedValue({});
   bridge.checkTool.mockResolvedValue('Java 21 测试版本');
   bridge.toolInfo.mockImplementation(async (id: string) => ({
     serviceId: id,
@@ -134,6 +137,18 @@ it('SSH 私钥验证先复用已保存口令，失败后可单独输入本次口
   expect(bridge.testDraft).toHaveBeenLastCalledWith(server, 'only-this-check');
   expect(bridge.save).not.toHaveBeenCalled();
 });
+it('有关联目标的服务器修改 SSH 配置文件也直接保存', async () => {
+  const db = seed(), user = userEvent.setup(), save = vi.fn();
+  const initial = { ...db.servers[0], auth: 'alias' as const, sshConfigFile: 'C:\\example\\old.conf' };
+  db.servers[0] = initial;
+  db.targets = [{ ...db.targets[0], name: '正式验收目标', serverId: initial.id, production: true }];
+  render(<ServerForm initial={initial} db={db} onSave={save} onClose={() => {}} />);
+  const file = screen.getByLabelText('SSH 配置文件（可选）');
+  fireEvent.change(file, { target: { value: 'C:\\example\\new.conf' } });
+  await user.click(screen.getByRole('button', { name: '保存配置' }));
+  expect(screen.queryByRole('dialog', { name: '确认变更服务器连接' })).toBeNull();
+  expect(save).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ sshConfigFile: 'C:\\example\\new.conf' }));
+});
 it('本机构建路径浏览以项目根目录开始，保留项目相对路径和手动编辑', async () => {
   const user = userEvent.setup();
   const db = seed();
@@ -149,7 +164,63 @@ it('本机构建路径浏览以项目根目录开始，保留项目相对路径�
   const output = screen.getByLabelText('产物目录') as HTMLInputElement;
   await user.clear(output);
   await user.type(output, 'target-not-yet-created');
-  expect(screen.getByText(/本地 JAR · .*target-not-yet-created/)).toBeTruthy();
+  fireEvent.blur(output);
+  expect(bridge.checkServicePaths).toHaveBeenLastCalledWith(expect.objectContaining({ jarDir: 'target-not-yet-created' }));
+});
+it('路径检查过期结果不可覆盖新输入，成功时静默，产物尚未生成允许保存', async () => {
+  const db = seed(), save = vi.fn(), user = userEvent.setup();
+  render(<ServiceForm initial={db.services[0]} db={db} onSave={save} onClose={() => {}} onNotify={() => {}} />);
+  const work = screen.getByLabelText('构建工作目录');
+  const jar = screen.getByLabelText('本地 JAR 文件名');
+  let first!: (issues: ServicePathIssues) => void;
+  bridge.checkServicePaths.mockImplementationOnce(() => new Promise<ServicePathIssues>((resolve) => { first = resolve; }));
+  fireEvent.change(work, { target: { value: 'wrong' } });
+  fireEvent.blur(work);
+  expect(await screen.findByRole('status', { name: '构建工作目录检查中' })).toBeTruthy();
+  fireEvent.change(work, { target: { value: '.' } });
+  fireEvent.blur(work);
+  await waitFor(() => expect(screen.queryByRole('status', { name: '构建工作目录检查中' })).toBeNull());
+  first({ workDir: { status: 'error', message: '未找到目录', path: 'C:\\example\\wrong' } });
+  bridge.checkServicePaths.mockResolvedValue({ jarDir: { status: 'warning', message: '未找到目录或尚未构建', path: 'C:\\example\\target' } });
+  fireEvent.change(jar, { target: { value: 'new.jar' } });
+  fireEvent.blur(jar);
+  expect(await screen.findByRole('button', { name: '产物目录：未找到目录或尚未构建' })).toBeTruthy();
+  expect(screen.queryByRole('button', { name: /本地 JAR 文件名：/ })).toBeNull();
+  bridge.checkServicePaths.mockResolvedValue({ jarName: { status: 'warning', message: '未找到 JAR 或尚未构建', path: 'C:\\example\\target\\newer.jar' } });
+  fireEvent.change(jar, { target: { value: 'newer.jar' } });
+  fireEvent.blur(jar);
+  expect(await screen.findByRole('button', { name: '本地 JAR 文件名：未找到 JAR 或尚未构建' })).toBeTruthy();
+  expect(screen.queryByRole('button', { name: /产物目录：/ })).toBeNull();
+  expect(screen.queryByRole('button', { name: /构建工作目录：/ })).toBeNull();
+  await user.click(screen.getByRole('button', { name: '保存配置' }));
+  await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({ workDir: '.', jarName: 'newer.jar' })));
+});
+it('已有服务打开就检查目录，验证和保存均拦截无效构建目录，产物警告仍可保存', async () => {
+  const db = seed(), user = userEvent.setup(), save = vi.fn(), notify = vi.fn();
+  const initial = { ...db.services[0], root: 'C:\\example\\missing', workDir: '.' };
+  bridge.checkServicePaths.mockResolvedValue({ root: { status: 'error', message: '未找到目录', path: initial.root } });
+  render(<ServiceForm initial={initial} db={db} onSave={save} onClose={() => {}} onNotify={notify} />);
+  expect(await screen.findByRole('button', { name: '项目根目录：未找到目录' })).toBeTruthy();
+  await user.click(screen.getByRole('button', { name: /^验证$/ }));
+  await waitFor(() => expect(notify).toHaveBeenLastCalledWith('error', '构建配置验证失败', '项目根目录：未找到目录'));
+  expect(bridge.toolInfo).not.toHaveBeenCalled();
+  await user.click(screen.getByRole('button', { name: '保存配置' }));
+  await waitFor(() => expect(notify).toHaveBeenLastCalledWith('error', '无法保存服务配置', '项目根目录：未找到目录'));
+  expect(save).not.toHaveBeenCalled();
+  expect(document.activeElement).toBe(screen.getByLabelText('项目根目录'));
+
+  bridge.checkServicePaths.mockResolvedValue({ workDir: { status: 'error', message: '未找到目录', path: 'C:\\example\\missing-module' } });
+  fireEvent.change(screen.getByLabelText('项目根目录'), { target: { value: 'C:\\example' } });
+  await user.click(screen.getByRole('button', { name: '保存配置' }));
+  await waitFor(() => expect(notify).toHaveBeenLastCalledWith('error', '无法保存服务配置', '构建工作目录：未找到目录'));
+  expect(save).not.toHaveBeenCalled();
+
+  bridge.checkServicePaths.mockResolvedValue({ jarDir: { status: 'warning', message: '未找到目录或尚未构建', path: 'C:\\example\\target' } });
+  bridge.toolInfo.mockRejectedValueOnce(new Error("ENOENT: no such file or directory, stat 'C:\\example'"));
+  await user.click(screen.getByRole('button', { name: /^验证$/ }));
+  await waitFor(() => expect(notify).toHaveBeenLastCalledWith('error', '构建配置验证失败', '找不到构建所需的目录或程序，请检查项目目录、JDK 和 Maven 配置。'));
+  await user.click(screen.getByRole('button', { name: '保存配置' }));
+  await waitFor(() => expect(save).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ root: 'C:\\example' })));
 });
 it('本机 Maven 按需检测，PATH 扫描后通过提示反馈并收录新路径', async () => {
   const seedDb = seed(), api = bridge as unknown as DesktopAPI, user = userEvent.setup();

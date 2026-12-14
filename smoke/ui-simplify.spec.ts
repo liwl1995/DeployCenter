@@ -343,8 +343,9 @@ test('部署设置的锁阈值草稿与健康检查回滚说明在最小窗口�
   await expect(dialog.getByText(/有可用备份时，可在任务详情发起回滚并确认/)).toBeVisible();
   const help = dialog.getByRole('button', { name: '最长等待窗口（秒）说明' });
   const startupWait = dialog.getByRole('spinbutton', { name: '启动等待（秒）' });
+  const timeout = dialog.getByRole('spinbutton', { name: '单次超时（秒）' });
   await startupWait.scrollIntoViewIfNeeded();
-  await startupWait.focus();
+  await timeout.focus();
   await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
   await page.keyboard.press('Tab');
   await expect(help).toBeFocused();
@@ -354,6 +355,25 @@ test('部署设置的锁阈值草稿与健康检查回滚说明在最小窗口�
   await help.press('Escape');
   await expect(tooltip).toBeHidden();
   await expect(dialog).toBeVisible();
+  const positions = await dialog.evaluate((element) => {
+    const panel = element.querySelector('[role="tabpanel"]:not([hidden])')!;
+    const top = (node: Element) => node.getBoundingClientRect().top;
+    return {
+      selectors: [...panel.querySelectorAll('.form-grid > .field select')].map(top),
+      timing: [...panel.querySelectorAll('.health-timing-fields input')].map(top),
+    };
+  });
+  expect(positions.selectors).toHaveLength(2);
+  expect(new Set(positions.selectors).size).toBe(1);
+  expect(positions.timing).toHaveLength(4);
+  expect(new Set(positions.timing).size).toBe(1);
+  const timing = dialog.getByRole('region', { name: '健康检查时间轴' });
+  await startupWait.fill('18');
+  await expect(timing.getByText('等待 18 秒', { exact: true })).toBeVisible();
+  await dialog.getByLabel('重试间隔（秒）', { exact: true }).fill('7');
+  await expect(timing.getByText('未通过后等待 7 秒再试', { exact: true })).toBeVisible();
+  await dialog.getByLabel('检查方式', { exact: true }).selectOption('none');
+  await expect(timing).toHaveCount(0);
 });
 
 test('界面收尾统一各主页面标题、卡片间距和正式环境标记', async ({}, info) => {
@@ -646,10 +666,32 @@ test('弹窗固定底栏、路径浏览、服务器提醒和带图标下拉', as
   await page.keyboard.press('Escape');
   await page.locator('.entity-list').getByRole('button', { name: '编辑', exact: true }).first().click();
   const service = dialog('服务与构建配置');
+  const workPath = service.getByLabel('构建工作目录', { exact: true });
+  const beforePath = await workPath.boundingBox();
   await service.getByRole('button', { name: '浏览… 构建工作目录' }).click();
-  await expect(service.getByLabel('构建工作目录', { exact: true })).toHaveValue('module');
+  await expect(workPath).toHaveValue('module');
+  const pathError = service.getByRole('button', { name: '构建工作目录：未找到目录', exact: true });
+  await expect(pathError).toBeVisible();
+  await expect(pathError.locator('.lucide-triangle-alert')).toBeVisible();
+  await page.evaluate(() => document.documentElement.classList.add('dark'));
+  await expect(pathError).toHaveCSS('color', 'rgb(248, 113, 113)');
+  expect(await workPath.boundingBox()).toEqual(beforePath);
+  await pathError.hover();
+  await expect(page.getByRole('tooltip')).toContainText(dir + '\\module');
+  await workPath.fill('.');
+  await workPath.press('Tab');
+  await expect(pathError).toHaveCount(0);
   await service.getByRole('button', { name: '浏览… 产物目录' }).click();
   await expect(service.getByLabel('产物目录', { exact: true })).toHaveValue('module');
+  const dirWarning = service.getByRole('button', { name: '产物目录：未找到目录或尚未构建', exact: true });
+  const jarWarning = service.getByRole('button', { name: '本地 JAR 文件名：未找到 JAR 或尚未构建', exact: true });
+  await expect(dirWarning).toBeVisible();
+  await expect(jarWarning).toHaveCount(0);
+  await fs.mkdir(path.join(dir, 'module'));
+  await service.getByLabel('本地 JAR 文件名', { exact: true }).fill('new.jar');
+  await service.getByLabel('本地 JAR 文件名', { exact: true }).press('Tab');
+  await expect(jarWarning).toBeVisible();
+  await expect(dirWarning).toHaveCount(0);
   await service.getByRole('button', { name: '取消', exact: true }).click();
   await dialog('放弃本次修改？').getByRole('button', { name: '放弃修改' }).click();
 
@@ -2082,6 +2124,16 @@ test('服务构建验证在表单底部并以提醒显示结果', async () => {
   await expect(toast.locator('.toast-description')).toHaveText('找不到 Maven');
   await expect(dialog.getByText('找不到 Maven', { exact: false })).toHaveCount(0);
   await expect(dialog).toBeVisible();
+  const rootInput = dialog.getByLabel('项目根目录', { exact: true });
+  const savedRoot = await rootInput.inputValue();
+  await dialog.getByLabel('服务标识', { exact: true }).fill('workspace-smoke');
+  await rootInput.fill(path.join(dir, 'missing-project'));
+  await dialogVerify.click();
+  await expect(toast.locator('.toast-description')).toHaveText('项目根目录：未找到目录');
+  await dialog.getByRole('button', { name: '保存配置', exact: true }).click();
+  await expect(toast.locator('.toast-title')).toHaveText('无法保存服务配置');
+  await expect(rootInput).toBeFocused();
+  expect(await page.evaluate(async () => (await window.deployCenter!.load()).database.services[0].root)).toBe(savedRoot);
 });
 
 test('全局提醒四种状态在深浅主题和弹窗上可用', async () => {

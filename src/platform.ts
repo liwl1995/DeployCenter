@@ -17,6 +17,7 @@ import type { Artifact, Backup, Database, History, Recovery, Task } from './mode
 import type { ImageBuild, ImageCheck, ImageEngine, ImageJob, ImageLogChunk, ImagePackage, ImageSource } from './images';
 import type { ReleaseRequest, ReleaseReview, ReleaseRun } from './serial-release';
 import type { DockerJob, DockerRead, DockerReadResult, DockerSnapshot, DockerWrite } from './docker-management';
+import type { ServicePaths, ServicePathIssues } from './service-paths';
 
 export type PathKind = 'directory' | 'jar' | 'key' | 'ssh-config' | 'maven' | 'dockerfile' | 'image-archive';
 
@@ -216,6 +217,7 @@ export interface DesktopAPI {
   serviceInfo(serviceId: string, jarPath?: string): Promise<ServiceInfo>;
   precheck(request: LocalPrecheckRequest): Promise<LocalPrecheck>;
   toolInfo(serviceId: string, draft?: Database['services'][number]): Promise<ToolResult>;
+  checkServicePaths(paths: ServicePaths): Promise<ServicePathIssues>;
   sshAliases(configFile?: string): Promise<{ hosts: string[]; warnings: string[] }>;
   testDraft(server: import('./model').Server, credential?: string): Promise<DiagnosticResult>;
   diagnose(

@@ -10,6 +10,77 @@
   font-size: var(--fs-caption);
   line-height: var(--lh-caption);
 }
+.input-with-end { position: relative; flex: 1; min-width: 0; }
+.input-with-end > input { width: 100%; padding-inline-end: 32px; }
+.input-with-end .service-path-indicator {
+  display: grid;
+  place-items: center;
+  position: absolute;
+  inset-inline-end: var(--space-1);
+  top: 50%;
+  transform: translateY(-50%);
+  width: 24px;
+  height: 24px;
+  min-height: 0;
+  padding: 0;
+  color: var(--text-3);
+}
+.input-with-end .service-path-indicator[data-tone='warning'] { color: var(--warning-text); }
+.input-with-end .service-path-indicator[data-tone='error'] { color: var(--danger-text); }
+.dark .input-with-end .service-path-indicator[data-tone='error'] { color: var(--danger); }
+.service-path-tooltip { border-radius: var(--radius-control); }
+.service-path-tooltip > :is(strong, code) { display: block; }
+.service-path-tooltip code { white-space: normal; }
+.health-timing-fields {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-2);
+}
+.health-timing-fields > .field { display: grid; grid-template-rows: 1fr auto; min-width: 0; }
+.health-timing-fields input { width: 100%; min-width: 0; }
+.health-timing-preview {
+  margin-block-start: var(--space-3);
+  padding: var(--space-3);
+  background: var(--bg-subtle);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+}
+.health-timing-preview h3 { margin: 0 0 var(--space-2); font-size: var(--fs-section); }
+.health-timing-preview ol {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.health-timing-preview li { position: relative; display: grid; align-content: start; gap: var(--space-1); }
+.health-timing-preview li::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  margin-block: var(--space-1);
+  border-radius: var(--radius-circle);
+  border: 1px solid var(--text-3);
+}
+.health-timing-preview li:not(:first-child)::before { background: var(--action-text); border-color: var(--action-text); }
+.health-timing-preview li:not(:last-child)::after {
+  content: '';
+  position: absolute;
+  inset-inline: 14px 0;
+  top: 7px;
+  border-top: 1px dashed var(--border-strong);
+}
+.health-timing-preview small { color: var(--text-2); }
+.health-timing-outcomes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-4);
+  margin-block-start: var(--space-2);
+  padding-block-start: var(--space-2);
+  border-top: 1px solid var(--line);
+  font-size: var(--fs-caption);
+}
 .switch-row {
   display: flex;
   justify-content: space-between;
