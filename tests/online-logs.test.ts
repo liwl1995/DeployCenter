@@ -224,7 +224,7 @@ it('容器日志固定到已核对的容器 ID，搜索与大小预检保持只�
     t.remote as unknown as Transport,
   );
   expect(t.remote.channel).toHaveBeenCalledWith(
-    "docker logs --timestamps --tail 200 --follow -- '" + container + "'",
+    "docker logs --tail 200 --follow -- '" + container + "'",
   );
   t.exec.mockResolvedValueOnce(code('1:started\n', 'YOTOO_LINES 20000\n'));
   expect(await logs.search(id, { query: 'started', regex: false, range: '168' })).toMatchObject({

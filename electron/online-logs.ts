@@ -156,7 +156,7 @@ export class OnlineLogs {
               throw new Error(
                 '无法读取容器日志，请检查 Docker 权限或日志驱动。 ' + check.stderr.trim(),
               );
-            return 'docker logs --timestamps --tail 200 --follow -- ' + q(container);
+            return 'docker logs --tail 200 --follow -- ' + q(container);
           }
           const file = q(conn.location);
           const check = await transport.exec('LC_ALL=C stat -Lc %F -- ' + file);

@@ -323,7 +323,7 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
         };
         if (request.kind === 'logs') return { kind: 'text', text: request.since === '15m'
           ? '2026-12-02T01:02:04.000000000Z \x1b[32mFiltered\x1b[0m fixture'
-          : '2026-12-02T01:02:03.000000000Z An isolated log line with enough text to check the console width.\n  at fixture.source\n2026-12-02T01:02:03.000000000Z A same-time fixture' };
+          : '2026-12-02T01:02:03.000000000Z 2026-12-02 09:02:03.123 INFO An isolated log line with enough text to check the console width.\n  at fixture.source\n2026-12-02T01:02:03.000000000Z A same-time fixture' };
         if (request.kind === 'compose-config') {
           if (!retriedConfig) { retriedConfig = true; throw new Error('模拟读取配置失败'); }
           return { kind: 'config', yaml: 'services: {}', revision: 'fixture-revision' };
@@ -527,7 +527,9 @@ test('容器管理保留布局与焦点，镜像导入继承服务器，正式�
     await drawer.getByRole('button', { name: '查看日志', exact: true }).click();
     await expect(page.getByRole('heading', { name: '容器日志 · ' + containerName })).toBeVisible();
     await expect(page.getByRole('dialog')).toHaveCount(0);
-    await expect(page.getByText(/An isolated log line/)).toBeVisible();
+    const containerLog = page.getByRole('log', { name: '容器日志内容' });
+    await expect(containerLog.getByText(/^2026-12-02 09:02:03\.123 INFO An isolated log line/)).toBeVisible();
+    await expect(containerLog.locator('[data-log-line] time, [data-log-line] .log-level')).toHaveCount(0);
     const range = page.getByRole('combobox', { name: '时间范围' });
     await expect(range).toHaveValue('');
     const logLevel = page.getByRole('combobox', { name: '日志级别' });

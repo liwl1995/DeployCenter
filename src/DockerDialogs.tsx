@@ -179,8 +179,8 @@ export function DockerLogWorkspace({ name, server, request, read, followLogs, on
   useEffect(() => { back.current?.focus(); }, []);
   const entries = useMemo(() => (content ? content.replace(/\r?\n$/, '').split(/\r?\n/) : []).map((line, index) => {
     const timestamp = /^(\d{4}-\d{2}-\d{2}T\S+) (.*)$/.exec(line);
-    const time = timestamp ? Date.parse(timestamp[1]) : NaN;
-    return { id: index + ':' + line, time: Number.isFinite(time) ? time : undefined, text: timestamp && Number.isFinite(time) ? timestamp[2] : line };
+    const text = timestamp && Number.isFinite(Date.parse(timestamp[1])) ? timestamp[2] : line;
+    return { id: index + ':' + line, text };
   }), [content]);
   const readStatus = pending ? '读取中' : error ? '读取失败' : '已读取';
   const readTime = receivedAt && new Date(receivedAt).toLocaleTimeString();
@@ -228,7 +228,8 @@ export function DockerLogWorkspace({ name, server, request, read, followLogs, on
         {!customDirty && <p className="note docker-log-status">{resultStatus}</p>}
         <div className="online-log-console docker-container-logs">
           {customDirty ? <div className="online-log-empty">等待查询自定义时间范围。</div>
-            : entries.length ? <VirtualLogs containerControls grouped={false} label="容器日志内容" initialFollow={followLogs} entries={entries} />
+            : entries.length ? <VirtualLogs containerControls grouped={false} showLineMetadata={false}
+              label="容器日志内容" initialFollow={followLogs} entries={entries} />
             : <div className="online-log-empty" role="status">{pending ? '正在读取容器日志…' : error ? '可刷新重试。' : '所选范围内没有容器日志。'}</div>}
         </div>
       </div>
