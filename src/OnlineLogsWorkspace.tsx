@@ -59,9 +59,7 @@ function useOnlineConnection(api: DesktopAPI, targetId: string, initialSession?:
     const bytes = encoder.encode(event.text).length;
     const through = event.offset ?? bytes;
     const log = collector.current;
-    log.append(event.id, event.text, through - bytes, {
-      time: event.context?.time,
-    });
+    log.append(event.id, event.text, through - bytes);
     let first = 0;
     const minimum = through - onlineLogLimit;
     // 同时限制字节和行数，避免大量极短行占用过多渲染器内存。
@@ -86,9 +84,7 @@ function useOnlineConnection(api: DesktopAPI, targetId: string, initialSession?:
       timer.current = undefined;
       collector.current = new LogAccumulator();
       for (const chunk of snapshot.chunks) {
-        collector.current.append(id, chunk.text, chunk.offset - encoder.encode(chunk.text).length, {
-          time: chunk.context?.time,
-        });
+        collector.current.append(id, chunk.text, chunk.offset - encoder.encode(chunk.text).length);
       }
       collector.current.trimFirst(collector.current.entries.length - 20_000);
       setActive(snapshot.active);
@@ -526,6 +522,7 @@ function OnlineLogPanel({
           shown.length ? (
             <VirtualLogs
               entries={shown}
+              showLineMetadata={false}
               grouped={false}
               showToolbar={false}
               following={following}

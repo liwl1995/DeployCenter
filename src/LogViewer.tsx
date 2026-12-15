@@ -37,6 +37,7 @@ export function VirtualLogs({
   grouped = true,
   label = '任务日志',
   missingTimeLabel = '时间未记录',
+  showLineMetadata = true,
   trailing,
   entries,
   focusStep,
@@ -57,6 +58,7 @@ export function VirtualLogs({
   grouped?: boolean;
   label?: string;
   missingTimeLabel?: string;
+  showLineMetadata?: boolean;
   trailing?: ReactNode;
   focusLine?: { id: string; nonce: number };
   focusStep?: { name: string; nonce: number };
@@ -359,7 +361,8 @@ export function VirtualLogs({
     </label>
   );
   return (
-    <div className={'log-viewer' + (deployment ? ' deploy-execution-log' : '')} ref={root}>
+    <div className={'log-viewer' + (deployment ? ' deploy-execution-log' : '')}
+      data-show-line-metadata={showLineMetadata} ref={root}>
       {showToolbar && (compact ? (
         <div className="log-toolbar log-toolbar-compact">
           <h2 className="log-heading">执行日志</h2>
@@ -506,12 +509,14 @@ export function VirtualLogs({
                       (row.line.id === located ? ' log-match' : '')
                     }
                   >
-                    <time title={row.line.time === undefined ? '这条日志没有记录时间' : undefined}>
-                      {row.line.time !== undefined
-                        ? fmtTime(new Date(row.line.time).toISOString())
-                        : missingTimeLabel}
-                    </time>
-                    <span className="log-level">
+                    {showLineMetadata && (
+                      <time title={row.line.time === undefined ? '这条日志没有记录时间' : undefined}>
+                        {row.line.time !== undefined
+                          ? fmtTime(new Date(row.line.time).toISOString())
+                          : missingTimeLabel}
+                      </time>
+                    )}
+                    <span className={showLineMetadata ? 'log-level' : 'sr-only'}>
                       {{ error: '错误', warning: '警告', info: '信息' }[logLevel(row.line.text)]}
                     </span>
                     <span className="log-text">{row.line.text || ' '}</span>

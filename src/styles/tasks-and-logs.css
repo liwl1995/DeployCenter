@@ -813,8 +813,12 @@
 }
 .log-line {
   display: grid;
-  grid-template-columns: 146px 36px minmax(max-content, 1fr);
+  --log-text-column: minmax(max-content, 1fr);
+  grid-template-columns: 146px 36px var(--log-text-column);
   padding: 0 8px;
+}
+.log-viewer[data-show-line-metadata='false'] .log-line {
+  grid-template-columns: var(--log-text-column);
 }
 .log-line time,
 .log-level,
@@ -848,7 +852,7 @@
   min-height: 28px;
 }
 .log-viewport[data-wrap='true'] .log-line {
-  grid-template-columns: 146px 36px minmax(0, 1fr);
+  --log-text-column: minmax(0, 1fr);
 }
 .log-viewport[data-wrap='true'] :is(.log-text, .log-command, .log-group button) {
   white-space: pre-wrap;

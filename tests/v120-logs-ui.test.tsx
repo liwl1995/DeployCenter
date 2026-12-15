@@ -99,6 +99,18 @@ it('历史日志把 ANSI 超链接与颜色码显示为文字，保留普通方�
   expect(screen.getByText('错误 详情 [32m').className).toBe('log-error');
   expect(screen.getByText('中文')).toBeTruthy();
 });
+it('线上日志仅显示原始正文，保留级别颜色和读屏文字', () => {
+  const text = '2026-12-15T00:00:00.802766302Z WARN 应用日志';
+  const entries = [{ id: 'online:0', text, time: Date.parse('2026-12-15T06:17:54Z') }];
+  const { container, rerender } = render(<VirtualLogs grouped={false} entries={entries} showLineMetadata={false} />);
+  expect(container.querySelector('.log-line time')).toBeNull();
+  expect(container.querySelector('.log-line .log-level')).toBeNull();
+  expect(container.querySelector('.log-line.warning .sr-only')?.textContent?.trim()).toBe('警告');
+  expect(screen.getByText(text)).toBeTruthy();
+  rerender(<VirtualLogs grouped={false} entries={entries} />);
+  expect(container.querySelector('.log-line time')).not.toBeNull();
+  expect(container.querySelector('.log-line .log-level')).not.toBeNull();
+});
 it('复制全部已加载日志由全局提醒反馈，保留当前筛选和日志内容', async () => {
   const user = userEvent.setup();
   const notify = vi.fn();
