@@ -122,6 +122,41 @@ describe('真实引擎的假能力测试（不访问文件、进程或网络）'
     expect(engine.task.elapsed).toBeGreaterThan(0);
     expect(fake.deps.credentials.get('s72')).toBeUndefined();
   });
+  it.each([-30, 30])('服务器时钟偏差 %i 秒时，健康检查实时从零计时，结束采用远端耗时', async (skew) => {
+    const value = input();
+    const fake = fakeCapabilities(value);
+    const remote = fake.deps.remote;
+    const elapsed: number[] = [];
+    let polls = 0;
+    fake.deps.remote = (...args) => {
+      const session = remote(...args);
+      const { exec, read } = session;
+      session.exec = async (command, options) => {
+        const result = await exec(command, options);
+        if (options?.input?.includes('alive=0; dc_alive') && options.input.includes('printf "%s\\t%s"') && ++polls <= 2)
+          result.stdout = 'RUNNING\t0';
+        return result;
+      };
+      session.read = async (file, offset, max) => {
+        if (!file.endsWith('/journal')) return read(file, offset, max);
+        const journal = (await read(file, 0)).toString().replace(/^\d+/gm, (stamp) => String(Number(stamp) + skew * 1000));
+        // 前两次轮询只返回到健康检查开始，终态再补齐完成事件。
+        const visible = polls <= 2 ? journal.replace(/^\d+\tSTEP\thealth\tOK\n/m, '') : journal;
+        return Buffer.from(visible).subarray(offset, max === undefined ? undefined : offset + max);
+      };
+      return session;
+    };
+    const engine = new Deployment(value, (event) => {
+      if (event.kind !== 'snapshot') return;
+      const health = event.task.targets[0].steps.find((step) => step.key === 'health');
+      if (health?.status === 'running') elapsed.push(health.elapsed!);
+    }, async () => false, fake.deps, async () => {});
+    await engine.run();
+    expect(elapsed).toHaveLength(2);
+    expect(elapsed[0]).toBeLessThan(1);
+    expect(elapsed[1]).toBeGreaterThanOrEqual(elapsed[0] + 1);
+    expect(engine.task.targets[0].steps.find((step) => step.key === 'health')?.elapsed).toBe(0.2);
+  });
   it('同一批远端输出按字节位置归属步骤，安全命令进入原始日志', async () => {
     const value = input();
     const fake = fakeCapabilities(value);

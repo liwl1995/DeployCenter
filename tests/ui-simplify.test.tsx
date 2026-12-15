@@ -61,6 +61,28 @@ it('任务页成功结论在摘要中，步骤默认折叠，日志只保留级�
   fireEvent.click(screen.getByRole('button', { name: '更多任务操作' }));
   expect(screen.getByRole('menuitem', { name: '导出完整日志' })).toBeTruthy();
 });
+it('同一阶段的子步骤交接时保留旋转外环，全部完成后再显示对勾', () => {
+  const task = fixture();
+  task.status = 'running';
+  task.targets[0].status = 'running';
+  task.targets[0].steps.forEach((step) => { step.status = 'pending'; });
+  task.buildSteps[1].status = 'running';
+  task.buildSteps[2].status = 'pending';
+  const view = render(<TaskView {...actions} task={structuredClone(task)} />);
+  const build = within(screen.getByRole('group', { name: '部署阶段' })).getByRole('button', { name: /构建/ });
+  const ring = build.querySelector('.spin');
+  expect(ring).toBeTruthy();
+  task.buildSteps[1].status = 'success';
+  view.rerender(<TaskView {...actions} task={structuredClone(task)} />);
+  expect(build.querySelector('.spin')).toBe(ring);
+  task.buildSteps[2].status = 'running';
+  view.rerender(<TaskView {...actions} task={structuredClone(task)} />);
+  expect(build.querySelector('.spin')).toBe(ring);
+  task.buildSteps[2].status = 'success';
+  view.rerender(<TaskView {...actions} task={structuredClone(task)} />);
+  expect(build.querySelector('.spin')).toBeNull();
+  expect(build.classList.contains('task-tone-success')).toBe(true);
+});
 it('失败时收起阶段详情，定位按钮直接跳到错误日志', () => {
   const task = fixture();
   task.status = 'failed';

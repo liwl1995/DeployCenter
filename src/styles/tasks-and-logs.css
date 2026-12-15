@@ -312,6 +312,7 @@
   border: 2px solid transparent;
   border-top-color: currentColor;
   border-right-color: currentColor;
+  box-shadow: 0 0 0 var(--stage-halo-size) color-mix(in srgb, currentColor 7%, transparent);
   animation-name: pipeline-orbit;
 }
 [data-pipeline] .task-stage-connector {
@@ -358,8 +359,9 @@
   }
 }
 @keyframes pipeline-orbit {
-  50% { box-shadow: 0 0 0 var(--stage-halo-size) color-mix(in srgb, currentColor 9%, transparent); }
-  to { transform: rotate(360deg); }
+  from { transform: rotate(0deg); opacity: 0.78; }
+  50% { opacity: 1; }
+  to { transform: rotate(360deg); opacity: 0.78; }
 }
 @keyframes pipeline-flow {
   from { transform: translateX(-100%); }
@@ -446,6 +448,12 @@
   grid-column: 1 / -1;
   grid-template-columns: subgrid;
   align-items: center;
+}
+.task-stage-panel .task-step-row.task-tone-success {
+  color: var(--text-1);
+}
+.task-stage-panel .task-step-row.task-tone-success > svg {
+  color: var(--success-text);
 }
 .task-step-row.task-tone-running {
   color: var(--action-text);

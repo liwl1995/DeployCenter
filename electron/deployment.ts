@@ -49,6 +49,7 @@ export class Deployment {
   private pendingLogs = new Map<string, string>();
   private outputBoundaries: { offset: number; step: Step }[] = [];
   private lastSnapshot = 0;
+  private readonly localStepStarts = new WeakMap<Step, number>();
   private logBatch = new LogBatcher((message) => this.send(message));
   constructor(
     private input: WorkerInput,
@@ -107,9 +108,13 @@ export class Deployment {
     this.task.elapsed = (now - this.task.startedAt) / 1000;
     const r = this.task.targets[this.task.active];
     if (r?.startedAt !== undefined && !completed(r.status)) r.elapsed = (now - r.startedAt) / 1000;
-    for (const step of [...this.task.buildSteps, ...(r?.steps || [])])
-      if (step.status === 'running' && step.startedAt !== undefined)
-        step.elapsed = Math.max(0, now - step.startedAt) / 1000;
+    for (const step of [...this.task.buildSteps, ...(r?.steps || [])]) {
+      if (step.status !== 'running' || step.startedAt === undefined) continue;
+      // 远端时间戳只用于计算最终耗时。实时计时从本机首次观察到运行时开始，恢复时接续已有耗时。
+      const localStart = this.localStepStarts.get(step) ?? now - (step.elapsed ?? 0) * 1000;
+      this.localStepStarts.set(step, localStart);
+      step.elapsed = Math.max(0, now - localStart) / 1000;
+    }
     if (force || now - this.lastSnapshot > 200) {
       this.lastSnapshot = now;
       this.logBatch.flush();
@@ -122,6 +127,7 @@ export class Deployment {
   private start(step: Step) {
     step.status = 'running';
     step.startedAt = this.deps.clock.now();
+    this.localStepStarts.set(step, step.startedAt);
     step.elapsed = 0;
     this.log(
       '开始：' + step.label + '。\n',
@@ -804,6 +810,10 @@ export class Deployment {
       if (kind === 'DETAIL' && step && status)
         this.log(status + '\n', r, false, step);
       if (kind === 'STEP') {
+        if (step && status === 'START') {
+          this.localStepStarts.delete(step);
+          step.elapsed = 0;
+        }
         if (step && status === 'START' && detail && /^\d+$/.test(detail) && Number.isSafeInteger(Number(detail)))
           this.outputBoundaries.push({ offset: Number(detail), step });
         const label = stepNames[key] || step?.label || key;

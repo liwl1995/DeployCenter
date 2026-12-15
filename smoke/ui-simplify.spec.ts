@@ -1727,6 +1727,16 @@ test('日志优先任务页的八种状态与连续输出在三个尺寸下可�
       document.documentElement.classList.toggle('dark', true);
           });
           await shot(fixture + '-dark-' + width + 'x' + height);
+          if (width === 1000) {
+            await taskPage.getByRole('group', { name: '部署阶段' }).getByRole('button', { name: /上传与校验/ }).hover();
+            const tooltip = taskPage.getByRole('tooltip');
+            const completed = tooltip.locator('.task-step-row.task-tone-success').first();
+            const textColor = await tooltip.evaluate((el) => getComputedStyle(el).color);
+            await expect(completed.locator('span').first()).toHaveCSS('color', textColor);
+            await expect(completed.locator('svg')).not.toHaveCSS('color', textColor);
+            await shot('deployment-stage-completed');
+            await taskPage.getByRole('heading', { level: 1 }).hover();
+          }
           await page.evaluate(() => {
             document.documentElement.dataset.theme = 'light';
       document.documentElement.classList.toggle('dark', false);

@@ -166,7 +166,16 @@ export function TaskView({
     else if (index === 4 && run?.status === 'unverified') status = 'warning';
     else if (skippedBuild || (steps.length && steps.every((s) => s.status === 'skipped')))
       status = 'skipped';
-    else if (steps.some((s) => s.status === 'success')) status = 'success';
+    else if (steps.some((s) => s.status === 'success')) {
+      // 子步骤结束和下一步开始分别推送快照，交接期间不能提前结束当前阶段。
+      const betweenSteps = (deployment || trial) && task.status === 'running' &&
+        (index === 0 || (task.active === inspected && run?.status === 'running')) &&
+        steps.some((step) => step.status === 'pending') &&
+        !groups.slice(index + 1).some((group) => group.steps.some((step) =>
+          step.status === 'running' || step.status === 'success' || step.status === 'failed',
+        ));
+      status = betweenSteps ? 'running' : 'success';
+    }
     const summary =
       index === 2 &&
       status === 'skipped' &&
