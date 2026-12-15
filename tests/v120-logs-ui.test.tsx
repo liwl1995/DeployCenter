@@ -74,6 +74,13 @@ it('分片和重叠实时数据只合并一次，中文字节偏移与旧行引�
   expect(logLevel('普通信息')).toBe('info');
   expect(logLevel('[ERROR] 失败')).toBe('error');
 });
+it('日志头的显式级别优先于正文里的错误或警告关键词', () => {
+  expect(logLevel('2026-12-15 14:27:31.042 INFO 13635 --- WebSocketSession[0 transport error]')).toBe('info');
+  expect(logLevel('2026-12-15T06:27:31.042123456Z 2026-12-15 14:27:31.042 WARN 连接出现 error')).toBe('warning');
+  expect(logLevel('\x1b[32m[INFO]\x1b[0m Resolving error handler')).toBe('info');
+  expect(logLevel('2026-12-15T14:27:31.042+08:00 ERROR 连接失败')).toBe('error');
+  expect(logLevel('远程检查失败，请查看详细日志')).toBe('error');
+});
 it('实时日志在控制码分片期间显示可读文字，拼接后保留原始字节位置', () => {
   const collector = new LogAccumulator();
   const first = '原文\x1b[3';

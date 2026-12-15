@@ -7,6 +7,24 @@ export type LogLine = Pick<LogContext, 'time' | 'step' | 'stepKey' | 'command' |
 export type LogLevel = 'error' | 'warning' | 'info';
 export const logLevel = (text: string): LogLevel => {
   const plain = plainLogText(text);
+  // Docker 可能在应用自己的时间戳前再加一层时间戳。
+  const header = plain.trimStart().replace(
+    /^(?:(?:\d{4}-\d{2}-\d{2}[T ])?\d{2}:\d{2}:\d{2}(?:[.,]\d+)?(?:Z|[+-]\d{2}:?\d{2})?\s+)+/,
+    '',
+  );
+  const explicit = /^(?:\[([A-Za-z]+)\]|([A-Z]+)(?=[\s:]|$))/.exec(header);
+  switch ((explicit?.[1] ?? explicit?.[2])?.toUpperCase()) {
+    case 'FATAL':
+    case 'ERROR':
+      return 'error';
+    case 'WARN':
+    case 'WARNING':
+      return 'warning';
+    case 'INFO':
+    case 'DEBUG':
+    case 'TRACE':
+      return 'info';
+  }
   return /\[ERROR\]|错误|执行失败|构建失败|检查失败|ERROR\b/i.test(plain)
     ? 'error'
     : /\[WARNING\]|\bWARN(?:ING)?\b|警告|异常非零/i.test(plain)
