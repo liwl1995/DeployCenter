@@ -47,7 +47,7 @@ export function TargetRuntimeFields({ value, update, generateCommand, advancedOp
             aria-label={'生成' + label} title="适用于支持直接执行 JAR 启停的服务"
             onClick={() => generateCommand(action)}>生成</Button> : undefined}
           hint={action === 'stop' ? '留空时跳过停止命令。' : '已配置替代重启命令时可留空。'}>
-          <input className="target-run-command" required={required} value={value[action]}
+          <input className="target-run-command" spellCheck={false} required={required} value={value[action]}
             onChange={(event) => update(action, event.target.value)} />
         </Field>;
       })}
@@ -81,7 +81,7 @@ export function TargetRuntimeFields({ value, update, generateCommand, advancedOp
       <summary><strong>高级</strong><span>{advancedCount ? `已自定义 ${advancedCount} 项` : '使用默认设置'}</span></summary>
       <div className="disclosure-body form-grid">
         {plain && <Field label="替代重启命令" wide={!desktop}>
-          <input className="target-run-command" value={value.restart} placeholder="选填"
+          <input className="target-run-command" spellCheck={false} value={value.restart} placeholder="选填"
             onChange={(event) => update('restart', event.target.value)} />
         </Field>}
         {desktop && !plain && <Field label="容器稳定性观察">
