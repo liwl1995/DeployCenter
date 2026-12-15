@@ -100,7 +100,7 @@ export function ImageBuildTask({
   };
 
   return <div className="task-page image-task image-build-task">
-    <TaskStageStrip stages={stages} active={running} label="构建阶段"
+    <TaskStageStrip key={job.id} pipeline="image" stages={stages} active={running} label="构建阶段"
       previewScope={String(focusLine?.nonce ?? '')} details={(index) => {
         const stage = stages[index];
         const steps = stage.steps.filter((step) => step.key !== stage.ungroupedStep);

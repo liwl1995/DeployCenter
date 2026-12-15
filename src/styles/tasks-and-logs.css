@@ -271,6 +271,114 @@
   .task-stage-strip .task-stage-glyph .spin,
   .task-stage-connector[data-tone='running']::after { animation: none; }
 }
+.task-stage-strip[data-pipeline] {
+  --stage-orbit-duration: 1.5s;
+  --stage-flow-duration: 1.6s;
+  --stage-halo-size: 5px;
+  position: relative;
+  overflow: clip;
+  overflow-clip-margin: 4px;
+}
+[data-pipeline] .task-stage {
+  gap: 0;
+  width: 100%;
+}
+[data-pipeline] .task-stage-glyph {
+  position: relative;
+  width: 32px;
+  height: 32px;
+  margin-bottom: 4px;
+  border: 1px solid color-mix(in srgb, currentColor 36%, transparent);
+  background: color-mix(in srgb, currentColor 10%, var(--bg-app));
+}
+[data-pipeline] .task-stage[aria-current='step'] .task-stage-glyph { outline: none; }
+[data-pipeline] :is(.task-tone-skipped, [data-unreached]) .task-stage-glyph {
+  border-style: dashed;
+}
+[data-pipeline] .task-stage.task-tone-success .task-stage-name,
+[data-pipeline] .task-stage.task-tone-failed .task-stage-name {
+  color: var(--text-1);
+  font-weight: 600;
+}
+[data-pipeline] .task-stage[aria-current='step'] .task-stage-name {
+  color: var(--action-text);
+}
+[data-pipeline] .task-stage.task-tone-failed :is(.task-stage-time, .task-stage-name) {
+  color: var(--danger-text);
+}
+[data-pipeline] .task-stage-glyph .spin {
+  position: absolute;
+  inset: -3px;
+  border: 2px solid transparent;
+  border-top-color: currentColor;
+  border-right-color: currentColor;
+  animation-name: pipeline-orbit;
+}
+[data-pipeline] .task-stage-connector {
+  inset: 19px auto auto calc(50% + 24px);
+  width: max(0px, calc(100% - 48px));
+  border-radius: var(--radius-pill);
+}
+[data-pipeline] .task-stage-connector[data-tone='pending'] {
+  border: none;
+  background: repeating-linear-gradient(90deg, var(--border-strong) 0 4px, transparent 4px 8px);
+}
+[data-pipeline] .task-stage-connector[data-tone='running'] {
+  background: var(--action-text);
+}
+[data-pipeline] .task-stage-connector[data-tone='running']::after {
+  inset: 0;
+  background: linear-gradient(90deg, transparent, var(--action-fg), transparent);
+  animation-name: pipeline-flow;
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-pipeline] .task-stage-glyph .spin,
+  [data-pipeline] .task-stage-connector[data-tone='running']::after { animation: none; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  [data-pipeline] .stage-arrived .task-tone-success .task-stage-glyph {
+    animation: pipeline-pop 280ms ease-out;
+  }
+  [data-pipeline] .stage-arrived .task-tone-failed .task-stage-glyph {
+    animation: pipeline-shake 320ms ease-out;
+  }
+  [data-pipeline] .stage-arrived .task-stage-connector[data-tone='running'] {
+    transform-origin: left;
+    animation: pipeline-fill 260ms ease-out;
+  }
+  [data-pipeline].pipeline-complete::after {
+    content: '';
+    position: absolute;
+    inset: 19px auto auto 0;
+    width: 16%;
+    height: 2px;
+    pointer-events: none;
+    background: linear-gradient(90deg, transparent, var(--success-text), transparent);
+    animation: pipeline-sweep 1s linear both;
+  }
+}
+@keyframes pipeline-orbit {
+  50% { box-shadow: 0 0 0 var(--stage-halo-size) color-mix(in srgb, currentColor 9%, transparent); }
+  to { transform: rotate(360deg); }
+}
+@keyframes pipeline-flow {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(100%); }
+}
+@keyframes pipeline-pop {
+  50% { transform: scale(1.18); }
+}
+@keyframes pipeline-shake {
+  30% { transform: translateX(-3px); }
+  70% { transform: translateX(3px); }
+}
+@keyframes pipeline-fill {
+  from { transform: scaleX(0); }
+}
+@keyframes pipeline-sweep {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(625%); }
+}
 .task-stage-panel {
   --stage-tip-width: min(320px, 100%);
   display: grid;

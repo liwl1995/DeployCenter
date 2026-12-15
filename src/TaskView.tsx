@@ -150,9 +150,12 @@ export function TaskView({
   const active = task.status === 'running' || task.status === 'cancelling';
   const result = resultFor(task, run);
   const deployment = task.operation === 'deploy' && !task.dryRun && !task.preparation;
-  const groups = (task.preparation ? ['产物准备', '只读检查'] : deploymentStages).map((name, index) => ({
+  const trial = task.dryRun && !task.preparation;
+  const stageNames = trial ? ['本机检查', '远端只读检查']
+    : task.preparation ? ['产物准备', '只读检查'] : deploymentStages;
+  const groups = stageNames.map((name, index) => ({
     name,
-    steps: index === 0 ? task.buildSteps : (run?.steps || []).filter((s) => deploymentStage(s.key) === index),
+    steps: index === 0 ? task.buildSteps : (run?.steps || []).filter((s) => trial || deploymentStage(s.key) === index),
   }));
   const stages = groups.map(({ name, steps }, index) => {
     const skippedBuild = index === 0 && task.build === 'existing' && !task.dryRun;
@@ -195,7 +198,7 @@ export function TaskView({
   const [retrying, setRetrying] = useState(false);
   const logs = [...task.buildLogs, ...(run?.logs || [])];
   const targetId = run?.target.id || 'none';
-  const logLayout: DeploymentLog | undefined = deployment ? {
+  const logLayout: DeploymentLog | undefined = deployment || trial ? {
     running: active,
     upload: run?.upload,
     onCopy,
@@ -391,6 +394,8 @@ export function TaskView({
         </div>
       )}
       <TaskStageStrip
+        key={task.id + ':' + inspected}
+        pipeline={trial ? 'trial' : deployment ? 'deploy' : undefined}
         stages={stages.map((entry, index) => ({ ...entry, unreached: unreached(index) }))}
         active={active}
         label="部署阶段"

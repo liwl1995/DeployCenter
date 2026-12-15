@@ -1376,6 +1376,13 @@ test('日志优先任务页的八种状态与连续输出在三个尺寸下可�
         if (status === 'rolledback')
           target.steps.push({ key: 'rollback', label: '恢复旧版本', status: 'success' });
       });
+      if (task.dryRun) {
+        task.buildSteps = [{ key: 'local', label: '检查本地目录、JDK 与构建工具（不执行构建）', status: 'success', elapsed: 0.1 }];
+        task.targets[0].steps = [
+          { key: 'connect', label: '连接并验证服务器身份', status: 'success', elapsed: 0.5 },
+          { key: 'preflight', label: '只读检查目录、权限、空间和任务锁', status: 'success', elapsed: 0.5 },
+        ];
+      }
       db.prepare('INSERT INTO tasks (id,json,updated,active) VALUES (?,?,?,0)').run(
         task.id,
         JSON.stringify(task),
@@ -1409,7 +1416,14 @@ test('日志优先任务页的八种状态与连续输出在三个尺寸下可�
             ? '错误：启动服务未通过\n'
             : '远程执行日志\n'),
       );
-      if (fixture === 'success' || fixture === 'rollback-failed') {
+      if (task.dryRun) {
+        const logFile = path.join(dir, 'logs', task.id, task.targets[0].target.id + '.log');
+        const text = '未发现任务锁，试运行未写入远程文件\n';
+        await fs.writeFile(logFile, text);
+        await fs.writeFile(logFile + '.context.jsonl', JSON.stringify({
+          stepKey: 'preflight', time: task.startedAt, offset: 0, end: Buffer.byteLength(text),
+        }) + '\n');
+      } else if (fixture === 'success' || fixture === 'rollback-failed') {
         const source = task.targets[0];
         const logFile = path.join(dir, 'logs', task.id, source.target.id + '.log');
         const records = [
@@ -1445,10 +1459,21 @@ test('日志优先任务页的八种状态与连续输出在三个尺寸下可�
       await expect(taskPage.getByRole('heading', { name: '执行日志' })).toBeVisible();
       await expect(
         taskPage.getByRole('group', { name: '部署阶段' }).getByRole('button'),
-      ).toHaveCount(5);
+      ).toHaveCount(task.dryRun ? 2 : 5);
       await expect(taskPage.getByRole('group', { name: '选择任务目标' })).toHaveCount(
         multi ? 1 : 0,
       );
+      if (task.dryRun) {
+        const log = taskPage.getByRole('log');
+        await expect(log.getByRole('button', { name: /本机检查/ })).toBeVisible();
+        await expect(log.getByRole('button', { name: /远端只读检查/ })).toBeVisible();
+        await expect(log.getByText('检查服务器环境', { exact: true })).toBeVisible();
+        await expect(log.locator('.log-group')).toHaveCount(0);
+        await expect(log.getByText('未发现任务锁，试运行未写入远程文件', { exact: true })).toBeVisible();
+        await log.getByRole('button', { name: /远端只读检查/ }).click();
+        await expect(log.getByText('未发现任务锁，试运行未写入远程文件', { exact: true })).toHaveCount(0);
+        await log.getByRole('button', { name: /远端只读检查/ }).click();
+      }
       if (fixture === 'rollback-failed') {
         await taskPage.getByRole('heading', { level: 1 }).hover();
         const log = taskPage.getByRole('log');

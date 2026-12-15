@@ -1,5 +1,8 @@
-import { useId, useState, type CSSProperties, type ReactNode } from 'react';
-import { Check, Circle, CircleAlert, CircleDot, Loader2, Minus, X } from 'lucide-react';
+import { useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import {
+  Activity, ArrowLeftRight, Box, Check, Circle, CircleAlert, CircleDot, CloudUpload,
+  DatabaseBackup, FileCheck, Loader2, Minus, MonitorCheck, Package, PackageCheck, Server, X,
+} from 'lucide-react';
 import type { DeploymentLogStage } from './deployment-log';
 
 export const taskStageIcons = {
@@ -13,17 +16,45 @@ export const taskStageIcons = {
 
 type Stage = Pick<DeploymentLogStage, 'name' | 'status' | 'summary' | 'duration' | 'unreached'>;
 type PreviewSource = 'pointer' | 'keyboard';
+const pipelines = {
+  deploy: [Package, CloudUpload, DatabaseBackup, ArrowLeftRight, Activity],
+  trial: [MonitorCheck, Server],
+  image: [FileCheck, Box, PackageCheck],
+};
 
 export function TaskStageStrip({
-  stages, label, active, previewScope, details,
+  stages, label, active, previewScope, details, pipeline,
 }: {
   stages: Stage[];
   label: string;
   active: boolean;
+  pipeline?: keyof typeof pipelines;
   previewScope?: string;
   details?: (index: number) => ReactNode;
 }) {
   const id = useId();
+  const strip = useRef<HTMLOListElement>(null);
+  const previous = useRef<{ active: boolean; states: string[] } | null>(null);
+  const pipelineIcons = pipeline && pipelines[pipeline];
+  useLayoutEffect(() => {
+    if (!pipeline || !strip.current) {
+      previous.current = null;
+      return;
+    }
+    const before = previous.current;
+    const states = stages.map((stage) => stage.status);
+    previous.current = { active, states };
+    // 只播放同一目标实时完成的动效，查看历史和切换目标时直接显示最终状态。
+    if (!before?.active) return;
+    const completed = states.every((s) => s === 'success' || s === 'skipped');
+    let changed = false;
+    states.forEach((state, index) => {
+      if (before.states[index] === state || (state !== 'success' && state !== 'failed')) return;
+      changed = true;
+      strip.current?.children[index].classList.add('stage-arrived');
+    });
+    if (changed && completed) strip.current.classList.add('pipeline-complete');
+  }, [pipeline, active, stages]);
   const [preview, setPreview] = useState<{
     index: number; scope?: string; active: boolean; source: PreviewSource;
   }>();
@@ -39,11 +70,20 @@ export function TaskStageStrip({
   const status = (stage: Stage) => stage.unreached ? '未执行' : stage.summary;
 
   return <div className="task-stage-area" role="group" aria-label={label}>
-    <ol className="task-stages task-stage-strip" role="list">
+    <ol className="task-stages task-stage-strip" role="list" ref={strip}
+      data-pipeline={pipeline}
+      onAnimationEnd={(event) => {
+        if (event.animationName === 'pipeline-sweep') event.currentTarget.classList.remove('pipeline-complete');
+        if (event.animationName === 'pipeline-pop' || event.animationName === 'pipeline-shake')
+          (event.target as HTMLElement).closest('li')?.classList.remove('stage-arrived');
+      }}>
       {stages.map((stage, position) => {
         const current = position === running;
         const next = stages[position + 1];
-        const Icon = current ? Loader2 : stage.unreached ? Minus : taskStageIcons[stage.status];
+        const StageIcon = pipelineIcons?.[position];
+        const Icon = stage.unreached ? Minus
+          : StageIcon && (current || stage.status === 'pending') ? StageIcon
+          : current ? Loader2 : taskStageIcons[stage.status];
         const connector = position + 1 === failed ? 'failed'
           : position + 1 === running ? 'running'
           : stage.status === 'success' && next?.status === 'success' ? 'success'
@@ -54,7 +94,8 @@ export function TaskStageStrip({
             aria-label={stage.name + ' · ' + status(stage)}
             aria-describedby={index === position ? id : timeId}
             aria-current={current ? 'step' : undefined}
-            data-highlighted={(shown ? index : running) === position ? '' : undefined}
+            data-highlighted={!pipeline && (shown ? index : running) === position ? '' : undefined}
+            data-unreached={stage.unreached ? '' : undefined}
             onMouseEnter={() => show(position, 'pointer')}
             onMouseLeave={() => setPreview((previous) => previous?.source === 'pointer' ? undefined : previous)}
             onFocus={() => show(position, 'keyboard')}
@@ -67,7 +108,8 @@ export function TaskStageStrip({
             }}
           >
             <span className="task-stage-glyph">
-              <Icon size={16} className={current ? 'spin' : undefined} aria-hidden="true" />
+              <Icon size={pipeline ? 17 : 16} className={current && !pipeline ? 'spin' : undefined} aria-hidden="true" />
+              {pipeline && current && <span className="spin" aria-hidden="true" />}
             </span>
             <span className="task-stage-name">{stage.name}</span>
             <span className="task-stage-time" id={timeId}>{stage.duration}</span>
