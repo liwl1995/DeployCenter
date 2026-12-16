@@ -65,7 +65,8 @@ function runDetails(config: DockerRun): [string, string][] {
   ];
 }
 
-export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir, serverId, onServer, onCredentialSaved, onOpenServers, onCopy, onNotify }: {
+export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir, serverId, onServer, onCredentialSaved, onOpenServers, onCopy, onNotify,
+  buildDraftVersion, onBuildDraftChange, onLeaveImageTools }: {
   api: DesktopAPI;
   db: Database;
   serviceId: string;
@@ -78,6 +79,9 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
   onOpenServers: () => void;
   onCopy: (value: string) => Promise<void>;
   onNotify: Notify;
+  buildDraftVersion: number;
+  onBuildDraftChange: (dirty: boolean) => void;
+  onLeaveImageTools: (action: () => void) => void;
 }) {
   const id = useId();
   const [page, setPage] = useState<Page>('containers');
@@ -369,17 +373,22 @@ export function DockerWorkspace({ api, db, serviceId, saved, followLogs, dataDir
           <p className="empty" role="status">正在加载镜像工具…</p>
         </>}>
           <ImageWorkspace api={api} db={db} saved={saved} serviceId={serviceId} dataDir={dataDir} followLogs={followLogs}
+            buildDraftVersion={buildDraftVersion} onBuildDraftChange={onBuildDraftChange}
             history={imageHistory} importServer={importRequest?.server} importSignal={importRequest?.id}
             historyTaskId={imageTaskFromHistory} historyAction={historyButton}
-            onBackToResources={() => { setImageTaskFromHistory(undefined); showPage(previousResourcePage.current); }}
+            onBackToResources={() => onLeaveImageTools(() => {
+              setImageTaskFromHistory(undefined);
+              showPage(previousResourcePage.current);
+            })}
             onLeaveHistoryTask={(returnToHistory) => {
               setImageTaskFromHistory(undefined);
               if (returnToHistory) {
-                showPage(historyOriginPage.current);
-                open({ kind: 'jobs' });
+                const origin = historyOriginPage.current;
+                if (origin === 'tools') open({ kind: 'jobs' });
+                else onLeaveImageTools(() => { showPage(origin); open({ kind: 'jobs' }); });
               }
             }}
-            onBackToImages={importRequest ? () => showPage('images') : undefined} />
+            onBackToImages={importRequest ? () => onLeaveImageTools(() => showPage('images')) : undefined} />
         </Suspense>
       </div>}
       {page !== 'tools' && <section className="docker-resource-panel" id={id + '-' + page + '-panel'} role="tabpanel" aria-labelledby={id + '-' + page}>

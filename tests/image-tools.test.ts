@@ -106,6 +106,7 @@ it('可从镜像包列表取消刚启动的构建，保留取消记录且不发�
     serviceId: db.services[0].id,
     engine: { kind: 'windows' },
     mode: 'existing',
+    jarPath: path.join(dir, 'fixture.jar'),
     dockerfile: path.join(dir, 'Dockerfile'),
     context: dir,
     reference: label,
@@ -147,6 +148,7 @@ it('镜像构建保存子步骤耗时、命令及独立的失败输出', async (
     const service = { ...db.services[0], root: context, jarDir: '.', jarName: 'fixture.jar' };
     const job = manager.build({
       serviceId: service.id, engine: { kind: 'windows' }, mode: 'existing',
+      jarPath: path.join(context, 'fixture.jar'),
       dockerfile, context, reference: label, platform: 'linux/amd64',
     }, service, db);
     await vi.waitFor(() => expect(manager.busy()).toBe(false));

@@ -2,30 +2,33 @@ import { useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { Button } from './design/ui/button';
 import { Modal } from './ui';
 
-export function useDiscardChanges(changed: boolean, close: () => void) {
-  const [confirm, setConfirm] = useState(false);
+export function useDiscardChanges(changed: boolean, close: () => void, message = '当前配置尚未保存。') {
+  const [pending, setPending] = useState<(() => void) | undefined>();
   const previous = useRef<HTMLElement | undefined>(undefined);
   const keepEditing = () => {
-    setConfirm(false);
+    setPending(undefined);
     requestAnimationFrame(() => {
       if (previous.current?.isConnected) previous.current.focus({ preventScroll: true });
     });
   };
+  const requestChange = (action: () => void) => {
+    if (!changed) {
+      action();
+      return;
+    }
+    previous.current = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
+    setPending(() => action);
+  };
   return {
-    confirming: confirm,
-    requestClose: () => {
-      if (changed) {
-        previous.current = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
-        setConfirm(true);
-      }
-      else close();
-    },
-    confirmation: confirm && (
+    confirming: !!pending,
+    requestClose: () => requestChange(close),
+    requestChange,
+    confirmation: pending && (
       <Modal title="放弃本次修改？" size="compact" onClose={keepEditing} footer={<>
         <Button variant="neutral" size="compact" data-autofocus onClick={keepEditing}>继续编辑</Button>
-        <Button variant="stop" size="compact" onClick={() => { keepEditing(); close(); }}>放弃修改</Button>
+        <Button variant="stop" size="compact" onClick={() => { keepEditing(); pending(); }}>放弃修改</Button>
       </>}>
-        <p>当前配置尚未保存。</p>
+        <p>{message}</p>
       </Modal>
     ),
   };

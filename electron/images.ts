@@ -440,6 +440,8 @@ export class ImageJobs {
 
   build(request: ImageBuild, service: Service, db: Database) {
     if (this.busy()) throw new Error('已有镜像任务正在执行，请等待完成');
+    const fileToBuild = request.mode === 'existing' ? request.jarPath : jarPath(service);
+    if (!fileToBuild) throw new Error('请选择本地 JAR');
     const abort = new AbortController();
     const { signal } = abort;
     const job: ImageJob = {
@@ -476,8 +478,7 @@ export class ImageJobs {
           )
             throw new Error('构建目录包含部署中心的数据目录，请选择更具体的项目目录');
           const configuredJar = jarPath(service);
-          const file =
-            request.mode === 'existing' && request.jarPath ? request.jarPath : configuredJar;
+          const file = fileToBuild;
           if (path.relative(configuredJar, file)) {
             const selected = path.relative(context, await realpath(file));
             if (

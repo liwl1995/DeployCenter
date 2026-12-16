@@ -47,7 +47,7 @@ import { recordTask, pruneHistory, canRollback as rollbackAllowed, historyLogs }
 import { CredentialSession } from './credentials';
 import { Badge, Card, Field, Modal, PathInput, download, hasOpenModal } from './ui';
 import { ServiceForm, ServerForm, TargetForm } from './forms';
-import { DraftModal } from './UnsavedChanges';
+import { DraftModal, useDiscardChanges } from './UnsavedChanges';
 import { IconPicker } from './IconPicker';
 import { EntityIcon as EntityIconView, type EntityIconKind } from './entity-icons';
 import './style.css';
@@ -148,8 +148,27 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
   const [failureOverride, setFailureOverride] = useState<
     Database['settings']['failurePolicy'] | null
   >(null);
-  const { page, returnPage: taskReturnPage, taskSource, navigate: setPage, openTask, returnFromTask,
+  const { page, returnPage: taskReturnPage, taskSource, navigate, openTask: navigateToTask, returnFromTask,
     mainRef, serviceScrollRef, historySnapshot, setHistorySnapshot, viewedTask, setViewedTask } = useWorkspaceNavigation(initialPage);
+  const [imageBuildDirty, setImageBuildDirty] = useState(false);
+  const [imageBuildDraftVersion, setImageBuildDraftVersion] = useState(0);
+  const imageBuildDiscard = useDiscardChanges(imageBuildDirty, () => {}, '离开镜像工具后，本次填写的构建配置会丢失。');
+  const leaveImageTools = (action: () => void) => imageBuildDiscard.requestChange(() => {
+    setImageBuildDirty(false);
+    setImageBuildDraftVersion((version) => version + 1);
+    action();
+  });
+  const guardImageExit = useRef<(action: () => void) => void>((action) => action());
+  useLayoutEffect(() => {
+    guardImageExit.current = page === 'images' && imageBuildDirty ? leaveImageTools : (action) => action();
+  });
+  const setPage: typeof navigate = useCallback((next, source) => {
+    if (next === 'images') navigate(next, source);
+    else guardImageExit.current(() => navigate(next, source));
+  }, [navigate]);
+  const openTask: typeof navigateToTask = useCallback((...args) => {
+    guardImageExit.current(() => navigateToTask(...args));
+  }, [navigateToTask]);
   const [buildEnvironmentOpened, setBuildEnvironmentOpened] = useState(page === 'tools');
   useEffect(() => {
     if (page === 'tools') setBuildEnvironmentOpened(true);
@@ -1823,6 +1842,7 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
           )}
           {page === 'images' && desktop && (
             <DockerWorkspace api={desktop} db={db} serviceId={serviceId} saved={saved}
+              buildDraftVersion={imageBuildDraftVersion} onBuildDraftChange={setImageBuildDirty} onLeaveImageTools={leaveImageTools}
               followLogs={desktopPreferences.followLogs} dataDir={boot?.dataDir || ''}
               serverId={dockerServer} onServer={setDockerServer} onCredentialSaved={markCredentialSaved}
               onOpenServers={() => setPage('servers')} onCopy={copy} onNotify={notify} />
@@ -2425,6 +2445,7 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
           )}
         </Modal>
       )}
+      {imageBuildDiscard.confirmation}
       {trust && <TrustDialog key={trust.id} request={trust} onClose={() => setTrust(undefined)} />}
       {toast && <GlobalToast key={toast.id} notice={toast} onDismiss={dismissToast} />}
     </div>

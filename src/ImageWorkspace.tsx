@@ -21,7 +21,7 @@ import {
 import { ImageBuildStatus, ImageBuildTask } from './ImageBuildTask';
 import { OpenImageDirectoryButton } from './OpenImageDirectoryButton';
 import { VirtualLogs } from './LogViewer';
-import { fmtTime, localJar, seconds, type Artifact, type Database, type Service } from './model';
+import { fmtTime, seconds, type Artifact, type Database, type Service } from './model';
 import { type DesktopAPI } from './platform';
 import { Badge, Field, Modal, PathInput } from './ui';
 import { UploadProgress } from './UploadProgress';
@@ -75,6 +75,8 @@ export function ImageWorkspace({
   onBackToResources,
   onLeaveHistoryTask,
   onBackToImages,
+  buildDraftVersion,
+  onBuildDraftChange,
 }: {
   api: DesktopAPI;
   db: Database;
@@ -90,6 +92,8 @@ export function ImageWorkspace({
   onBackToResources: () => void;
   onLeaveHistoryTask: (returnToHistory: boolean) => void;
   onBackToImages?: () => void;
+  buildDraftVersion: number;
+  onBuildDraftChange: (dirty: boolean) => void;
 }) {
   const [page, setPage] = useState<ImageTab>(importServer ? 'import' : 'build');
   const [packageFilter, setPackageFilter] = useState<PackageFilter>('running');
@@ -219,34 +223,39 @@ export function ImageWorkspace({
               </Button>
             </div>
           )}
-          <div
-            className="image-panel"
-            role="tabpanel"
-            id={tabsId + '-panel-build'}
-            aria-labelledby={tabsId + '-build'}
-            hidden={page !== 'build'}
-          >
-            {service ? (
-              <BuildImageForm
-                key={service.id}
-                api={api}
-                directory={directory}
-                service={service}
-                services={db.services}
-                selectService={setSelected}
-                busy={busy}
-                onStart={(job) => {
-                  record(job, true);
-                  setPackageFilter('all');
-                  setPackageQuery('');
-                  setPage('packages');
-                  openTask(job.id);
-                }}
-              />
-            ) : (
-              <p className="empty">请先在服务管理中添加服务，再构建镜像包。</p>
-            )}
-          </div>
+        </>
+      )}
+      <div
+        className="image-panel"
+        role="tabpanel"
+        id={tabsId + '-panel-build'}
+        aria-labelledby={tabsId + '-build'}
+        hidden={detail || page !== 'build'}
+      >
+        {service ? (
+          <BuildImageForm
+            key={buildDraftVersion}
+            api={api}
+            directory={directory}
+            service={service}
+            services={db.services}
+            selectService={setSelected}
+            busy={busy}
+            onDraftChange={onBuildDraftChange}
+            onStart={(job) => {
+              record(job, true);
+              setPackageFilter('all');
+              setPackageQuery('');
+              setPage('packages');
+              openTask(job.id);
+            }}
+          />
+        ) : (
+          <p className="empty">请先在服务管理中添加服务，再构建镜像包。</p>
+        )}
+      </div>
+      {!detail && (
+        <>
           <div
             className="image-content"
             ref={packageScroll}
@@ -311,6 +320,7 @@ function BuildImageForm({
   selectService,
   busy,
   onStart,
+  onDraftChange,
 }: {
   api: DesktopAPI;
   directory: string;
@@ -319,6 +329,7 @@ function BuildImageForm({
   selectService: (value: string) => void;
   busy: boolean;
   onStart: (job: ImageJob) => void;
+  onDraftChange: (dirty: boolean) => void;
 }) {
   const [engine, setEngine] = useState<ImageEngine['kind']>('wsl');
   const [distributions, setDistributions] = useState<string[]>();
@@ -332,15 +343,15 @@ function BuildImageForm({
   const [mode, setMode] = useState<ImageBuild['mode']>('existing');
   const [jarFile, setJarFile] = useState<string>();
   const [artifact, setArtifact] = useState<Artifact>();
-  const [dockerfile, setDockerfile] = useState(
-    service.root.replace(/[\\/]+$/, '') + '\\Dockerfile',
-  );
-  const [context, setContext] = useState(service.root);
-  const [name, setName] = useState(service.code.toLowerCase().replace(/[^a-z0-9_.-]/g, '-'));
-  const [tag, setTag] = useState('latest');
+  const [dockerfile, setDockerfile] = useState('');
+  const [context, setContext] = useState('');
+  const [name, setName] = useState('');
+  const [tag, setTag] = useState('');
   const [platform, setPlatform] = useState<ImageBuild['platform']>('linux/amd64');
+  const draftChanged = Boolean(jarFile || dockerfile || context || name || tag);
+  useLayoutEffect(() => onDraftChange(draftChanged), [draftChanged, onDraftChange]);
   useEffect(() => {
-    if (mode !== 'existing') return;
+    if (mode !== 'existing' || !jarFile) return;
     let active = true;
     setArtifact(undefined);
     void api
@@ -351,7 +362,7 @@ function BuildImageForm({
       .catch(() => {
         if (active)
           setArtifact({
-            name: service.jarName,
+            name: jarFile.split(/[\\/]/).at(-1) || '',
             path: '',
             modified: '',
             size: 0,
@@ -362,12 +373,13 @@ function BuildImageForm({
     return () => {
       active = false;
     };
-  }, [api, service.id, service.jarName, jarFile, mode]);
+  }, [api, service.id, jarFile, mode]);
   const pickJar = async () => {
     try {
       const file = await api.choose('jar');
       if (file) {
         setError('');
+        if (file !== jarFile) setArtifact(undefined);
         setJarFile(file);
       }
     } catch (error) {
@@ -402,6 +414,8 @@ function BuildImageForm({
   }, [api, engine, distributionsAttempt]);
   const selection = { kind: engine, distro: engine === 'wsl' ? distro || undefined : undefined };
   const ready = engine === 'windows' || !!distro;
+  const formReady = Boolean(dockerfile && context && name.trim() && tag.trim() &&
+    (mode === 'build' || (jarFile && artifact?.exists)));
   const checkEngine = async () => {
     setChecking(true);
     setEngineResult('');
@@ -415,7 +429,7 @@ function BuildImageForm({
     }
   };
   const start = async () => {
-    if (!ready || checking || starting || busy) return;
+    if (!ready || !formReady || checking || starting || busy) return;
     setStarting(true);
     setError('');
     try {
@@ -508,37 +522,31 @@ function BuildImageForm({
             <BuildArtifactChoice
               name={
                 mode === 'existing'
-                  ? artifact?.name || jarFile?.split(/[\\/]/).at(-1) || service.jarName
-                  : service.jarName
+                  ? jarFile?.split(/[\\/]/).at(-1) || '尚未选择 JAR'
+                  : '构建产物'
               }
               summary={
                 mode === 'build'
                   ? '先按服务配置重新构建 JAR'
-                  : !artifact
-                    ? '正在检查本地 JAR…'
-                    : artifact.exists
-                      ? imageSize(artifact.size) + ' · ' + fmtTime(artifact.modified)
-                      : '尚无可用 JAR'
+                  : !jarFile
+                    ? '请选择要打包到镜像中的本地 JAR'
+                    : !artifact
+                      ? '正在检查本地 JAR…'
+                      : artifact.exists
+                        ? imageSize(artifact.size) + ' · ' + fmtTime(artifact.modified)
+                        : '所选 JAR 不可用，请重新选择'
               }
               mode={mode === 'build' ? 'rebuild' : 'existing'}
               onMode={(value) => setMode(value === 'rebuild' ? 'build' : 'existing')}
               onPick={() => void pickJar()}
             />
-            <small className="path">{(mode === 'existing' && jarFile) || localJar(service)}</small>
             {mode === 'existing' && jarFile && (
-              <div className="row wrap">
+              <>
+                <small className="path">{jarFile}</small>
                 <small>
-                  所选文件须在构建目录内，Dockerfile 通过 <code>YOTOO_JAR_FILE</code> 参数引用。
+                  如选择了服务配置之外的 JAR，文件须在构建目录内，Dockerfile 通过 <code>YOTOO_JAR_FILE</code> 参数引用。
                 </small>
-                <Button
-                  type="button"
-                  variant="link"
-                  size="compact"
-                  onClick={() => setJarFile(undefined)}
-                >
-                  使用服务默认 JAR
-                </Button>
-              </div>
+              </>
             )}
           </div>
           <Field label="Dockerfile">
@@ -566,11 +574,11 @@ function BuildImageForm({
               value={name}
               onChange={(event) => setName(event.target.value)}
               required
-              placeholder="例如 yotoo/crm"
+              placeholder="例如 example-app"
             />
           </Field>
           <Field label="版本标签">
-            <input value={tag} onChange={(event) => setTag(event.target.value)} required />
+            <input value={tag} onChange={(event) => setTag(event.target.value)} placeholder="例如 1.0.0" required />
           </Field>
           <Field label="目标平台">
             <select
@@ -592,7 +600,7 @@ function BuildImageForm({
         )}
       </div>
       <footer className="deployment-footer image-footer" role="group" aria-label="镜像构建操作">
-        <Button busy={starting} type="submit" disabled={!ready || checking || busy || starting}>
+        <Button busy={starting} type="submit" disabled={!ready || !formReady || checking || busy || starting}>
           <Hammer size={16} />
           构建并导出
         </Button>

@@ -36,6 +36,20 @@ test('Windows 界面通过 WSL 构建 Docker 镜像、实时查看日志并导�
   });
   try {
     const page = await app.firstWindow();
+    const choose = async (button: string, file: string) => {
+      await app.evaluate(({ dialog }, selected) => {
+        dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [selected] });
+      }, file);
+      await page.getByRole('button', { name: button, exact: true }).click();
+    };
+    const selectBuildFiles = async () => {
+      const dockerfile = path.join(project, 'Dockerfile');
+      await choose('浏览… Dockerfile', dockerfile);
+      await expect(page.getByLabel('Dockerfile', { exact: true })).toHaveValue(dockerfile);
+      await choose('浏览… 构建目录', project);
+      await expect(page.getByLabel('构建目录', { exact: true })).toHaveValue(project);
+      await choose('选择本地 JAR', pickedJar);
+    };
     await page.getByRole('button', { name: '服务管理', exact: true }).click();
     await page.getByRole('button', { name: '添加服务', exact: true }).click();
     await page.getByLabel('服务名称', { exact: true }).fill('测试镜像服务');
@@ -61,10 +75,7 @@ test('Windows 界面通过 WSL 构建 Docker 镜像、实时查看日志并导�
       '浏览…',
     );
     await expect(page.getByRole('heading', { name: '执行日志', exact: true })).toHaveCount(0);
-    await app.evaluate(({ dialog }, file) => {
-      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [file] });
-    }, pickedJar);
-    await page.getByRole('button', { name: '选择本地 JAR', exact: true }).click();
+    await selectBuildFiles();
     await expect(page.locator('.image-artifact strong')).toHaveText('picked archive.jar');
     await page.getByLabel('镜像名', { exact: true }).fill(name);
     await page.getByLabel('版本标签', { exact: true }).fill('smoke');
@@ -119,7 +130,7 @@ test('Windows 界面通过 WSL 构建 Docker 镜像、实时查看日志并导�
       const tabs = page.getByRole('tablist', { name: '镜像工具' });
       await tabs.getByRole('tab', { name: '构建镜像包' }).click();
       await page.getByLabel('WSL 发行版', { exact: true }).selectOption(distro!);
-      await page.getByRole('button', { name: '选择本地 JAR', exact: true }).click();
+      await selectBuildFiles();
       await page.getByLabel('镜像名', { exact: true }).fill(name);
       await page.getByLabel('版本标签', { exact: true }).fill('cancel-smoke');
       await page.getByRole('button', { name: '构建并导出' }).click();

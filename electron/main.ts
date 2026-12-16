@@ -1328,10 +1328,9 @@ async function boot() {
       const db = storage.database();
       const service = db.services.find((entry) => entry.id === request.serviceId);
       if (!service) throw new Error('请选择已保存的服务');
-      const fromPicker = (kind: string, file: string, fallback: string) =>
-        path.resolve(file) === fallback || approvedImagePaths.get(kind)?.has(path.resolve(file));
-      if (!fromPicker('directory', request.context, path.resolve(service.root)) ||
-          !fromPicker('dockerfile', request.dockerfile, path.resolve(service.root, 'Dockerfile')))
+      const fromPicker = (kind: string, file: string) =>
+        approvedImagePaths.get(kind)?.has(path.resolve(file));
+      if (!fromPicker('directory', request.context) || !fromPicker('dockerfile', request.dockerfile))
         throw new Error('请使用浏览按钮选择 Dockerfile 和构建目录');
       if (request.jarPath && (request.mode !== 'existing' || !approvedJars.has(path.resolve(request.jarPath))))
         throw new Error('请通过「选择本地 JAR」选择本次构建的现有产物');

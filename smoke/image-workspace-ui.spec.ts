@@ -68,7 +68,11 @@ test('镜像紧凑列表、返回位置、输入控件与固定操作栏', async
         { offset: 0, text: '镜像日志测试\n', time: Date.now(), step: '上传镜像包' },
       ]);
       ipcMain.removeHandler('deploy:choose');
-      ipcMain.handle('deploy:choose', (_event, kind) => kind === 'image-archive' ? 'C:\\fixtures\\image.tar' : '');
+      ipcMain.handle('deploy:choose', (_event, kind) => ({
+        'image-archive': 'C:\\fixtures\\image.tar',
+        dockerfile: 'C:\\fixtures\\Dockerfile',
+        directory: 'C:\\fixtures',
+      } as Record<string, string>)[kind] || '');
     });
     await openImageTools();
     const tabs = page.getByRole('tablist', { name: '镜像工具' });
@@ -79,6 +83,32 @@ test('镜像紧凑列表、返回位置、输入控件与固定操作栏', async
     await expect(page.getByRole('textbox', { name: 'Dockerfile' })).toHaveAttribute('readonly', '');
     await expect(page.getByRole('textbox', { name: '构建目录' })).toHaveAttribute('readonly', '');
     await expect(button('选择本地 JAR')).toBeVisible();
+    await expect(page.getByText('尚未选择 JAR', { exact: true })).toBeVisible();
+    for (const label of ['Dockerfile', '构建目录', '镜像名', '版本标签'])
+      await expect(page.getByRole('textbox', { name: label, exact: true })).toHaveValue('');
+    await expect(button('构建并导出')).toBeDisabled();
+    const imageName = page.getByRole('textbox', { name: '镜像名', exact: true });
+    const discard = page.getByRole('dialog', { name: '放弃本次修改？' });
+    await imageName.fill('draft-image');
+    await tab('镜像包').click();
+    await expect(discard).toHaveCount(0);
+    await tab('导入到服务器').click();
+    await expect(discard).toHaveCount(0);
+    await tab('构建镜像包').click();
+    await expect(imageName).toHaveValue('draft-image');
+    const backToDocker = page.locator('.image-tool-header').getByRole('button', { name: '容器管理', exact: true });
+    await backToDocker.click();
+    await discard.getByRole('button', { name: '继续编辑' }).click();
+    await expect(imageName).toHaveValue('draft-image');
+    await backToDocker.click();
+    await discard.getByRole('button', { name: '放弃修改' }).click();
+    await page.getByRole('tab', { name: '镜像工具', exact: true }).click();
+    await expect(imageName).toHaveValue('');
+    await imageName.fill('sidebar-draft');
+    await page.locator('.service-sidebar').getByRole('button', { name: '服务器', exact: true }).click();
+    await discard.getByRole('button', { name: '继续编辑' }).click();
+    await expect(imageName).toHaveValue('sidebar-draft');
+    await imageName.clear();
     const footer = page.getByRole('group', { name: '镜像构建操作' });
     const view = page.locator('.image-content:visible').first();
     for (const [width, height] of [
@@ -360,6 +390,12 @@ test('镜像紧凑列表、返回位置、输入控件与固定操作栏', async
     }, { fixture: jobs[1], mavenStep: imageMavenStep });
     await button('镜像工具').press('Enter');
     await tab('构建镜像包').click();
+    await button('浏览… Dockerfile').click();
+    await button('浏览… 构建目录').click();
+    await page.getByLabel('镜像名', { exact: true }).fill('example-app');
+    await page.getByLabel('版本标签', { exact: true }).fill('1.0.0');
+    await expect(button('构建并导出')).toBeDisabled();
+    await button('重新构建').click();
     await button('构建并导出').click();
     const failedBuild = table.getByRole('row', { name: '查看镜像任务：快速失败构建' });
     const failedHeading = page.getByRole('heading', { level: 1, name: /快速失败构建 · 镜像构建/ });
