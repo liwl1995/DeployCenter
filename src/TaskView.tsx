@@ -1,7 +1,7 @@
 import { Button } from './design/ui/button';
 import { deploymentStage, deploymentStages, stepNames as names } from './step-names';
 import { useLayoutEffect, useRef, useState } from 'react';
-import { ArrowLeft, Clock3 } from 'lucide-react';
+import { ArrowLeft, Check, CircleAlert, Clock3 } from 'lucide-react';
 import { desktop } from './platform';
 import { Badge, Card, Demo, download } from './ui';
 import { MoreMenu, type MenuAction } from './EntityActions';
@@ -23,7 +23,7 @@ const targetStatus: Record<RunTarget['status'], string> = {
   pending: '等待',
   running: '进行中',
   success: '成功',
-  unverified: '成功，健康未验证',
+  unverified: '健康未验证',
   failed: '失败',
   rollingback: '回滚中',
   rolledback: '失败，已回滚',
@@ -68,7 +68,8 @@ function resultFor(task: Task, run?: RunTarget): { tone: Status; text: string } 
   )
     return { tone: 'failed', text: '回滚失败。当前运行版本待核实。' };
   if (run?.status === 'unverified')
-    return { tone: 'warning', text: '已部署，但无法确认应用可用。此目标未执行健康检查。' };
+    return { tone: 'warning', text: task.operation === 'rollback'
+      ? '已回滚，健康未验证。' : '已部署，未执行健康检查。' };
   if (run?.status === 'success')
     return {
       tone: 'success',
@@ -150,6 +151,19 @@ export function TaskView({
   const active = task.status === 'running' || task.status === 'cancelling';
   const result = resultFor(task, run);
   const deployment = task.operation === 'deploy' && !task.dryRun && !task.preparation;
+  // 页头汇总整次部署，切换查看的目标只改变下方详情。
+  const unverified = deployment && task.status === 'success'
+    ? task.targets.filter((target) => target.status === 'unverified').length : 0;
+  const titleTone = active ? 'running' : unverified || task.status === 'partial' ? 'warning' : result.tone;
+  const titleStatus = () => {
+    if (task.status === 'cancelling') return '安全取消中';
+    if (active && deployment) return '部署中';
+    if (unverified) return task.targets.length > 1 ? unverified + ' 个目标健康未验证' : '健康未验证';
+    if (task.status !== 'success' || titleTone !== 'success') return taskResult(task);
+    if (task.preparation) return '产物准备完成';
+    if (task.dryRun) return '试运行通过';
+    return task.operation === 'rollback' ? '已回滚成功' : '已部署成功';
+  };
   const trial = task.dryRun && !task.preparation;
   const stageNames = trial ? ['本机检查', '远端只读检查']
     : task.preparation ? ['产物准备', '只读检查'] : deploymentStages;
@@ -319,19 +333,11 @@ export function TaskView({
             {!deployment && ('· ' + (task.preparation ? '定时发布准备' : operationLabel(task)))}
           </h1>
         </div>
-        <div className="task-title-meta" data-tone={active ? 'running' : result.tone}>
-          <Badge kind={active ? '' : result.tone === 'success' ? 'good' : 'warn'}>
-            {task.status === 'cancelling'
-              ? '安全取消中'
-              : task.status === 'success' && result.tone === 'success'
-                ? task.preparation ? '产物准备完成' : task.dryRun
-                  ? '试运行通过'
-                  : task.operation === 'rollback'
-                    ? '已回滚成功'
-                    : '已部署成功'
-                : active && deployment
-                  ? '部署中'
-                  : taskResult(task)}
+        <div className="task-title-meta" data-tone={titleTone}>
+          <Badge kind={active ? '' : titleTone === 'success' ? 'good' : 'warn'}>
+            {unverified > 0 && <CircleAlert size={12} aria-hidden="true" />}
+            {deployment && task.status === 'success' && titleTone === 'success' && <Check size={12} aria-hidden="true" />}
+            {titleStatus()}
           </Badge>
           <span className="task-duration">
             <Clock3 size={14} />
@@ -395,7 +401,9 @@ export function TaskView({
                 setInspected(index);
               }}
             >
-              <span className={'task-status-dot task-target-' + entry.status} aria-hidden="true" />
+              {entry.status === 'unverified'
+                ? <CircleAlert className="task-target-unverified" size={14} aria-hidden="true" />
+                : <span className={'task-status-dot task-target-' + entry.status} aria-hidden="true" />}
               {entry.target.name} ·{' '}
               {task.dryRun && entry.status === 'success' ? '检查通过' : targetStatus[entry.status]}
             </Button>

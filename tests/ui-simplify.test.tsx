@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { seed } from '../src/model';
 import { createTask } from '../src/engine';
 import { TaskView } from '../src/TaskView';
+import { ConfirmTargets } from '../src/ConfirmTargets';
 import App from '../src/App';
 
 afterEach(() => {
@@ -37,6 +38,37 @@ const actions = {
   onCopy: vi.fn(),
   onLog: vi.fn(),
 };
+it('部署确认提示未配置健康检查，完成后按实际目标状态显示健康未验证', () => {
+  const task = fixture();
+  task.targets[0].target.health.type = 'none';
+  const view = render(<ConfirmTargets task={task} />);
+  expect(screen.getByText(/部署后标记为「健康未验证」/).querySelector('svg')).toBeTruthy();
+  task.targets[0].target.health.type = 'http';
+  view.rerender(<ConfirmTargets task={task} />);
+  expect(screen.queryByText(/部署后标记为/)).toBeNull();
+  task.targets[0].status = 'unverified';
+  view.rerender(<TaskView {...actions} task={task} />);
+  expect(screen.getByText('健康未验证').querySelector('svg')).toBeTruthy();
+  expect(screen.queryByText('已部署成功')).toBeNull();
+});
+
+it('切换目标不改变未验证数量，部分失败时优先显示任务结果', () => {
+  const task = fixture();
+  const other = structuredClone(task.targets[0]);
+  other.target.id += '-other';
+  other.status = 'unverified';
+  task.targets.push(other);
+  const view = render(<TaskView {...actions} task={task} />);
+  expect(screen.getByText('1 个目标健康未验证')).toBeTruthy();
+  view.rerender(<TaskView {...actions} task={task} inspected={1} />);
+  expect(screen.getByText('1 个目标健康未验证')).toBeTruthy();
+  expect(screen.getByText('已部署，未执行健康检查。')).toBeTruthy();
+  task.status = 'partial';
+  task.targets[0].status = 'failed';
+  view.rerender(<TaskView {...actions} task={task} inspected={1} />);
+  expect(screen.getByText('部分完成')).toBeTruthy();
+});
+
 it('任务页成功结论在摘要中，步骤默认折叠，日志只保留级别和跟随', () => {
   const task = fixture();
   render(<TaskView {...actions} task={task} />);

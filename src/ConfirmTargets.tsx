@@ -1,3 +1,4 @@
+import { CircleAlert } from 'lucide-react';
 import { modeLabel, remoteJar, serverAddress, type Task } from './model';
 import { healthLabels } from './presentation';
 import { Badge } from './ui';
@@ -27,13 +28,17 @@ export function ConfirmTargets({ task: initial, showObservation = false }: { tas
               {r.server.name} · {serverAddress(r.server)}
             </p>
             <p className="path">远程文件：{remoteJar(r.target)}</p>
-            {deploying && (
-              <p className="muted">
-                {r.backup.enabled ? '存在旧 JAR 时备份，回滚前需要确认' : '本次不备份旧版本'}
+            {(deploying || r.target.health.type === 'none') && (
+              <p className="confirm-target-summary">
+                {deploying && <span className="muted">
+                  {r.backup.enabled ? '存在旧 JAR 时备份，回滚前需要确认' : '本次不备份旧版本'}
+                </span>}
+                {r.target.health.type === 'none' && (deploying
+                  ? <span className="confirm-health-warning">
+                      <CircleAlert size={14} aria-hidden="true" />未配置健康检查，部署后标记为「健康未验证」
+                    </span>
+                  : <span className="muted">未配置健康检查</span>)}
               </p>
-            )}
-            {r.target.health.type === 'none' && (
-              <p className="muted">未配置健康检查，结果将标记健康未验证</p>
             )}
             {showObservation && (
               <p className="muted">

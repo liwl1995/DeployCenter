@@ -1364,7 +1364,7 @@ test('日志优先任务页的八种状态与连续输出在三个尺寸下可�
   const matrix = [
     ['running', 'running', '', '取消部署'],
     ['success', 'success', '已部署成功', ''],
-    ['unverified', 'unverified', '已部署，但无法确认应用可用', ''],
+    ['unverified', 'unverified', '已部署，未执行健康检查。', ''],
     ['rolledback', 'rolledback', '已自动恢复旧版本', '重试失败目标'],
     ['rollback-failed', 'failed', '回滚失败', '重试失败目标'],
     ['cancelled', 'cancelled', '任务已取消', ''],
