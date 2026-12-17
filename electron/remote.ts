@@ -1,4 +1,5 @@
 import { healthTiming } from '../src/health-timing';
+import checks from './remote-checks.sh';
 import preflight from './remote-preflight.sh';
 import runner from './remote-runner.sh';
 import workbench from './remote-workbench.sh';
@@ -151,7 +152,7 @@ export function header(task: Task, r: RunTarget, allowWeak: boolean, docker?: Do
   );
 }
 export function preflightScript(task: Task, r: RunTarget, allowWeak: boolean, docker?: DockerInfo) {
-  return header(task, r, allowWeak, docker) + 'set -Eeuo pipefail\n' + requirements + workbench + preflight;
+  return header(task, r, allowWeak, docker) + 'set -Eeuo pipefail\n' + requirements + workbench + checks + preflight;
 }
 export function runnerScript(task: Task, r: RunTarget, allowWeak: boolean, docker?: DockerInfo) {
   return header(task, r, allowWeak, docker) + workbench + runner;
@@ -181,12 +182,16 @@ export function dryRunScript(task: Task, r: RunTarget) {
   return (
     header(task, { ...r, remote: r.remote || remotePaths(task, r) }, false) +
     'set -Eeuo pipefail\n' +
-    requirements +
-    `if [ -d "$DIR" ]; then check="$DIR"; printf '目录存在\\n'; else [ "$CREATE_DIR" = 1 ] || { printf '目录不存在，目标未允许创建\\n' >&2; exit 1; }; check="$DIR"; while [ ! -e "$check" ]; do check="$(dirname "$check")"; done; printf '目录缺失：正式部署将按配置创建，本次不创建\\n'; fi
-[ -d "$check" ] && [ -w "$check" ] || { printf '目录或父目录不可写\\n' >&2; exit 1; }
-[ ! -L "$JAR" ] || { printf '目标是符号链接\\n' >&2; exit 1; }
-available="$(df -Pk -- "$check" | awk 'END {print $4}')"; needed=$(( (NEW_SIZE * 2 + 10485760 + 1023) / 1024 )); [ "$available" -ge "$needed" ] || { printf '磁盘空间不足\\n' >&2; exit 1; }; printf '权限、空间检查通过\\n'
-if [ -e "$LOCK" ]; then printf '发现已有任务锁，持有者：'; cat "$LOCK/owner" 2>/dev/null || true; printf '\\n'; exit 1; fi
+    requirements + checks +
+    (task.build === 'rebuild' ? 'NEW_SIZE=0\nprintf "重新构建后将按实际产物大小复查空间\\n"\n' : '') +
+    `check_destination
+if [ -d "$DIR" ]; then printf '目录存在\\n'; else printf '目录缺失：正式部署将按配置创建，本次不创建\\n'; fi
+old_exists=0; old_size=0
+if [ -f "$JAR" ]; then old_exists=1; old_size="$(stat -c%s -- "$JAR")"; fi
+check_space
+if [ "$BACKUP_ENABLED" = 1 ]; then printf '正式部署时将复查最终备份名称及空间\\n'; fi
+printf '权限、空间检查通过\\n'
+if [ -e "$LOCK" ] || [ -L "$LOCK" ]; then printf '发现已有任务锁，请先核实\\n'; exit 1; fi
 printf '未发现任务锁；试运行未写入远程文件\\n'
 `
   );

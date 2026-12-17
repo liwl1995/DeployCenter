@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import Sqlite from 'better-sqlite3';
@@ -60,6 +60,41 @@ function input(count = 1): WorkerInput {
   };
 }
 describe('真实引擎的假能力测试（不访问文件、进程或网络）', () => {
+  it.each(['', 'PASS', 'FAIL', '写回失败'])('连续等待本机结果只探测一次，远端已有结果 %s', async (saved) => {
+    const value = input();
+    value.task.targets[0].target.health = {
+      type: 'http', location: 'local', value: 'http://localhost', retries: 1, interval: 1, timeout: 1,
+    };
+    const fake = fakeCapabilities(value);
+    const remote = fake.deps.remote;
+    let polls = 0;
+    const writeFails = saved === '写回失败';
+    fake.deps.remote = (...args) => {
+      const session = remote(...args);
+      const exec = session.exec;
+      session.exec = async (command, options) => {
+        const script = options?.input || '';
+        if (script.includes('alive=0; dc_alive') && polls++ < 4)
+          return { code: 0, stdout: 'AWAITING_LOCAL\t0', stderr: '' };
+        if (script.includes('local-health') && script.includes('printf ABSENT'))
+          return { code: 0, stdout: writeFails ? 'ABSENT' : saved || 'ABSENT', stderr: '' };
+        if (writeFails && script.includes('local-health') && script.includes('set -C; printf "%s"'))
+          throw new Error('模拟写回断线');
+        return exec(command, options);
+      };
+      return session;
+    };
+    const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 200 }));
+    try {
+      const engine = new Deployment(value, () => {}, async () => false, fake.deps, async () => {});
+      await engine.run();
+      if (writeFails) expect(engine.task.status).toBe('interrupted');
+      else expect(polls).toBeGreaterThan(4);
+      expect(fetch).toHaveBeenCalledTimes(saved && !writeFails ? 0 : 1);
+    } finally {
+      fetch.mockRestore();
+    }
+  });
   it.each([true, false])('容器运行=%s 且无法校验时在创建工作台与上传之前停止', async (running) => {
     const db = seed();
     const target = {

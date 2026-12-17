@@ -1,10 +1,7 @@
 for name in mkdir cp chmod base64 nohup cat dirname rm rmdir sleep chown basename; do
   command -v "$name" >/dev/null || fail "服务器缺少命令 $name。请参照使用说明中的服务器要求。"
 done
-algorithm=none
-if command -v sha256sum >/dev/null; then algorithm=sha256sum; elif command -v shasum >/dev/null; then algorithm=shasum; elif command -v openssl >/dev/null; then algorithm=openssl; fi
-hash_file() { case "$algorithm" in sha256sum) sha256sum -- "$1" | awk '{print $1}';; shasum) shasum -a 256 -- "$1" | awk '{print $1}';; openssl) openssl dgst -sha256 "$1" | awk '{print $NF}';; none) printf '';; esac; }
-if [ "$algorithm" = none ]; then [ "$ALLOW_WEAK" = 1 ] && [ "$MODE" = jar ] || fail '远端缺少 SHA-256 工具（sha256sum/shasum/openssl），Docker 必须保证容器内哈希校验'; fi
+check_destination
 if [ "$MODE" = docker ]; then docker inspect "$CONTAINER" >/dev/null; fi
 dc_path "$DIR" || fail '部署目录包含符号链接，或实际路径与配置不一致'
 if [ ! -d "$DIR" ]; then [ "$CREATE_DIR" = 1 ] || fail '部署目录不存在，未允许创建'; mkdir -p -- "$DIR"; fi
@@ -34,14 +31,11 @@ if [ -e "$JOB" ]; then
 fi
 old_exists=0; old_size=0; old_hash=''; old_mode=644
 if [ -f "$JAR" ]; then old_exists=1; old_size="$(stat -c%s -- "$JAR")"; old_hash="$(hash_file "$JAR")"; old_mode="$(stat -c%a -- "$JAR")"; fi
-required=$(( (NEW_SIZE * 2 + old_size + 10485760 + 1023) / 1024 ))
-available="$(df -Pk -- "$DIR" | awk 'END {print $4}')"
-[[ "$available" =~ ^[0-9]+$ ]] && [ "$available" -ge "$required" ] || fail '部署分区可用空间不足'
+check="$DIR"
+check_space
 if [ "$BACKUP_ENABLED" = 1 ] && [ "$old_exists" = 1 ]; then
-  [ ! -e "$BACKUP" ] && [ ! -L "$BACKUP" ] || fail "备份名称已存在，拒绝覆盖：$BACKUP"
-  parent="$(dirname "$BACKUP")"; mkdir -p -- "$parent"; [ -w "$parent" ] || fail '备份目录不可写'
-  available="$(df -Pk -- "$parent" | awk 'END {print $4}')"; required=$(( (old_size + 10485760 + 1023) / 1024 ))
-  [[ "$available" =~ ^[0-9]+$ ]] && [ "$available" -ge "$required" ] || fail '备份分区可用空间不足'
+  mkdir -p -- "$(dirname -- "$BACKUP")"
+  check_space
 fi
 umask 077
 mkdir -m 700 -- "$JOB"

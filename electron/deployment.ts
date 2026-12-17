@@ -997,6 +997,8 @@ export class Deployment {
   }
   private async monitor(r: RunTarget) {
     let empty = 0;
+    // 每次核实原任务先读远端回执，避免写回后断线导致重复探测。
+    let healthWritten = false;
     while (true) {
       const versioned = r.remote?.protocol === 2;
       const polled = versioned
@@ -1028,7 +1030,17 @@ export class Deployment {
         throw new Error('无法识别远端任务状态：' + state);
       await this.readRemote(r, false, polled);
       this.emit(true);
-      if (state === 'AWAITING_LOCAL') {
+      if (state === 'AWAITING_LOCAL' && !healthWritten) {
+        const file = q(r.remote!.jobDir + '/local-health');
+        const verify = versioned ? workbenchHeader(r.target, this.owner(r)) + 'dc_verify\n' : 'set -e\n';
+        const saved = (await mustExec(this.transport!, 'bash -s', verify +
+          'file=' + file + '\n[ ! -L "$file" ] || exit 1\n' +
+          'if [ -e "$file" ]; then [ -f "$file" ] && [ -O "$file" ] && cat -- "$file"; else printf ABSENT; fi'
+        )).trim();
+        if (saved === 'PASS' || saved === 'FAIL') healthWritten = true;
+        else if (saved !== 'ABSENT') throw new Error('无法核实远端本机健康检查结果');
+      }
+      if (state === 'AWAITING_LOCAL' && !healthWritten) {
         const passed = await localHealth(
           { ...r.target.health, startDelay: 0 },
           this.deps.clock,
@@ -1041,6 +1053,7 @@ export class Deployment {
             this.transport!,
             'printf ' + q(passed ? 'PASS' : 'FAIL') + ' > ' + q(r.remote!.jobDir + '/local-health'),
           );
+        healthWritten = true;
       }
       const alive =
         polled?.alive ??

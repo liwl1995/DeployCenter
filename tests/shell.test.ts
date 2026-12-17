@@ -1,4 +1,5 @@
 // @vitest-environment node
+import runner from '../electron/remote-runner.sh';
 import { scheduleCheckScript } from '../electron/schedule-remote';
 import { describe, expect, it } from 'vitest';
 import { spawn } from 'node:child_process';
@@ -38,7 +39,7 @@ const bash =
   process.platform === 'win32' ? 'wsl.exe' : process.env.DEPLOY_CENTER_TEST_BASH || '/bin/bash';
 const args = process.platform === 'win32' ? ['-d', distro || '', '--', '/bin/bash', '-s'] : ['-s'];
 
-function shell(script: string) {
+function shell(script: string, timeoutMs = 60000) {
   return new Promise<{ code: number; stdout: string; stderr: string; bytes: Buffer }>(
     (resolve, reject) => {
       const child = spawn(bash, args, { windowsHide: true });
@@ -48,7 +49,7 @@ function shell(script: string) {
       const timer = setTimeout(() => {
         child.kill();
         reject(new Error('隔离 Linux 测试命令超时'));
-      }, 60000);
+      }, timeoutMs);
       const read = (output: Buffer[]) => (chunk: Buffer) => {
         size += chunk.length;
         if (size > 4 * 1024 * 1024) {
@@ -126,6 +127,10 @@ async function fixture<T>(callback: (directory: string) => Promise<T>) {
 }
 
 type Case = {
+  stop?: string;
+  strict?: boolean;
+  observe?: number;
+  timeout?: number;
   first?: boolean;
   fail?: boolean;
   backup?: boolean;
@@ -141,7 +146,7 @@ const fakeDocker = [
   '#!/bin/bash',
   'case "$1" in',
   '  inspect) if [ "$2" = -f ]; then case "$3" in',
-  '    *Running*) printf true;; *RestartCount*) printf 0;; *Health*) printf none;; *Id*) printf container-id;;',
+  '    *Running*RestartCount*) printf "true 0 none";; *Running*) printf true;; *RestartCount*) printf 0;; *Health*) printf none;; *Id*) printf container-id;;',
   '  esac; else printf "[]"; fi;;',
   '  stop|start) printf "%s" "$1" >> commands.log;;',
   '  exec) if [ -f bad-hash ]; then printf "bad-hash  file\\n"; else sha256sum -- service.jar; fi;;',
@@ -161,12 +166,14 @@ function makeRun(directory: string, options: Case = {}) {
     hasOldJar: !options.first,
     mode: options.docker ? 'docker' : 'jar',
     start: 'if grep -q fail service.jar; then exit 1; fi; printf started >> commands.log',
-    stop: 'printf stopped >> commands.log',
+    commandTimeout: options.timeout,
+    stopFailure: options.strict ? 'fail' : 'warn',
+    stop: options.stop ?? 'printf stopped >> commands.log',
     health: options.health405
       ? { type: 'http', value: 'http://127.0.0.1:1/health', timeout: 1, retries: 1, interval: 1 }
       : { type: 'none', value: '', timeout: 1, retries: 1, interval: 1 },
     backup: { ...db.targets[3].backup, enabled: options.backup !== false, autoRollback: true },
-    stabilitySeconds: 1,
+    stabilitySeconds: options.observe ?? 1,
   };
   if (options.docker) {
     target.container = 'test-container';
@@ -225,6 +232,42 @@ describe.skipIf(!available)('隔离 Linux Bash 执行远程部署和收尾（Doc
     });
   });
 
+  it.each(['false 0 none', 'true 1 healthy', 'true 0 unhealthy', 'true 0 starting', 'timeout'])(
+    '容器退出、重启、不健康或超时时观察失败 %s', async (status) => {
+      const fn = runner.slice(runner.indexOf('stability() {'), runner.indexOf('# 应用健康'));
+      const command = status === 'timeout' ? 'sleep 5' : 'printf "%s" ' + q(status);
+      const result = await fixture(async (dir) => shell(setFile(dir + '/docker', '#!/bin/bash\n' + command) +
+        'chmod +x ' + q(dir + '/docker') + '; export PATH=' + q(dir) + ':$PATH\n' + fn + '\nSTABILITY_SECONDS=1 COMMAND_TIMEOUT=1 HEALTH_TYPE=none restart_baseline=0 CONTAINER=test\n' +
+        'stability'));
+      expect(result.code).toBe(status === 'timeout' ? 124 : 1);
+    },
+  );
+  it('只读试运行检查路径、文件、部署与备份空间、备份冲突且不创建工作台', async () => {
+    await fixture(async (dir) => {
+      const path = dir + '/service';
+      const { task, r } = makeRun(path);
+      r.target.createDirectory = true;
+      r.plannedBackupPath = dir + '/backup/old.jar';
+      const script = dryRunScript(task, r);
+      const missing = await shell(script);
+      expect(missing.code, missing.stderr).toBe(0);
+      await run('test ! -e ' + q(path));
+      await run('ln -s . ' + q(path));
+      expect((await shell(script)).stderr).toContain('符号链接');
+      await run('unlink ' + q(path) + '; mkdir -p ' + q(path + '/service.jar'));
+      expect((await shell(script)).stderr).toContain('可读普通文件');
+      await run('rmdir ' + q(path + '/service.jar') + '; mkdir ' + q(dir + '/backup') + '\n' +
+        setFile(path + '/service.jar', 'old'));
+      for (const [folder, label] of [[path, '部署'], [dir + '/backup', '备份']]) {
+        const prefix = 'df(){ if [ "$3" = ' + q(folder) + ' ]; then echo "a b c 0"; else command df "$@"; fi; }\n';
+        expect((await shell(prefix + script)).stderr).toContain(label + '分区可用空间不足');
+      }
+      await run(setFile(r.plannedBackupPath, 'original'));
+      expect((await shell(script)).stderr).toContain('备份名称已存在');
+      await run('test ! -e ' + q(r.remote!.jobDir) + ' && test ! -e ' + q(r.remote!.lockDir));
+      expect(await run('cat ' + q(r.plannedBackupPath))).toBe('original');
+    });
+  }, 90000);
   async function scenario(options: Case = {}) {
     return fixture(async (dir) => {
       const { task, r, target, docker, next, owner } = makeRun(dir, options);
@@ -253,6 +296,7 @@ describe.skipIf(!available)('隔离 Linux Bash 执行远程部署和收尾（Doc
           setFile(job + '/runner.sh', runnerScript(task, r, false, docker)) +
           launchRunner(r, owner) +
           '\nwait "$!"\n',
+        60000 + (options.observe ?? 0) * 1000,
       );
       expect(result.code, result.stderr).toBe(0);
       const transport = session(prefix);
@@ -366,6 +410,22 @@ describe.skipIf(!available)('隔离 Linux Bash 执行远程部署和收尾（Doc
       };
     });
   }
+  it.each(['sleep 5', './service.jar', 'missing_stop_command', 'exit 127'])('停止异常时不得替换或启动 %s', async (stop) => {
+    const r = await scenario({ stop, timeout: 1 });
+    expect(r.state).toBe('FAILED');
+    expect(r.contents).toBe('old fixture');
+    expect(r.commands).toBe('');
+    expect(r.journal).toContain('stop\tFAIL');
+  }, 90000);
+  it.each([true, false])('脚本自行返回 124 时遵循终止策略 %s', async (strict) => {
+    const r = await scenario({ stop: 'exit 124', strict });
+    expect(r.contents).toBe(strict ? 'old fixture' : 'new fixture');
+    expect(r.commands).toBe(strict ? '' : 'started');
+  }, 90000);
+  it('容器观察可以超过单条命令超时', async () => {
+    const r = await scenario({ docker: true, observe: 60, timeout: 30 });
+    expect(r.state).toBe('UNVERIFIED');
+  }, 120000);
   it('普通 JAR 校验、备份、停服、原子替换；在确认本机保存前保留目标锁', async () => {
     const r = await scenario();
     expect(r.state).toBe('UNVERIFIED');

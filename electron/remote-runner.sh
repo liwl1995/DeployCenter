@@ -71,7 +71,22 @@ stop_service() {
     timeout "$COMMAND_TIMEOUT" docker stop --time 30 "$CONTAINER"
   elif [ "$old_exists" = 1 ] && [ -n "$STOP_CMD" ]; then
     notice '执行目标配置的停止命令'
-    if run_custom "$STOP_CMD"; then :; elif [ "$STOP_WARNING" = 1 ]; then printf '停止命令非零，按配置记录警告并继续\n'; else return 1; fi
+    # 仅外层 timeout 负责报告超时，内层脚本退出码单独传回，保留命令原始输出。
+    local code result
+    if { result="$(timeout -k 2 "$COMMAND_TIMEOUT" bash -c 'bash -c "$1" >&3 3>&-; printf "%s" "$?"' _ "$STOP_CMD")"; } 3>&1; then
+      code="$result"
+    else
+      code=$?
+      printf '停止命令超时或执行器异常（退出码 %s），已阻止替换\n' "$code" >&2
+      return "$code"
+    fi
+    case "$code" in
+      0) return 0 ;;
+      126|127) printf '停止命令不可执行、未找到或脚本返回保留退出码 %s，已阻止替换\n' "$code" >&2; return "$code" ;;
+      ''|*[!0-9]*) printf '无法核实停止命令结果，已阻止替换\n' >&2; return 1 ;;
+    esac
+    if [ "$code" -ge 128 ] || [ "$STOP_WARNING" != 1 ]; then return "$code"; fi
+    printf '停止命令返回非零（退出码 %s），按配置记录警告并继续\n' "$code"
   fi
 }
 start_service() {
@@ -86,15 +101,19 @@ start_service() {
 }
 container_hash() { local expected="$1" actual; command_event container sha256sum -- "$CONTAINER_JAR"; actual="$(timeout "$COMMAND_TIMEOUT" docker exec "$CONTAINER" sh -c 'command -v sha256sum >/dev/null || { printf "容器内缺少 sha256sum，不能完成最终校验\n" >&2; exit 1; }; sha256sum -- "$1"' _ "$CONTAINER_JAR" | awk '{print $1}')" || return 1; [ "$actual" = "$expected" ] || { printf '容器内 JAR 哈希不一致：expected=%s actual=%s\n' "$expected" "$actual" >&2; return 1; }; }
 stability() {
-  local start stamp running restarts health; start="$(date +%s)"
+  local start stamp running restarts health limit result
+  start="$(date +%s)"
+  # 观察窗口独立计时，最多额外等待一次命令超时，避免 starting 无限等待。
   while :; do
-    running="$(timeout "$COMMAND_TIMEOUT" docker inspect -f '{{.State.Running}}' "$CONTAINER")" || return 1
-    restarts="$(timeout "$COMMAND_TIMEOUT" docker inspect -f '{{.RestartCount}}' "$CONTAINER")" || return 1
-    health="$(timeout "$COMMAND_TIMEOUT" docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$CONTAINER")" || return 1
-    [ "$running" = true ] && [ "$restarts" -eq "$restart_baseline" ] && { [ "$HEALTH_TYPE" != none ] || [ "$health" != unhealthy ]; } || return 1
-    stamp=$(( $(date +%s) - start ))
+    limit=$((STABILITY_SECONDS + COMMAND_TIMEOUT - ($(date +%s) - start)))
+    [ "$limit" -gt 0 ] || { printf '容器稳定性观察超时\n' >&2; return 1; }
+    if [ "$limit" -gt "$COMMAND_TIMEOUT" ]; then limit="$COMMAND_TIMEOUT"; fi
+    result="$(timeout -k 2 "$limit" docker inspect -f '{{.State.Running}} {{.RestartCount}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$CONTAINER")" || return "$?"
+    read -r running restarts health <<< "$result"
+    [ "$running" = true ] && [ "$restarts" = "$restart_baseline" ] && { [ "$HEALTH_TYPE" != none ] || [ "$health" != unhealthy ]; } || return 1
+    stamp=$(($(date +%s) - start))
     if [ "$stamp" -ge "$STABILITY_SECONDS" ] && { [ "$HEALTH_TYPE" != none ] || [ "$health" = none ] || [ "$health" = healthy ]; }; then return 0; fi
-    [ "$stamp" -lt "$COMMAND_TIMEOUT" ] || return 1; sleep 1
+    sleep 1
   done
 }
 # 应用健康有独立启动窗口，不能被单条命令超时或旧重试次数提前截断。
