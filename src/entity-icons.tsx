@@ -37,6 +37,7 @@ import {
   ChartColumn,
   ChartLine,
   ChartPie,
+  Circle,
   CircleAlert,
   CircleCheck,
   CircleDashed,
@@ -205,6 +206,13 @@ import type { EntityIcon } from './model';
 
 /** 图标所属的实体类型，决定缺省图标的回落。 */
 export type EntityIconKind = 'service' | 'server' | 'target';
+
+export type EntityStateTone = 'good' | 'neutral' | 'bad';
+
+export function EntityStateIcon({ tone, size = 14 }: { tone: EntityStateTone; size?: number }) {
+  const Icon = tone === 'good' ? CircleCheck : tone === 'bad' ? CircleX : Circle;
+  return <Icon size={size} aria-hidden="true" />;
+}
 
 /** 图标清单（扁平），供选择器平铺展示与搜索，也作为「名称 → 组件」的唯一来源。 */
 export const ENTITY_ICON_LIST: { name: string; label: string; Icon: LucideIcon }[] = [

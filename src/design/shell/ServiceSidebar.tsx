@@ -8,7 +8,7 @@ import {
 import { Button } from '../ui/button';
 import { HoverTip } from '../ui/hover-tip';
 import { useSidebarCollapsed } from '../useSidebarCollapsed';
-import { EntityIcon } from '../../entity-icons';
+import { EntityIcon, EntityStateIcon } from '../../entity-icons';
 import type { EntityIcon as EntityIconType } from '../../model';
 import type { WorkspacePage } from '../../workspace-model';
 import { workspaceIcons } from './workspace-icons';
@@ -172,7 +172,9 @@ export function ServiceSidebar({
                       className="sidebar-service-status"
                       data-deployed={service.deployed}
                       title={service.deployed ? '已部署' : '未部署'}
-                    />
+                    >
+                      <EntityStateIcon tone={service.deployed ? 'good' : 'neutral'} size={12} />
+                    </i>
                   </button>
                 </HoverTip>
               ))}

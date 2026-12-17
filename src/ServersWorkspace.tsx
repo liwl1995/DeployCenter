@@ -50,15 +50,11 @@ export function ServersWorkspace({
           </Button>
         </>}
         cardActions={serverActions}
-        cardState={(s) => ({
-          good: serverChecks[s.id]?.identity === serverIdentity(s) && serverChecks[s.id].ok,
-          label:
-            serverChecks[s.id]?.identity === serverIdentity(s)
-              ? serverChecks[s.id].ok
-                ? '测试通过'
-                : '测试未通过'
-              : '未测试',
-        })}
+        cardState={(s) => {
+          const check = serverChecks[s.id];
+          if (check?.identity !== serverIdentity(s)) return { tone: 'neutral', label: '未测试' };
+          return check.ok ? { tone: 'good', label: '测试通过' } : { tone: 'bad', label: '测试未通过' };
+        }}
         cardMeta={(s) => (
           <>
             <span>{db.targets.filter((t) => t.serverId === s.id).length} 个目标</span>
@@ -89,6 +85,7 @@ export function ServersWorkspace({
         onPickIcon={(s) => onPickIcon(s.id)}
         title={(s) => s.name}
         subtitle={(s) => s.note || '服务器连接配置'}
+        searchText={serverAddress}
       >
         {(s) => {
           const related = db.targets.filter((t) => t.serverId === s.id);

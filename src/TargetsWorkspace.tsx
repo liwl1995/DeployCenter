@@ -2,7 +2,7 @@ import { Plus } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { Button } from './design/ui/button';
 import { EntitySelect } from './EntitySelect';
-import { EntityDetail, EntityWorkspace, type EntityLocation } from './WorkspaceLayout';
+import { EntityDetail, EntityPath, EntityWorkspace, type EntityLocation } from './WorkspaceLayout';
 import { Badge, Field } from './ui';
 import { fmtTime, modeLabel, remoteJar, type Database, type Target } from './model';
 import { deploymentTime } from './presentation';
@@ -60,7 +60,7 @@ export function TargetsWorkspace({
         }
         cardActions={targetActions}
         cardState={(t) => ({
-          good: !!deploymentTime(t.lastDeploy),
+          tone: deploymentTime(t.lastDeploy) ? 'good' : 'neutral',
           label: deploymentTime(t.lastDeploy) ? '已部署' : '未部署',
         })}
         cardMeta={(t) => (
@@ -71,9 +71,7 @@ export function TargetsWorkspace({
         )}
         summary={(t) => (
           <>
-            <span className="path" title={remoteJar(t)}>
-              {remoteJar(t)}
-            </span>
+            <EntityPath path={remoteJar(t)} />
             <span className="tags">
               <Badge>{modeLabel(t.mode)}</Badge>
               <Badge kind={t.production ? 'warn' : ''}>{t.production ? '正式' : '非正式'}</Badge>
@@ -98,6 +96,7 @@ export function TargetsWorkspace({
             db.services.find((s) => s.id === t.serviceId)?.name,
             db.servers.find((s) => s.id === t.serverId)?.name,
             modeLabel(t.mode),
+            remoteJar(t),
           ].join(' ')
         }
       >

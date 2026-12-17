@@ -637,12 +637,13 @@
 .main-page:has(.target-service-filter) {
   scrollbar-gutter: stable;
 }
-.entity-toolbar:has(> .target-service-filter) {
-  flex-wrap: wrap;
+.entity-toolbar > .search-box {
+  max-width: 340px;
+  margin-inline-end: auto;
 }
 .entity-toolbar:has(> .target-service-filter) > .search-box {
   flex: 0 1 280px;
-  min-width: min(160px, 100%);
+  margin-inline-end: 0;
 }
 .entity-toolbar:has(> .target-service-filter) > button {
   margin-inline-start: auto;
@@ -671,7 +672,7 @@
   min-height: var(--h-card);
 }
 .entity-list {
-  grid-template-columns: minmax(0, 1fr) 76px 116px max-content;
+  grid-template-columns: minmax(0, 1fr) 82px 116px max-content;
 }
 .entity-record {
   grid-column: 1 / -1;
@@ -721,6 +722,28 @@
   font-size: var(--fs-caption);
   color: var(--text-2);
 }
+.entity-card-summary > .entity-path {
+  display: flex;
+  max-width: 100%;
+}
+.entity-path > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.entity-path > span:last-child:not(:only-child) {
+  flex: none;
+  max-width: calc(100% - 4ch);
+  text-overflow: clip;
+}
+.entity-path[tabindex] {
+  cursor: help;
+}
+.entity-path-tip {
+  max-width: min(420px, 80vw);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .entity-card-summary .tags {
   margin-top: 4px;
 }
@@ -740,13 +763,13 @@
 .compact-status.warn {
   color: var(--warning-text);
 }
+.entity-state.bad,
 .compact-status.bad {
   color: var(--danger-text);
 }
 .compact-status.progress {
   color: var(--direct-text);
 }
-.entity-state > span,
 .compact-status i,
 .task-status-dot {
   width: 5px;

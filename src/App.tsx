@@ -970,11 +970,11 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
   }
   const serviceActions = (s: Service) => (
     <div className="entity-actions">
-      <Button variant="neutral" size="compact" onClick={() => setDialog({ kind: 'service', value: s })}>
+      <Button variant="neutral" size="compact" aria-label={'编辑服务' + s.name} onClick={() => setDialog({ kind: 'service', value: s })}>
         编辑
       </Button>
       <Button
-        variant="default" size="compact"
+        variant="default" size="compact" aria-label={'去部署服务' + s.name}
         onClick={() => {
           selectService(s.id);
           setPage('deploy');
@@ -1023,12 +1023,12 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
       {detail && desktop && <Button variant="neutral" size="compact" onClick={() => openOperations(t, true)}>
         <ScrollText size={15} />线上日志
       </Button>}
-      <Button variant="neutral" size="compact" onClick={() => setDialog({ kind: 'target', value: t })}>
+      <Button variant="neutral" size="compact" aria-label={'编辑部署目标' + service.name + ' · ' + t.name} onClick={() => setDialog({ kind: 'target', value: t })}>
         <Pencil size={15} />
         编辑
       </Button>
       <Button
-        variant="default" size="compact"
+        variant="default" size="compact" aria-label={'去部署目标' + service.name + ' · ' + t.name}
         onClick={() => {
           selectService(t.serviceId);
           setSelected(t.production ? [] : [t.id]);
@@ -1039,7 +1039,7 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
         去部署
       </Button>
       <MoreMenu
-        label={'更多目标' + t.name + '操作'}
+        label={'更多目标' + t.name + '操作 · ' + service.name}
         actions={[
           {
             label: '复制目标',
@@ -1126,7 +1126,7 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
         编辑
       </Button>
       <Button
-        variant="default" size="compact"
+        variant="default" size="compact" aria-label={'测试连接 · ' + s.name}
         disabled={!!checkingServer}
         busy={checkingServer === s.id}
         onClick={() =>

@@ -486,14 +486,12 @@ hr {
 }
 .sidebar-service-status {
   flex: none;
-  width: 5px;
-  height: 5px;
+  display: inline-flex;
   margin-left: auto;
-  border-radius: var(--radius-circle);
-  background: var(--text-3);
+  color: var(--text-3);
 }
 .sidebar-service-status[data-deployed='true'] {
-  background: var(--success-text);
+  color: var(--success-text);
 }
 .sidebar-global {
   margin: 8px 0 4px;

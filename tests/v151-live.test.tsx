@@ -62,7 +62,7 @@ it('卡片直接编辑或部署，只有名称进入详情；保留状态点与�
       items={[{ id: 'crm', name: 'crm' }]}
       title={(s) => s.name}
       subtitle={() => '客户管理'}
-      cardState={() => ({ good: true, label: '已部署' })}
+      cardState={() => ({ tone: 'good', label: '已部署' })}
       cardMeta={() => <span>2 个目标</span>}
       cardActions={() => (
         <>

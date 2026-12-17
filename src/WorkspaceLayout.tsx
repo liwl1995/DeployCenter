@@ -3,11 +3,44 @@ import { useEffect, useLayoutEffect, useId, useRef, useState, type ReactNode } f
 import { Search, ArrowLeft, Box } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import { Input } from './design/ui/input';
-import { EntityIcon, type EntityIconKind } from './entity-icons';
+import { EntityIcon, EntityStateIcon, type EntityIconKind, type EntityStateTone } from './entity-icons';
+import { HoverTip } from './design/ui/hover-tip';
 import type { EntityIcon as EntityIconType } from './model';
 import { settingsIcons, workspaceIcons } from './design/shell/workspace-icons';
 
 export type EntityLocation = { id: string; onOpened: () => void };
+
+type EntityState = { tone: EntityStateTone; label: string };
+
+function StateLabel({ tone, label }: EntityState) {
+  return <span className={'entity-state ' + tone}><EntityStateIcon tone={tone} />{label}</span>;
+}
+
+/** 优先保留路径末段。仅截断时提供键盘焦点与完整路径提示。 */
+export function EntityPath({ path }: { path: string }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const [clipped, setClipped] = useState(false);
+  const trimmed = path.replace(/[\\/]+$/, '');
+  const split = Math.max(trimmed.lastIndexOf('/'), trimmed.lastIndexOf('\\'));
+  useLayoutEffect(() => {
+    const node = ref.current;
+    if (!node) return;
+    const measure = () => setClipped(Array.from(node.children).some((part) => part.scrollWidth > part.clientWidth));
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [path]);
+  return (
+    <HoverTip content={path} enabled={clipped} contentClassName="entity-path-tip" disableHoverableContent>
+      <span className="path entity-path" ref={ref} tabIndex={clipped ? 0 : undefined}>
+        {split > 0 && <span>{path.slice(0, split)}</span>}
+        <span dir="rtl"><bdi dir="ltr">{path.slice(Math.max(0, split))}</bdi></span>
+      </span>
+    </HoverTip>
+  );
+}
 
 /** 卡片入口和单项详情共用状态，返回时恢复列表位置与键盘焦点。 */
 export function EntityWorkspace<T extends { id: string }>({
@@ -35,7 +68,7 @@ export function EntityWorkspace<T extends { id: string }>({
   searchText?: (item: T) => string;
   summary?: (item: T) => ReactNode;
   cardActions?: (item: T) => ReactNode;
-  cardState?: (item: T) => { good: boolean; label: string };
+  cardState?: (item: T) => EntityState;
   cardMeta?: (item: T) => ReactNode;
   actions?: ReactNode;
   filters?: ReactNode;
@@ -173,12 +206,7 @@ export function EntityWorkspace<T extends { id: string }>({
                     <div className="entity-card-summary">{summary?.(item)}</div>
                   </div>
                 </div>
-                {cardState && (
-                  <span className={'entity-state' + (cardState(item).good ? ' good' : '')}>
-                    <span aria-hidden="true" />
-                    {cardState(item).label}
-                  </span>
-                )}
+                {cardState && <StateLabel {...cardState(item)} />}
                 {cardMeta && <div className="entity-card-meta">{cardMeta(item)}</div>}
                 {cardActions?.(item)}
               </article>

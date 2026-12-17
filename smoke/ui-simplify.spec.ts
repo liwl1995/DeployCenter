@@ -236,18 +236,26 @@ async function shot(name: string) {
   await fs.mkdir(captures, { recursive: true });
   await page.screenshot({ path: path.join(captures, name + '.png') });
 }
-test('启动直接部署，三个配置页列表与详情在三种尺寸下可用', async () => {
+test('启动直接部署，三个配置页列表与详情在五种尺寸下可用', async () => {
   const page = await app.firstWindow();
   const nav = page.getByRole('navigation', { name: '主导航' });
   await expect(page.getByRole('region', { name: '服务工作台' })).toBeVisible();
   await expect(nav.getByRole('button', { name: '首页总览' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: '重复上次部署' })).toHaveCount(0);
-  for (const [width, height] of sizes) {
+  for (const [width, height] of [[900, 600], [1000, 650], ...sizes]) {
     await size(width, height);
     for (const name of ['服务管理', '部署目标', '服务器']) {
       await page.getByRole('button', { name, exact: true }).click();
       const grid = page.locator('.entity-list');
       await expect(grid.locator('.entity-record')).toHaveCount(6);
+      const first = grid.locator('.entity-record').first();
+      await expect(first.locator('.entity-state svg')).toBeVisible();
+      const title = (await first.locator('.entity-name').innerText()).trim();
+      for (const action of ['编辑', name === '服务器' ? '测试连接' : '去部署']) {
+        await expect(first.getByRole('button', { name: new RegExp('^' + action) })).toHaveAccessibleName(
+          new RegExp(title),
+        );
+      }
       const firstRow = (await grid.locator('.entity-record').first().boundingBox())!;
       const secondRow = (await grid.locator('.entity-record').nth(1).boundingBox())!;
       expect(firstRow.x).toBe(secondRow.x);
@@ -265,6 +273,20 @@ test('启动直接部署，三个配置页列表与详情在三种尺寸下可�
       );
       const addBox = (await add.boundingBox())!;
       const searchBox = (await search.boundingBox())!;
+      expect(searchBox.width).toBeLessThanOrEqual(340);
+      if (name === '服务管理' && width === 1000) {
+        const path = first.locator('.entity-path');
+        await expect(path).toHaveAttribute('tabindex', '0');
+        await path.hover();
+        await expect(page.getByRole('tooltip')).toHaveText((await path.textContent())!);
+        await search.hover();
+        await first.locator('.entity-name').focus();
+        await page.keyboard.press('Tab');
+        await expect(path).toBeFocused();
+        await expect(page.getByRole('tooltip')).toHaveText((await path.textContent())!);
+        await search.focus();
+        await expect(page.getByRole('tooltip')).toHaveCount(0);
+      }
       expect(
         Math.abs(addBox.y + addBox.height / 2 - searchBox.y - searchBox.height / 2),
       ).toBeLessThanOrEqual(3);
@@ -336,7 +358,7 @@ test('部署设置的锁阈值草稿与健康检查回滚说明在最小窗口�
   await expect.poll(async () => (await settings()).staleLockMinutes).toBe(1);
   await button('返回应用').click();
   await button('部署目标').click();
-  await page.locator('.entity-list').getByRole('button', { name: '编辑', exact: true }).first().click();
+  await page.locator('.entity-list').getByRole('button', { name: /^编辑部署目标/ }).first().click();
   const dialog = page.getByRole('dialog', { name: '部署目标配置' });
   await dialog.getByRole('button', { name: '下一步' }).click();
   await dialog.getByRole('button', { name: '下一步' }).click();
@@ -592,7 +614,7 @@ test('弹窗固定底栏、路径浏览、服务器提醒和带图标下拉', as
   await page.keyboard.press('Escape');
 
   await button('服务器').click();
-  const testConnection = button('测试连接').first();
+  const testConnection = page.getByRole('button', { name: /^测试连接 · / }).first();
   const serverActionsLayout = () => testConnection.evaluate((control) =>
     Array.from(control.parentElement!.children, (item) => {
       const { x, y, width, height } = item.getBoundingClientRect();
@@ -675,7 +697,7 @@ test('弹窗固定底栏、路径浏览、服务器提醒和带图标下拉', as
   const svgClass = await customIcon.locator('svg').first().getAttribute('class');
   await customIcon.click();
   await page.keyboard.press('Escape');
-  await page.locator('.entity-list').getByRole('button', { name: '编辑', exact: true }).first().click();
+  await page.locator('.entity-list').getByRole('button', { name: /^编辑服务/ }).first().click();
   const service = dialog('服务与构建配置');
   const workPath = service.getByLabel('构建工作目录', { exact: true });
   const beforePath = await workPath.boundingBox();
@@ -889,7 +911,7 @@ test('全局搜索定位实体，复制服务器与打开本机项目目录', as
 
   await button('服务管理').click();
   const serviceRow = page.locator('.entity-record').filter({ hasText: '中文空格项目0' });
-  await serviceRow.getByRole('button', { name: '编辑', exact: true }).click();
+  await serviceRow.getByRole('button', { name: /^编辑服务/ }).click();
   const form = page.getByRole('dialog', { name: '服务与构建配置' });
   const root = form.getByLabel('项目根目录', { exact: true });
   await root.fill(editedRoot);
@@ -899,14 +921,20 @@ test('全局搜索定位实体，复制服务器与打开本机项目目录', as
   await page.getByRole('menuitem', { name: '打开项目目录' }).click();
   await expect.poll(() => app.evaluate(() => Reflect.get(globalThis, 'openedProjectDirectory'))).toBe(editedRoot);
 
-  await serviceRow.getByRole('button', { name: '编辑', exact: true }).click();
+  await serviceRow.getByRole('button', { name: /^编辑服务/ }).click();
   await root.fill(editedRoot + '-missing');
   await root.fill(editedRoot);
   await form.getByRole('button', { name: '取消' }).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
-  await serviceRow.getByRole('button', { name: '编辑', exact: true }).click();
+  await serviceRow.getByRole('button', { name: /^编辑服务/ }).click();
   await root.fill(editedRoot + '-missing');
   await form.getByRole('button', { name: '保存配置' }).click();
+  await expect(root).toHaveAttribute('aria-invalid', 'true');
+  await root.fill(editedRoot);
+  await form.getByRole('button', { name: '取消' }).click();
+  await expect(form).toHaveCount(0);
+  // 无效目录无法保存，模拟保存后用户在外部移动了项目目录。
+  await fs.rename(editedRoot, editedRoot + '-moved');
   await serviceRow.getByRole('button', { name: '更多服务中文空格项目0操作' }).click();
   await page.getByRole('menuitem', { name: '打开项目目录' }).click();
   await expect(page.locator('.toast')).toContainText('项目根目录未配置或不存在');
@@ -2211,7 +2239,7 @@ test('服务构建验证在表单底部并以提醒显示结果', async () => {
   await expect(toast.getByRole('button')).toHaveCount(0);
 
   await page.getByRole('button', { name: '服务管理', exact: true }).click();
-  await page.getByRole('button', { name: '编辑', exact: true }).first().click();
+  await page.getByRole('button', { name: /^编辑服务/ }).first().click();
   await page.evaluate(() => {
     document.documentElement.dataset.theme = 'light';
     document.documentElement.classList.remove('dark');
@@ -2300,7 +2328,7 @@ test('全局提醒四种状态在深浅主题和弹窗上可用', async () => {
       document.documentElement.classList.toggle('dark', theme === 'dark');
     }, theme);
     await page.getByRole('button', { name: '服务管理', exact: true }).click();
-    await page.getByRole('button', { name: '编辑', exact: true }).first().click();
+    await page.getByRole('button', { name: /^编辑服务/ }).first().click();
     const dialog = page.getByRole('dialog', { name: '服务与构建配置' });
     const verify = dialog.getByRole('button', { name: '验证', exact: true });
     await verify.click();
@@ -2659,7 +2687,7 @@ test('文本复制写入原生剪贴板并可直接粘贴，失败不会下载�
     const search=page.locator('.entity-toolbar').getByRole('textbox');
     await search.focus();await page.keyboard.press('Control+V');await expect(search).toHaveValue(owned);
     await page.getByRole('navigation').getByRole('button',{name:'部署目标',exact:true}).click();
-    await expect(page.locator('.entity-list').getByRole('button',{name:'编辑',exact:true})).toHaveCount(6);
+    await expect(page.locator('.entity-list').getByRole('button',{name: /^编辑部署目标/})).toHaveCount(6);
     await expect(page.getByRole('button',{name:'编辑目标',exact:true})).toHaveCount(0);
     expect(await app.evaluate(()=>(globalThis as any).__copyDownloads)).toBe(0);
   }finally{

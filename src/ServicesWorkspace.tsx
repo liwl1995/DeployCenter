@@ -1,7 +1,7 @@
 import { Plus } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { Button } from './design/ui/button';
-import { EntityDetail, EntityWorkspace } from './WorkspaceLayout';
+import { EntityDetail, EntityPath, EntityWorkspace } from './WorkspaceLayout';
 import { Badge } from './ui';
 import { fmtTime, type Database, type Service } from './model';
 import { lastServiceDeployments, taskResult, toolLabels } from './presentation';
@@ -32,7 +32,7 @@ export function ServicesWorkspace({
         }
         cardActions={serviceActions}
         cardState={(s) => ({
-          good: deployed.has(s.id),
+          tone: deployed.has(s.id) ? 'good' : 'neutral',
           label: deployed.has(s.id) ? '已部署' : '未部署',
         })}
         cardMeta={(s) => (
@@ -43,9 +43,7 @@ export function ServicesWorkspace({
         )}
         summary={(s) => (
           <>
-            <span className="path" title={s.root}>
-              {s.root}
-            </span>
+            <EntityPath path={s.root} />
             <span className="tags">
               <Badge>{s.jdk || '未选择 JDK'}</Badge>
               <Badge>{toolLabels[s.tool]}</Badge>
