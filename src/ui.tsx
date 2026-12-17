@@ -529,6 +529,7 @@ export function PathInput({
   end,
   onBlur,
   'aria-invalid': invalid,
+  'aria-describedby': describedBy,
 }: {
   id?: string;
   value: string;
@@ -545,6 +546,7 @@ export function PathInput({
   end?: ReactNode;
   onBlur?: ComponentPropsWithoutRef<'input'>['onBlur'];
   'aria-invalid'?: boolean;
+  'aria-describedby'?: string;
 }) {
   return (
     <div className="path-input">
@@ -561,6 +563,7 @@ export function PathInput({
         onChange={(e) => onChange(e.target.value)}
         onBlur={onBlur}
         aria-invalid={invalid}
+        aria-describedby={describedBy}
         end={end}
       />
       {desktop && (

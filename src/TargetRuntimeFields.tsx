@@ -11,7 +11,8 @@ const modes = [
 
 const showCommandTemplates = false;
 
-export function TargetRuntimeFields({ value, update, generateCommand, advancedOpen, onAdvancedOpen }: {
+export function TargetRuntimeFields({ error, value, update, generateCommand, advancedOpen, onAdvancedOpen }: {
+  error: (key: 'start' | 'container' | 'containerJar' | 'timeout' | 'stability') => string | undefined;
   value: Target;
   update: <K extends keyof Target>(key: K, value: Target[K]) => void;
   generateCommand: (action: 'stop' | 'start') => void;
@@ -42,7 +43,7 @@ export function TargetRuntimeFields({ value, update, generateCommand, advancedOp
       {(['stop', 'start'] as const).map((action) => {
         const label = action === 'stop' ? '停止命令' : '启动命令';
         const required = action === 'start' && !value.restart.trim();
-        return <Field key={action} label={label} hideHelp
+        return <Field error={action === 'start' ? error('start') : undefined} key={action} label={label} hideHelp
           labelAction={showCommandTemplates ? <Button type="button" variant="neutral" size="compact"
             aria-label={'生成' + label} title="适用于支持直接执行 JAR 启停的服务"
             onClick={() => generateCommand(action)}>生成</Button> : undefined}
@@ -61,7 +62,7 @@ export function TargetRuntimeFields({ value, update, generateCommand, advancedOp
       <Switch label="替换后执行 chmod +x" description="开启后为替换的 JAR 添加执行权限。"
         checked={value.chmod} onChange={(checked) => update('chmod', checked)} />
     </div> : <div className="form-grid">
-      <Field label="容器名称" wide hint="填写目标服务器上已有的容器名称。">
+      <Field label="容器名称" error={error('container')} wide hint="填写目标服务器上已有的容器名称。">
         <input required value={value.container} placeholder="例如 example-app"
           onChange={(event) => update('container', event.target.value)} />
       </Field>
@@ -71,7 +72,7 @@ export function TargetRuntimeFields({ value, update, generateCommand, advancedOp
           <option value="file">单文件绑定</option>
         </select>
       </Field>
-      <Field label="容器内 JAR 路径" hint="填容器内部看到的绝对路径。">
+      <Field label="容器内 JAR 路径" error={error('containerJar')} hint="填容器内部看到的绝对路径。">
         <input required value={value.containerJar} title={value.containerJar || undefined} placeholder="例如 /app/app.jar"
           onChange={(event) => update('containerJar', event.target.value)} />
       </Field>
@@ -84,12 +85,12 @@ export function TargetRuntimeFields({ value, update, generateCommand, advancedOp
           <input className="target-run-command" spellCheck={false} value={value.restart} placeholder="选填"
             onChange={(event) => update('restart', event.target.value)} />
         </Field>}
-        {desktop && !plain && <Field label="容器稳定性观察">
+        {desktop && !plain && <Field label="容器稳定性观察" error={error('stability')}>
           <InputWithEnd type="number" min="1" max="300" value={observation} aria-description="单位为秒"
             end={<span className="target-time-unit" aria-hidden="true">秒</span>}
             onChange={(event) => update('stabilitySeconds', Number(event.target.value))} />
         </Field>}
-        {desktop && <Field label="远程命令超时">
+        {desktop && <Field label="远程命令超时" error={error('timeout')}>
           <InputWithEnd type="number" min="5" max="3600" value={timeout} aria-description="单位为秒"
             end={<span className="target-time-unit" aria-hidden="true">秒</span>}
             onChange={(event) => update('commandTimeout', Number(event.target.value))} />

@@ -117,9 +117,27 @@ export function ServiceForm({ initial, db, onSave, onClose, onDirtyChange, onNot
   };
   const [probing, setProbing] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [submitted, setSubmitted] = useState(false);
   const form = useRef<HTMLFormElement>(null);
   const revision = useRef(0);
   const paths = useServicePathChecks(v);
+  const timeout = v.buildTimeout || 1800;
+  const errors = {
+    name: !v.name.trim() && '请输入服务名称',
+    code: !v.code.trim() && '请输入服务标识',
+    root: !v.root.trim() && '请填写项目根目录',
+    workDir: !v.workDir.trim() && '请填写构建工作目录',
+    buildTimeout: desktop && (!Number.isInteger(timeout) || timeout < 30 || timeout > 86400) && '构建超时应为 30–86400 秒的整数',
+    args: !v.args.trim() && '请输入构建参数',
+    jarDir: !v.jarDir.trim() && '请填写产物目录',
+    jarName: !v.jarName.trim() ? '请输入本地 JAR 文件名'
+      : !/^[^/\\]+\.jar$/.test(v.jarName) && '请输入以 .jar 结尾的文件名，不含目录',
+  };
+  const fieldError = (key: keyof typeof errors) => submitted && errors[key] || undefined;
+  const pathError = (key: ServicePathField) => {
+    const result = paths.current(key)?.result;
+    return fieldError(key) || (result?.status === 'error' ? result.message : undefined);
+  };
   const existing = db.services.some((service) => service.id === initial.id);
   const checkOpeningPaths = useEffectEvent(() => { void paths.check(); });
   useEffect(() => { if (existing) checkOpeningPaths(); }, [existing, initial.id]);
@@ -150,7 +168,6 @@ export function ServiceForm({ initial, db, onSave, onClose, onDirtyChange, onNot
     const field = invalidBuildDirectory(issues);
     if (!field) return true;
     const label = buildDirectoryLabels[field];
-    onNotify('error', title, `${label}：${issues[field]!.message}`);
     form.current?.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)?.focus();
     return false;
   }
@@ -176,10 +193,16 @@ export function ServiceForm({ initial, db, onSave, onClose, onDirtyChange, onNot
   return (<>
     <form
       ref={form}
+      noValidate
       className={inDialog ? 'modal-form' : 'service-build-form'}
       onSubmit={async (e) => {
         e.preventDefault();
         if (saving) return;
+        setSubmitted(true);
+        if (Object.values(errors).some(Boolean)) {
+          focusInvalid(form.current);
+          return;
+        }
         if (desktop) {
           const current = revision.current;
           setSaving(true);
@@ -193,16 +216,16 @@ export function ServiceForm({ initial, db, onSave, onClose, onDirtyChange, onNot
     >
       <div className={inDialog ? 'modal-form-scroll' : 'service-workspace-scroll'} ref={scrollRef}>
       <div className="form-grid">
-        <Field label="服务名称">
+        <Field label="服务名称" error={fieldError('name')}>
           <input required value={v.name} onChange={(e) => update('name', e.target.value)} />
         </Field>
-        <Field label="服务标识">
+        <Field label="服务标识" error={fieldError('code')}>
           <input required value={v.code} onChange={(e) => update('code', e.target.value)} />
         </Field>
         <Field label="备注" wide>
           <input value={v.description} onChange={(e) => update('description', e.target.value)} />
         </Field>
-        <Field label="项目根目录" wide>
+        <Field label="项目根目录" wide error={pathError('root')}>
           <PathInput
             label="项目根目录"
             kind="directory"
@@ -213,7 +236,7 @@ export function ServiceForm({ initial, db, onSave, onClose, onDirtyChange, onNot
             {...pathControl('root', '项目根目录')}
           />
         </Field>
-        <Field label="构建工作目录" hint="相对路径以项目根目录解析">
+        <Field label="构建工作目录" error={pathError('workDir')} hint="相对路径以项目根目录解析">
           <PathInput label="构建工作目录" kind="directory" required value={v.workDir} defaultPath={v.root}
             onChange={(value) => update('workDir', value)}
             onPick={(value) => pickPath('workDir', value)}
@@ -252,12 +275,12 @@ export function ServiceForm({ initial, db, onSave, onClose, onDirtyChange, onNot
         </Field>}
         {desktop && (
           <>
-            <Field label="构建超时（秒）">
+            <Field label="构建超时（秒）" error={fieldError('buildTimeout')}>
               <input
                 type="number"
                 min="30"
                 max="86400"
-                value={v.buildTimeout || 1800}
+                value={timeout}
                 onChange={(e) => set((old) => ({ ...old, buildTimeout: Number(e.target.value) }))}
               />
             </Field>
@@ -275,7 +298,7 @@ export function ServiceForm({ initial, db, onSave, onClose, onDirtyChange, onNot
             </Field>
           </>
         )}
-        <Field label="构建参数" wide>
+        <Field label="构建参数" wide error={fieldError('args')}>
           <input required value={v.args} onChange={(e) => update('args', e.target.value)} />
         </Field>
         <Field label="Maven Profiles" hint="多个 Profile 用逗号分隔">
@@ -285,14 +308,14 @@ export function ServiceForm({ initial, db, onSave, onClose, onDirtyChange, onNot
             onChange={(e) => update('profiles', e.target.value)}
           />
         </Field>
-        <Field label="产物目录">
+        <Field label="产物目录" error={pathError('jarDir')}>
           <PathInput label="产物目录" kind="directory" required value={v.jarDir} defaultPath={v.root} placeholder="例如 target"
             onChange={(value) => update('jarDir', value)}
             onPick={(value) => pickPath('jarDir', value)}
             {...pathControl('jarDir', '产物目录')}
             onError={(reason) => onNotify('error', '无法浏览产物目录', String(reason))} />
         </Field>
-        <Field label="本地 JAR 文件名" hint="各部署目标可配置不同的远程文件名">
+        <Field label="本地 JAR 文件名" error={pathError('jarName')} hint="各部署目标可配置不同的远程文件名">
           <InputWithEnd
             required
             pattern="[^/\\]+\.jar"
@@ -317,6 +340,11 @@ export function ServiceForm({ initial, db, onSave, onClose, onDirtyChange, onNot
     </>
   );
 }
+function focusInvalid(container: HTMLElement | null) {
+  // 等页签切换、折叠区展开和错误描述渲染完成后再定位。
+  requestAnimationFrame(() => container?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus());
+}
+
 export function ServerForm({
   initial,
   db,
@@ -345,6 +373,24 @@ export function ServerForm({
   const listId = useId();
   const testRevision = useRef(0);
   useEffect(() => () => { testRevision.current++; }, [v]);
+  const form = useRef<HTMLFormElement>(null);
+  const [attempted, setAttempted] = useState(false);
+  const alias = v.auth === 'alias';
+  const errors = {
+    name: !v.name.trim() && '请输入服务器名称',
+    alias: alias && !v.alias.trim() && '请输入 SSH 别名',
+    host: !alias && !v.host.trim() && '请输入 IP 地址或域名',
+    port: !alias && (!Number.isInteger(v.port) || v.port < 1 || v.port > 65535) && '请输入 1–65535 的整数',
+    user: !alias && !v.user.trim() && '请输入登录用户名',
+    keyPath: v.auth === 'key' && !v.keyPath.trim() && '请选择或填写 SSH 私钥路径',
+  };
+  const fieldError = (key: keyof typeof errors) => attempted && errors[key] || undefined;
+  const validate = () => {
+    setAttempted(true);
+    if (!Object.values(errors).some(Boolean)) return true;
+    focusInvalid(form.current);
+    return false;
+  };
   const stored = db.servers.find((server) => server.id === v.id);
   const canReuse = v.credentialMode === 'windows' && saved.includes(v.id) &&
     !!stored && serverIdentity(stored) === serverIdentity(v);
@@ -387,15 +433,17 @@ export function ServerForm({
   return (
     <>
     <form
+      ref={form}
+      noValidate
       className="modal-form"
       onSubmit={(e) => {
         e.preventDefault();
-        onSave(v);
+        if (validate()) onSave(v);
       }}
     >
       <div className="modal-form-scroll">
       <div className="form-grid">
-        <Field label="服务器名称" wide>
+        <Field label="服务器名称" error={fieldError('name')} wide>
           <input required value={v.name} onChange={(e) => update('name', e.target.value)} placeholder="例如 示例服务器" />
         </Field>
         <Field label="认证方式" wide>
@@ -408,7 +456,7 @@ export function ServerForm({
         {v.auth === 'alias' ? (
           <>
             <Field
-              label="SSH 别名"
+              label="SSH 别名" error={fieldError('alias')}
               wide
             >
               <input
@@ -447,10 +495,10 @@ export function ServerForm({
           </>
         ) : (
           <>
-            <Field label="IP 地址或域名">
+            <Field label="IP 地址或域名" error={fieldError('host')}>
               <input required value={v.host} onChange={(e) => update('host', e.target.value)} placeholder="例如 192.0.2.10" />
             </Field>
-            <Field label="SSH 端口">
+            <Field label="SSH 端口" error={fieldError('port')}>
               <input
                 required
                 type="number"
@@ -460,11 +508,11 @@ export function ServerForm({
                 onChange={(e) => update('port', +e.target.value)}
               />
             </Field>
-            <Field label="登录用户名" wide>
+            <Field label="登录用户名" error={fieldError('user')} wide>
               <input required value={v.user} onChange={(e) => update('user', e.target.value)} placeholder="例如 deploy-user" />
             </Field>
             {v.auth === 'key' && (
-              <Field label="SSH 私钥路径" wide>
+              <Field label="SSH 私钥路径" error={fieldError('keyPath')} wide>
                 <PathInput
                   label="SSH 私钥路径"
                   kind="key"
@@ -507,11 +555,7 @@ export function ServerForm({
       </div>
       <Submit onClose={onClose}>
         {desktop && <Button type="button" variant="neutral" size="compact" busy={testing} onClick={() => {
-          if (!v.name.trim() || (v.auth === 'alias' ? !v.alias.trim() : !v.host.trim() || !v.user.trim() ||
-            !Number.isInteger(v.port) || v.port < 1 || v.port > 65535 || (v.auth === 'key' && !v.keyPath.trim()))) {
-            notify('error', '连接验证失败', '请先填写当前认证方式所需的服务器配置。');
-            return;
-          }
+          if (!validate()) return;
           if (v.auth === 'alias' || (canReuse && failedIdentity !== serverIdentity(v))) void test();
           else setPrompt(true);
         }}>验证</Button>}
@@ -527,9 +571,13 @@ export function ServerForm({
   );
 }
 export function BackupFields({
+  keepError,
+  templateError,
   value,
   onChange,
 }: {
+  keepError?: string;
+  templateError?: string;
   value: Backup;
   onChange: (v: Backup) => void;
 }) {
@@ -551,6 +599,7 @@ export function BackupFields({
             </Field>
             <Field
               label="建议保留备份数量"
+              error={keepError}
               hint="0 为不建议清理；仅预选较旧备份，远程删除仍须预览并确认"
             >
               <input
@@ -561,7 +610,7 @@ export function BackupFields({
                 onChange={(e) => onChange({ ...value, keepLast: Number(e.target.value) })}
               />
             </Field>
-            <Field label="备份命名模板" hint="支持 {name}、{yyyyMMdd-HHmmss}、{task}">
+            <Field label="备份命名模板" error={templateError} hint="支持 {name}、{yyyyMMdd-HHmmss}、{task}">
               <input
                 required
                 value={value.template}
@@ -591,25 +640,19 @@ export function TargetForm({ initial, db, onSave, onClose, onDirtyChange, initia
   const changed = !sameDraft(targetDraft(baseline), targetDraft(v));
   useLayoutEffect(() => onDirtyChange?.(changed), [changed, onDirtyChange]);
   const [tab, setTab] = useState<(typeof targetTabs)[number]>(initialTab ?? targetTabs[0]);
-  const [error, setError] = useState('');
+  const [checked, setChecked] = useState<readonly (typeof targetTabs)[number][]>([]);
   const [advancedOpen, setAdvancedOpen] = useState(true);
   const tabId = useId();
   const formScroll = useRef<HTMLDivElement>(null);
   const logObservation = useRef<HTMLDetailsElement>(null);
   const step = targetTabs.indexOf(tab);
   const lastStep = step === targetTabs.length - 1;
-  const showTab = (next: (typeof targetTabs)[number], message = '') => {
-    if (next !== tab || message) formScroll.current?.scrollTo?.(0, 0);
+  const showTab = (next: (typeof targetTabs)[number]) => {
+    if (next !== tab) formScroll.current?.scrollTo?.(0, 0);
     setTab(next);
-    setError(message);
     document.getElementById(tabId + '-' + next)?.focus();
   };
-  const showObservationError = (message: string) => {
-    showTab('健康检查', message);
-    if (logObservation.current) logObservation.current.open = true;
-  };
   const update = <K extends keyof Target>(key: K, value: Target[K]) => {
-    if (key === 'mode') setError('');
     set((old) => ({ ...old, [key]: value }));
   };
   function generateCommand(action: 'stop' | 'start') {
@@ -623,78 +666,60 @@ export function TargetForm({ initial, db, onSave, onClose, onDirtyChange, initia
   const health = <K extends keyof Health>(key: K, value: Health[K]) =>
     update('health', { ...v.health, [key]: value });
   const canChooseHealthLocation = !!desktop && (v.health.type === 'http' || v.health.type === 'tcp');
+  const docker = v.mode === 'docker';
+  const h = v.health;
+  const enabled = h.type !== 'none';
+  const outside = (n: number, min: number, max = Infinity) => !Number.isInteger(n) || n < min || n > max;
+  const invalidDelay = outside(h.startDelay ?? 0, 0, 3600);
+  const invalidWindow = outside(h.maxWait ?? 1, 1, 3600);
+  const invalidLog = !!v.appLogPath && (!v.appLogPath.startsWith('/') || /[\r\n\0]/.test(v.appLogPath));
+  const errors = {
+    基本信息: {
+      name: !v.name.trim() && '请输入环境名称',
+      serverId: !v.serverId && '请选择关联服务器',
+      directory: !v.directory.startsWith('/') && '请输入以 / 开头的远程目录',
+      fileName: (!v.fileName.endsWith('.jar') || /[/\\\x00\r\n]/.test(v.fileName)) && '请输入以 .jar 结尾的文件名，不含目录',
+    },
+    运行方式: {
+      start: !docker && !v.start.trim() && !v.restart.trim() && '请填写启动命令或替代重启命令',
+      container: docker && !v.container.trim() && '请输入容器名称',
+      containerJar: docker && !v.containerJar.startsWith('/') && '请输入以 / 开头的容器内 JAR 路径',
+      stability: !!desktop && docker && outside(v.stabilitySeconds ?? 5, 1, 300) && '请输入 1–300 秒的整数',
+      timeout: !!desktop && outside(v.commandTimeout ?? 120, 5, 3600) && '请输入 5–3600 秒的整数',
+    },
+    健康检查: {
+      type: enabled && outside(h.retries, 1) ? '健康检查重试次数无效，请核对配置'
+        : !enabled && (invalidDelay || invalidWindow) && '请切换检查方式并修正等待时间',
+      value: enabled && !h.value.trim() && (h.type === 'command' ? '请输入检查命令' : '请输入检查地址'),
+      delay: enabled && invalidDelay && '请输入 0–3600 的整数',
+      timeout: enabled && outside(h.timeout, 1) && '请输入正整数',
+      window: enabled && invalidWindow && '请输入 1–3600 的整数',
+      interval: enabled && outside(h.interval, 1) && '请输入正整数',
+      log: (invalidLog || (!docker && v.observation?.enabled && !v.appLogPath)) && '请填写有效的应用日志绝对路径',
+      duration: !!v.observation && outside(v.observation.duration, 10, 3600) && '请输入 10–3600 秒的整数',
+    },
+    备份与安全: {
+      keep: v.backup.enabled && outside(v.backup.keepLast ?? 0, 0, 10000) && '请输入 0–10000 的整数',
+      template: v.backup.enabled && !v.backup.template.trim() && '请输入备份命名模板',
+    },
+  };
+  const fieldError = <T extends keyof typeof errors>(page: T, key: keyof typeof errors[T]) => {
+    const message = errors[page][key];
+    return checked.includes(page) && typeof message === 'string' ? message : undefined;
+  };
+  const validate = (pages: readonly (keyof typeof errors)[]) => {
+    setChecked((previous) => [...new Set([...previous, ...pages])]);
+    const first = pages.find((page) => Object.values(errors[page]).some(Boolean));
+    if (!first) return true;
+    showTab(first);
+    if (first === '运行方式' && (errors.运行方式.timeout || errors.运行方式.stability)) setAdvancedOpen(true);
+    if (first === '健康检查' && errors.健康检查.duration && logObservation.current) logObservation.current.open = true;
+    focusInvalid(document.getElementById(tabId + '-panel-' + first));
+    return false;
+  };
   const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    if (!lastStep) return;
-    if (
-      !v.name.trim() ||
-      !v.fileName.endsWith('.jar') ||
-      /[\/\\\x00\r\n]/.test(v.fileName) ||
-      !v.directory.startsWith('/') ||
-      !v.serverId
-    ) {
-      showTab('基本信息', '请填写环境名称、服务器、绝对远程目录和独立的 .jar 文件名。');
-      return;
-    }
-    if (v.mode === 'jar' && !v.start.trim() && !v.restart.trim()) {
-      showTab('运行方式', '请填写启动命令或替代重启命令。');
-      return;
-    }
-    if (v.mode === 'docker' && (!v.container.trim() || !v.containerJar.startsWith('/'))) {
-      showTab('运行方式', '请填写容器名称和容器内的绝对 JAR 路径。');
-      return;
-    }
-    const timeout = v.commandTimeout ?? 120;
-    const observation = v.stabilitySeconds ?? 5;
-    if (desktop && (!Number.isInteger(timeout) || timeout < 5 || timeout > 3600)) {
-      setAdvancedOpen(true);
-      showTab('运行方式', '远程命令超时应为 5–3600 秒。');
-      return;
-    }
-    if (desktop && v.mode === 'docker' && (!Number.isInteger(observation) || observation < 1 || observation > 300)) {
-      setAdvancedOpen(true);
-      showTab('运行方式', '容器稳定性观察应为 1–300 秒。');
-      return;
-    }
-    if (
-      v.health.type !== 'none' &&
-      (!v.health.value.trim() ||
-        [v.health.timeout, v.health.retries, v.health.interval, v.health.maxWait ?? 1].some(
-          (n) => !Number.isInteger(n) || n < 1,
-        ))
-    ) {
-      showTab('健康检查', '请填写健康检查地址或命令，检查超时、等待窗口及间隔必须为正整数。');
-      return;
-    }
-    if (
-      !Number.isInteger(v.health.startDelay) ||
-      v.health.startDelay! < 0 ||
-      v.health.startDelay! > 3600 ||
-      v.health.maxWait! > 3600
-    ) {
-      showTab('健康检查', '启动等待应为 0–3600 秒，最长等待窗口应为 1–3600 秒。');
-      return;
-    }
-    if (
-      v.observation &&
-      (!Number.isInteger(v.observation.duration) ||
-        v.observation.duration < 10 ||
-        v.observation.duration > 3600)
-    ) {
-      showObservationError('观察持续时间应为 10–3600 秒。');
-      return;
-    }
-    if (
-      (v.appLogPath && (!v.appLogPath.startsWith('/') || /[\r\n\0]/.test(v.appLogPath))) ||
-      (v.mode === 'jar' && v.observation?.enabled && !v.appLogPath)
-    ) {
-      showObservationError('请填写有效的应用日志绝对路径后再启用观察。');
-      return;
-    }
-    if (v.backup.enabled && !v.backup.template.trim()) {
-      showTab('备份与安全', '请填写备份文件名模板。');
-      return;
-    }
+    if (!lastStep || !validate(targetTabs)) return;
     // 两种方式可在编辑时来回查看，保存时仅写入所选方式的变更。
     const unchangedMode = v.mode === baseline.mode;
     onSave(v.mode === 'jar' ? {
@@ -717,32 +742,27 @@ export function TargetForm({ initial, db, onSave, onClose, onDirtyChange, initia
         controls={(value) => tabId + '-panel-' + value}
       />
       <div className="modal-form-scroll" ref={formScroll}>
-      {error && (
-        <p className="warning" role="alert">
-          {error}
-        </p>
-      )}
       <div className="form-grid" role="tabpanel" id={tabId + '-panel-基本信息'} aria-labelledby={tabId + '-基本信息'} hidden={tab !== '基本信息'}>
         <Field label="关联服务">
           <EntitySelect kind="service" value={v.serviceId} onValueChange={(value) => update('serviceId', value)}
             options={db.services.map((s) => ({ value: s.id, label: s.name, icon: s.icon }))} />
         </Field>
-        <Field label="环境名称">
+        <Field label="环境名称" error={fieldError('基本信息', 'name')}>
           <input value={v.name} onChange={(e) => update('name', e.target.value)} placeholder="例如 测试环境" />
         </Field>
-        <Field label="关联服务器" hint="同一台服务器可被多个服务复用" wide>
+        <Field label="关联服务器" error={fieldError('基本信息', 'serverId')} hint="同一台服务器可被多个服务复用" wide>
           <EntitySelect kind="server" value={v.serverId} onValueChange={(value) => update('serverId', value)}
             empty={v.serverId ? undefined : { value: '', label: '请选择服务器' }}
             options={db.servers.map((s) => ({ value: s.id, label: s.name, icon: s.icon }))} />
         </Field>
-        <Field label="远程 JAR 目录">
+        <Field label="远程 JAR 目录" error={fieldError('基本信息', 'directory')}>
           <input
             value={v.directory}
             onChange={(e) => update('directory', e.target.value)}
             placeholder="例如 /opt/example-app"
           />
         </Field>
-        <Field label="远程 JAR 文件名" hint="独立于本地文件名">
+        <Field label="远程 JAR 文件名" error={fieldError('基本信息', 'fileName')} hint="独立于本地文件名">
           <input value={v.fileName} onChange={(e) => update('fileName', e.target.value)} placeholder="例如 example-app.jar" />
         </Field>
         <div className="wide">
@@ -756,12 +776,12 @@ export function TargetForm({ initial, db, onSave, onClose, onDirtyChange, initia
         {v.directory && v.fileName && <p className="code wide">{remoteJar(v)}</p>}
       </div>
       <div role="tabpanel" id={tabId + '-panel-运行方式'} aria-labelledby={tabId + '-运行方式'} hidden={tab !== '运行方式'}>
-        <TargetRuntimeFields value={v} update={update} generateCommand={generateCommand}
+        <TargetRuntimeFields error={(key) => fieldError('运行方式', key)} value={v} update={update} generateCommand={generateCommand}
           advancedOpen={advancedOpen} onAdvancedOpen={setAdvancedOpen} />
       </div>
       <div role="tabpanel" id={tabId + '-panel-健康检查'} aria-labelledby={tabId + '-健康检查'} hidden={tab !== '健康检查'}>
         <div className="form-grid">
-          <Field label="检查方式" wide={!canChooseHealthLocation}>
+          <Field label="检查方式" error={fieldError('健康检查', 'type')} wide={!canChooseHealthLocation}>
             <select
               value={v.health.type}
               onChange={(e) => health('type', e.target.value as Health['type'])}
@@ -785,7 +805,7 @@ export function TargetForm({ initial, db, onSave, onClose, onDirtyChange, initia
           )}
           {v.health.type !== 'none' && (
             <>
-              <Field
+              <Field error={fieldError('健康检查', 'value')}
                 label={
                   v.health.type === 'http'
                     ? 'HTTP 健康地址'
@@ -799,19 +819,19 @@ export function TargetForm({ initial, db, onSave, onClose, onDirtyChange, initia
                 <input value={v.health.value} onChange={(e) => health('value', e.target.value)} />
               </Field>
               <div className="health-timing-fields wide">
-                <Field label="启动等待（秒）">
+                <Field label="启动等待（秒）" error={fieldError('健康检查', 'delay')}>
                   <input type="number" min="0" max="3600" value={v.health.startDelay}
                     onChange={(e) => health('startDelay', +e.target.value)} />
                 </Field>
-                <Field label="单次超时（秒）">
+                <Field label="单次超时（秒）" error={fieldError('健康检查', 'timeout')}>
                   <input type="number" min="1" value={v.health.timeout}
                     onChange={(e) => health('timeout', +e.target.value)} />
                 </Field>
-                <Field label="最长等待窗口（秒）">
+                <Field label="最长等待窗口（秒）" error={fieldError('健康检查', 'window')}>
                   <input type="number" min="1" max="3600" value={v.health.maxWait}
                     onChange={(e) => health('maxWait', +e.target.value)} />
                 </Field>
-                <Field label="重试间隔（秒）">
+                <Field label="重试间隔（秒）" error={fieldError('健康检查', 'interval')}>
                   <input type="number" min="1" value={v.health.interval}
                     onChange={(e) => health('interval', +e.target.value)} />
                 </Field>
@@ -830,9 +850,9 @@ export function TargetForm({ initial, db, onSave, onClose, onDirtyChange, initia
             ? 'HTTP/TCP 按所选位置执行，自定义命令在服务器上执行；未配置时标记健康未验证。'
             : '从目标服务器执行。未配置健康检查时，任务结果会明确标记「健康未验证」。'}
         </p>
-        {desktop && v.mode === 'jar' && (
+        {desktop && (v.mode === 'jar' || invalidLog) && (
           <Field
-            label="应用日志绝对路径"
+            label="应用日志绝对路径" error={fieldError('健康检查', 'log')}
             hint="填写 SSH 用户可读取的日志文件，例如 /var/log/service/application.log。服务工作台的日志页和部署后观察使用同一路径。"
           >
             <input
@@ -853,7 +873,7 @@ export function TargetForm({ initial, db, onSave, onClose, onDirtyChange, initia
               }
               description="部署完成后跟随应用或容器日志，不影响部署结果。本次部署中可以临时覆盖。"
             />
-            <Field label="默认观察时间（秒）" hint="10–3600 秒；到时或关闭日志窗口即停止连接。">
+            <Field label="默认观察时间（秒）" error={fieldError('健康检查', 'duration')} hint="10–3600 秒；到时或关闭日志窗口即停止连接。">
               <input
                 type="number"
                 min="10"
@@ -871,7 +891,8 @@ export function TargetForm({ initial, db, onSave, onClose, onDirtyChange, initia
         )}
       </div>
       <div role="tabpanel" id={tabId + '-panel-备份与安全'} aria-labelledby={tabId + '-备份与安全'} hidden={tab !== '备份与安全'}>
-        <BackupFields value={v.backup} onChange={(x) => update('backup', x)} />
+        <BackupFields value={v.backup} onChange={(x) => update('backup', x)}
+          keepError={fieldError('备份与安全', 'keep')} templateError={fieldError('备份与安全', 'template')} />
         <hr />
         <Field label="远程校验策略">
           <select
@@ -918,7 +939,7 @@ export function TargetForm({ initial, db, onSave, onClose, onDirtyChange, initia
             key="next"
             type="button"
             variant="default" size="compact"
-            onClick={() => showTab(targetTabs[step + 1])}
+            onClick={() => { if (validate([tab])) showTab(targetTabs[step + 1]); }}
           >
             下一步
           </Button>

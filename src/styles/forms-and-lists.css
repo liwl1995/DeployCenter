@@ -1,3 +1,5 @@
+.field > .field-error { color: var(--danger-text); }
+
 .field-tooltip {
   position: fixed;
   z-index: 120;
@@ -37,6 +39,7 @@
   gap: var(--space-2);
 }
 .health-timing-fields > .field { display: grid; grid-template-rows: 1fr auto; min-width: 0; }
+.health-timing-fields:has(.field-error) > .field { grid-template-rows: auto auto 1fr; }
 .health-timing-fields input { width: 100%; min-width: 0; }
 .field-label-action { margin-inline-start: auto; }
 .target-runtime-fields { display: grid; gap: var(--space-4); min-width: 0; }
