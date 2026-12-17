@@ -1,7 +1,7 @@
 import { Button } from './design/ui/button';
 import { deploymentStage, deploymentStages, stepNames as names } from './step-names';
 import { useLayoutEffect, useRef, useState } from 'react';
-import { ArrowLeft, Check, CircleAlert, Clock3 } from 'lucide-react';
+import { ArrowLeft, Check, CircleAlert, Clock3, LoaderCircle, LocateFixed, Square } from 'lucide-react';
 import { desktop } from './platform';
 import { Badge, Card, Demo, download } from './ui';
 import { MoreMenu, type MenuAction } from './EntityActions';
@@ -313,8 +313,9 @@ export function TaskView({
       else download('任务日志.log', logs.join('\n'));
     },
   });
+  const failureLocation = result.tone === 'failed' || run?.status === 'rolledback';
   const bannerAction =
-    result.tone === 'failed' || run?.status === 'rolledback'
+    failureLocation
       ? { label: '查看失败位置', action: locateFailure }
       : run?.status === 'unverified' && task.status !== 'interrupted' && !active && onHealth
         ? { label: '去配置健康检查', action: onHealth }
@@ -334,7 +335,8 @@ export function TaskView({
           </h1>
         </div>
         <div className="task-title-meta" data-tone={titleTone}>
-          <Badge kind={active ? '' : titleTone === 'success' ? 'good' : 'warn'}>
+          <Badge kind={active ? (deployment ? 'deploy-running' : '') : titleTone === 'success' ? 'good' : 'warn'}>
+            {active && deployment && <LoaderCircle size={12} aria-hidden="true" />}
             {unverified > 0 && <CircleAlert size={12} aria-hidden="true" />}
             {deployment && task.status === 'success' && titleTone === 'success' && <Check size={12} aria-hidden="true" />}
             {titleStatus()}
@@ -350,7 +352,10 @@ export function TaskView({
             {backLabel}
           </Button>
           {primary && (
-            <Button variant="default" size="compact" busy={retrying || task.status === 'cancelling'} onClick={primary.action}>
+            <Button variant={deployment && (active || canRetry) ? 'neutral' : 'default'}
+              className={active && deployment ? 'deploy-cancel' : undefined}
+              size="compact" busy={retrying || task.status === 'cancelling'} onClick={primary.action}>
+              {active && deployment && <Square size={14} aria-hidden="true" />}
               {primary.label}
             </Button>
           )}
@@ -461,7 +466,8 @@ export function TaskView({
             </Button>
           )}
           {bannerAction && (
-            <Button variant="link" size="compact" onClick={bannerAction.action}>
+            <Button variant={deployment && failureLocation ? 'default' : 'link'} size="compact" onClick={bannerAction.action}>
+              {deployment && failureLocation && <LocateFixed size={14} aria-hidden="true" />}
               {bannerAction.label}
             </Button>
           )}

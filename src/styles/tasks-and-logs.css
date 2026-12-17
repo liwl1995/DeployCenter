@@ -70,6 +70,19 @@
   flex: none;
   white-space: nowrap;
 }
+.task-title-meta .badge.deploy-running {
+  color: var(--action-text);
+  background: var(--action-soft);
+  border-color: transparent;
+}
+.task-header-actions .button.deploy-cancel {
+  color: var(--danger-text);
+  border-color: color-mix(in srgb, var(--danger-text) 50%, transparent);
+  background: transparent;
+}
+.task-header-actions .button.deploy-cancel:hover:not(:disabled) {
+  background: var(--danger-soft);
+}
 .task-title-meta[data-tone='failed'] .badge {
   color: var(--danger-text);
   background: var(--danger-soft);

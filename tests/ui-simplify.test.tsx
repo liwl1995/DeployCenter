@@ -115,6 +115,24 @@ it('同一阶段的子步骤交接时保留旋转外环，全部完成后再显�
   expect(build.querySelector('.spin')).toBeNull();
   expect(build.classList.contains('task-tone-success')).toBe(true);
 });
+it('部署中突出运行状态，取消为描边操作，失败后优先定位日志', () => {
+  const task = fixture();
+  task.status = 'running';
+  task.targets[0].status = 'running';
+  const onCancel = vi.fn();
+  const view = render(<TaskView {...actions} task={task} onCancel={onCancel} />);
+  expect(screen.getByText('部署中').classList.contains('deploy-running')).toBe(true);
+  const cancel = screen.getByRole('button', { name: '取消部署' });
+  expect(cancel.classList.contains('deploy-cancel')).toBe(true);
+  expect(cancel.classList.contains('primary')).toBe(false);
+  fireEvent.click(cancel);
+  expect(onCancel).toHaveBeenCalledOnce();
+  task.status = 'failed';
+  task.targets[0].status = 'failed';
+  view.rerender(<TaskView {...actions} task={task} />);
+  expect(screen.getByRole('button', { name: '重试失败目标' }).classList.contains('primary')).toBe(false);
+  expect(screen.getByRole('button', { name: '查看失败位置' }).classList.contains('primary')).toBe(true);
+});
 it('失败时收起阶段详情，定位按钮直接跳到错误日志', () => {
   const task = fixture();
   task.status = 'failed';
