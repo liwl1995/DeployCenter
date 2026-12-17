@@ -5,9 +5,10 @@ import path from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { shellQuote as q, seconds, type RunTarget, type Step, type Task } from '../src/model';
 import type { LogContext } from '../src/features';
+import { applyRemoteFileState } from '../src/engine';
 import { acceptBuild } from '../src/validation';
 import { stripAnsi } from '../src/terminal-output';
-import { jarPath } from './files';
+import { checkBuildSource, jarPath } from './files';
 import { nativeCapabilities } from './native-capabilities';
 import { knownCommit, targetLabels } from '../src/presentation';
 import type { EngineDependencies } from './capabilities';
@@ -489,14 +490,16 @@ export class Deployment {
     const t = this.task,
       temp = path.join(this.input.dataDir, 'tmp', this.task.id);
     this.start(t.buildSteps[0]);
-    const git = await this.deps.commands.gitInfo(t.service.root);
-    if (t.operation !== 'rollback') t.service.git = git;
+    const rebuilding = t.operation === 'deploy' && t.build === 'rebuild' && !t.dryRun;
     const resolved =
       t.operation === 'deploy' && t.build === 'rebuild'
         ? await this.deps.commands.resolveBuild(t.service, this.input.jdks, temp, {
             signal: this.controller.signal,
           })
         : undefined;
+    const git = await this.deps.commands.gitInfo(t.service.root, rebuilding);
+    if (rebuilding) checkBuildSource(t.service.git, git);
+    if (t.operation !== 'rollback') t.service.git = git;
     if (resolved)
       t.buildContext = {
         ...t.buildContext,
@@ -667,7 +670,7 @@ export class Deployment {
         await mustExec(this.transport, 'cat -- ' + q(r.remote.jobDir + '/preflight'))
       ).split('\n');
       const fields = Object.fromEntries(metadata.filter(Boolean).map((line) => line.split('=', 2)));
-      r.target.hasOldJar = fields.old_exists === '1';
+      applyRemoteFileState(r, fields.old_exists === '1');
       if (this.input.kind === 'schedule-deploy') {
         const actual = fields.old_exists === '1' ? fields.old_hash.toLowerCase() : 'absent';
         if (actual !== this.task.scheduleBaselines?.[r.target.id]) {
@@ -826,6 +829,7 @@ export class Deployment {
                 ? '已跳过'
                 : '失败';
         const reason = status === 'FAIL' && detail && /^\d+$/.test(detail) ? ' · 退出码 ' + detail
+          : status === 'SKIP' && key === 'stop' && !r.target.hasOldJar ? ' · 没有旧版本'
           : status === 'SKIP' && key === 'backup' ? (r.target.hasOldJar ? ' · 未启用备份' : ' · 没有旧版本')
           : '';
         this.log(

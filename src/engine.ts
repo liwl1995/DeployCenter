@@ -6,6 +6,7 @@ import {
   snapshotTarget,
   snapshotServer,
   type Backup,
+  type RunTarget,
   type Database,
   type History,
   type Service,
@@ -15,6 +16,15 @@ import {
 } from './model';
 import { healthLabels } from './presentation';
 export type Clock = () => number;
+/** 预检前不根据本机历史推断服务器上是否有旧文件。 */
+export function applyRemoteFileState(r: RunTarget, exists: boolean) {
+  r.target.hasOldJar = exists;
+  const backup = r.steps.find((step) => step.key === 'backup');
+  const stop = r.steps.find((step) => step.key === 'stop');
+  if (backup && !exists) backup.label = '无旧 JAR，跳过备份';
+  if (stop && r.target.mode === 'jar' && !exists) stop.label = '无旧 JAR，跳过停止旧服务';
+}
+
 export function targetSteps(t: Target, b: Backup, rollback = false): Step[] {
   const steps: Step[] = [{ key: 'connect', label: '检查连接、目录、权限与可用空间' }];
   if (t.mode === 'docker')
@@ -27,17 +37,11 @@ export function targetSteps(t: Target, b: Backup, rollback = false): Step[] {
     { key: 'verify', label: '校验大小与 SHA-256' },
     {
       key: 'backup',
-      label:
-        b.enabled && t.hasOldJar
-          ? '备份当前版本并校验'
-          : t.hasOldJar
-            ? '未启用备份，跳过'
-            : '首次部署，无旧 JAR，跳过备份',
+      label: b.enabled ? '备份当前版本并校验' : '未启用备份，跳过',
     },
     {
       key: 'stop',
-      label:
-        t.mode === 'docker' ? '停止容器' : t.hasOldJar ? '停止旧服务' : '首次部署，跳过停止旧服务',
+      label: t.mode === 'docker' ? '停止容器' : '停止旧服务',
       critical: true,
     },
     {
@@ -270,6 +274,7 @@ export function tick(input: Task, clock: Clock = Date.now): Task {
       : '无本次有效备份，请查看失败日志或选择更早的历史备份。';
     return advance(t, true, now);
   }
+  if (step.key === 'connect') applyRemoteFileState(r, r.target.hasOldJar);
   if (step.key === 'upload') {
     r.upload.bytes = Math.min(
       r.upload.total,

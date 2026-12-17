@@ -60,7 +60,7 @@ export type Service = {
   profiles: string;
   jarDir: string;
   jarName: string;
-  git: { branch: string; commit: string; time: string; dirty?: boolean; message?: string };
+  git: { branch: string; commit: string; time: string; dirty?: boolean; message?: string; workspaceHash?: string };
   buildTimeout?: number;
   logEncoding?: 'auto' | 'utf8' | 'gb18030';
   icon?: EntityIcon;
@@ -328,6 +328,34 @@ export function artifactFor(service: Service): Artifact {
     source: 'sample',
   };
 }
+/** 当前结果只属于原部署位置，不能随同名目标或迟到的任务结果迁移。 */
+export function targetLocation(t: Target, s?: Server) {
+  return JSON.stringify([t.serviceId, t.serverId, s?.host, s?.port, s?.user,
+    s?.auth === 'alias' ? [s.alias, s.sshConfigFile] : null,
+    remoteJar(t), t.mode, ...(t.mode === 'docker' ? [t.container, t.containerJar] : [])]);
+}
+
+export function healthIdentity(h: Health) {
+  return JSON.stringify([h.type, h.location ?? 'remote', h.value]);
+}
+
+export function reconcileTargets(previous: Database, next: Database) {
+  const oldTargets = new Map(previous.targets.map((t) => [t.id, t]));
+  const before = new Map(previous.servers.map((s) => [s.id, s]));
+  const after = new Map(next.servers.map((s) => [s.id, s]));
+  return next.targets.map((t) => {
+    const old = oldTargets.get(t.id);
+    if (!old) return t;
+    if (targetLocation(old, before.get(old.serverId)) !== targetLocation(t, after.get(t.serverId)))
+      return { ...t, version: '未部署', lastDeploy: '—', healthState: '未检测',
+        currentHash: undefined, currentCommit: undefined, hasOldJar: false };
+    return { ...t, version: old.version, lastDeploy: old.lastDeploy,
+      currentHash: old.currentHash, currentCommit: old.currentCommit,
+      healthState: healthIdentity(old.health) === healthIdentity(t.health) ? old.healthState
+        : t.health.type === 'none' ? '未配置健康检查' : '健康未验证' };
+  });
+}
+
 export const remoteJar = (t: Pick<Target, 'directory' | 'fileName'>) =>
   `${t.directory.replace(/\/$/, '')}/${t.fileName}`;
 export const serverAddress = (s: ServerSnapshot) =>

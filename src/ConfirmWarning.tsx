@@ -10,7 +10,7 @@ export function confirmationWarnings(task: Task, identifyService = false) {
     new Date(task.artifact.modified) < new Date(task.service.git.time);
   return [
     ...(stale ? [service + '所选 JAR 早于当前 Git 提交，请确认是否需要重新构建。'] : []),
-    ...task.targets.filter(({ backup, target }) => !backup.enabled && (target.hasOldJar || target.currentHash))
+    ...task.targets.filter(({ backup }) => !backup.enabled)
       .map(({ target }) => service + target.name + '：本次不备份旧版本，无法从本次部署的备份回滚。'),
   ];
 }

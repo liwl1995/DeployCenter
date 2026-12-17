@@ -1,3 +1,4 @@
+import { reconcileTargets } from './model';
 import type {
   DirectoryInfo,
   DirectoryCheck,
@@ -344,19 +345,7 @@ export function mergedDatabase(current: Database, incoming: Database): Database 
       historyLimit: incoming.settings.historyLimit,
       historyDays: incoming.settings.historyDays,
     },
-    targets: current.targets.map((t) => {
-      const updated = incoming.targets.find((x) => x.id === t.id);
-      return updated
-        ? {
-            ...t,
-            version: updated.version,
-            lastDeploy: updated.lastDeploy,
-            healthState: updated.healthState,
-            currentHash: updated.currentHash,
-            currentCommit: updated.currentCommit,
-          }
-        : t;
-    }),
+    targets: reconcileTargets(incoming, current),
   };
 }
 export const rollbackVersion = (h: History) => h.backupVersion || h.target.version;

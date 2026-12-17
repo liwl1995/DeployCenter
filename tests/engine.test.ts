@@ -14,7 +14,9 @@ import {
   cancelTask,
   toHistory,
   targetSteps,
+  applyRemoteFileState,
 } from '../src/engine';
+import { recordTask } from '../src/records';
 import { acceptBuild, acceptUpload } from '../src/validation';
 import { mavenInstallations, normalizeMavenConfiguration } from '../src/maven';
 
@@ -97,6 +99,24 @@ describe('目标与部署引擎', () => {
     const done = run(requestFailure(t));
     expect(done.targets[0].status).toBe('failed');
     expect(toHistory(done)[0].backupPath).toBeUndefined();
+  });
+  it('部署过程中换目录，旧任务只写历史，不覆盖新位置', () => {
+    const { db } = prepare();
+    const done = run(createTask(db, db.services[0], [db.targets[0]], {}, 'existing'));
+    db.targets[0].directory += '/changed';
+    const result = recordTask(db, done);
+    expect(result.targets[0]).toEqual(db.targets[0]);
+    expect(result.history.length).toBeGreaterThan(db.history.length);
+  });
+  it.each([true, false])('备份与停服按预检结果展示，远端存在旧包 %s', (exists) => {
+    const { db } = prepare();
+    const target = { ...db.targets[0], mode: 'jar' as const, hasOldJar: !exists };
+    const run = createTask(db, db.services[0], [target], {}, 'existing').targets[0];
+    const labels = () => run.steps.filter((s) => ['backup', 'stop'].includes(s.key)).map((s) => s.label);
+    expect(labels()).toEqual(['备份当前版本并校验', '停止旧服务']);
+    applyRemoteFileState(run, exists);
+    expect(labels()).toEqual(exists ? ['备份当前版本并校验', '停止旧服务'] :
+      ['无旧 JAR，跳过备份', '无旧 JAR，跳过停止旧服务']);
   });
   it('首次部署正常跳过旧文件备份', () => {
     const { db } = prepare();

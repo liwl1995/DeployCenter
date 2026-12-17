@@ -194,6 +194,7 @@ export function TaskView({
       index === 2 &&
       status === 'skipped' &&
       run?.backup.enabled &&
+      run.steps.some((step) => step.key === 'connect' && step.status === 'success') &&
       !run.target.hasOldJar &&
       steps.length > 0
         ? '首次部署，无旧版本'

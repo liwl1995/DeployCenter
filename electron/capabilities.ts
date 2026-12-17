@@ -13,7 +13,7 @@ export interface CommandRunner {
     temp: string,
     options?: ProcessOptions,
   ): Promise<ResolvedBuild>;
-  gitInfo(root: string): Promise<Service['git'] & { dirty: boolean }>;
+  gitInfo(root: string, fingerprint?: boolean): Promise<Service['git'] & { dirty: boolean }>;
 }
 export type ResolvedBuild = {
   tool: string;

@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { BlobWriter, ZipWriter, TextReader } from '@zip.js/zip.js';
@@ -42,7 +42,9 @@ const approval = { productionWord: '', allowWeak: true, protectCurrent: true };
 it('确认后 JDK 失效仍由主进程拦截，完成回调失败不影响结果且清除内存凭据', async () => {
   const { dir, store } = await fixture(),
     db = store.database();
-  db.servers.find((s) => s.id === db.targets[0].serverId)!.auth = 'password';
+  const server = db.servers.find((s) => s.id === db.targets[0].serverId)!;
+  server.auth = 'password';
+  server.credentialMode = 'windows';
   store.saveConfig(db);
   let valid = true,
     workers = 0,
@@ -82,12 +84,27 @@ it('确认后 JDK 失效仍由主进程拦截，完成回调失败不影响结�
     failurePolicy: 'stop',
     note: '本次优化说明',
   });
+  db.targets[0].directory += '/changed';
+  store.saveConfig(db);
+  await expect(c.start(prepared.token, {}, approval)).rejects.toThrow('关键配置已变化');
+  db.targets[0].directory = prepared.task.targets[0].target.directory;
+  db.services[0].description = '只调整备注';
+  store.saveConfig(db);
   valid = false;
   await expect(c.start(prepared.token, {}, approval)).rejects.toThrow('JDK 已不可用');
   expect(workers).toBe(0);
   valid = true;
   const secret = 'memory-fixture-only',
     serverId = db.targets[0].serverId;
+  vi.spyOn(store, 'credential').mockImplementationOnce(async () => {
+    db.targets[0].directory += '/changed';
+    store.saveConfig(db);
+    return secret;
+  });
+  await expect(c.start(prepared.token, {}, approval)).rejects.toThrow('关键配置已变化');
+  expect(workers).toBe(0);
+  db.targets[0].directory = prepared.task.targets[0].target.directory;
+  store.saveConfig(db);
   const started = await c.start(prepared.token, { [serverId]: secret }, approval);
   expect(c.credentialFor(serverId)).toBe(secret);
   started.status = 'failed';

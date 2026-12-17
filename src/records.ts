@@ -1,4 +1,4 @@
-import { serverAddress, remoteJar, type Database, type History, type Task } from './model';
+import { targetLocation, healthIdentity, serverAddress, remoteJar, type Database, type History, type Task } from './model';
 import { toHistory } from './engine';
 import { knownCommit } from './presentation';
 export function canRollback(db: Database, h: History): boolean {
@@ -53,6 +53,7 @@ export function recordTask(db: Database, task: Task, updateTargets = true, trimH
       : db.taskHistory,
     targets: db.targets.map((t) => {
       const r = task.targets.find((r) => r.target.id === t.id);
+      if (r && targetLocation(t, db.servers.find((s) => s.id === t.serverId)) !== targetLocation(r.target, r.server)) return t;
       const replacedBeforeFailure =
         r?.status === 'failed' &&
         r.steps.some((step) => step.key === 'replace' && step.status === 'success');
@@ -72,8 +73,9 @@ export function recordTask(db: Database, task: Task, updateTargets = true, trimH
                 ? knownCommit(r.backupVersion, r.backupHash)
                 : task.deployedCommit || knownCommit(task.deployedVersion, task.artifact.sha256),
             lastDeploy: new Date(task.started).toISOString(),
-            healthState:
-              replacedBeforeFailure
+            healthState: healthIdentity(t.health) !== healthIdentity(r.target.health)
+              ? t.health.type === 'none' ? '未配置健康检查' : '健康未验证'
+              : replacedBeforeFailure
                 ? r.steps.some((step) => step.key === 'health' && step.status === 'failed')
                   ? '上次健康检查失败'
                   : '部署失败，运行状态待核实'

@@ -278,25 +278,64 @@ export async function resolveBuild(
         : runBatch(tool, args, tempRoot, { ...opts, cwd, env }),
   };
 }
-export async function gitInfo(root: string): Promise<Service['git'] & { dirty: boolean }> {
+/** 只散列 Git 标出的改动，避免把源码、路径清单存入任务记录。 */
+async function workspaceHash(root: string) {
+  const limit = 8 * 1024 * 1024;
+  const [base, changes] = await Promise.all([
+    runProcess('git', ['-C', root, 'rev-parse', '--show-toplevel'], { timeout: 10000, encoding: 'utf8' }),
+    runProcess('git', ['-C', root, 'status', '--porcelain=v1', '-z', '--no-renames', '-uall', '--', '.'],
+      { timeout: 15000, encoding: 'utf8', maxOutput: limit }),
+  ]);
+  if (base.code || changes.code || changes.stdout.length >= limit)
+    throw new Error('无法完整核对 Git 工作区，请检查项目后重新确认');
+  const hash = createHash('sha256').update(changes.stdout);
+  for (const entry of changes.stdout.split('\0')) {
+    if (!entry) continue;
+    const file = path.resolve(base.stdout.trimEnd(), entry.slice(3));
+    const info = await fs.promises.lstat(file).catch((error) => {
+      if (error.code !== 'ENOENT') throw error;
+    });
+    if (!info) hash.update('missing');
+    else if (info.isSymbolicLink()) hash.update(await fs.promises.readlink(file));
+    else if (info.isFile()) hash.update(await fileHash(file));
+    else throw new Error('无法核对包含变更子模块的工作区，请先提交或还原变更');
+  }
+  return hash.digest('hex');
+}
+
+export function checkBuildSource(expected: Service['git'], actual: Service['git']) {
+  if (expected.branch !== actual.branch || expected.commit !== actual.commit ||
+      !!expected.dirty !== !!actual.dirty || expected.workspaceHash !== actual.workspaceHash)
+    throw new Error('确认后 Git 分支、提交或工作区已变化，请重新确认部署');
+}
+
+export async function gitInfo(root: string, fingerprint = false): Promise<Service['git'] & { dirty: boolean }> {
+  let tracked = false;
   const query = (args: string[]) => runProcess('git', ['-C', root, ...args], { timeout: 10000 });
   try {
     const [branch, commit, time, dirty, message] = await Promise.all([
       query(['branch', '--show-current']),
       query(['rev-parse', 'HEAD']),
       query(['show', '-s', '--format=%cI', 'HEAD']),
-      query(['status', '--porcelain']),
+      query(['status', '--porcelain', '--', '.']),
       query(['show', '-s', '--format=%s', 'HEAD']),
     ]);
-    if (commit.code) throw new Error();
+    // 尚无首次提交的仓库也要核对未跟踪文件。
+    if (commit.code && (!fingerprint || branch.code || dirty.code)) throw new Error();
+    tracked = true;
+    if (fingerprint && (branch.code || dirty.code)) throw new Error();
+    const signature = fingerprint && dirty.stdout ? await workspaceHash(root) : undefined;
     return {
       branch: branch.stdout.trim() || '(detached)',
-      commit: commit.stdout.trim(),
+      commit: commit.code ? '待计算 JAR 哈希' : commit.stdout.trim(),
       time: time.stdout.trim(),
       dirty: !!dirty.stdout.trim(),
+      ...(signature && { workspaceHash: signature }),
       message: message.code === 0 ? message.stdout.trim() : undefined,
     };
-  } catch {
+  } catch (error) {
+    if (tracked && fingerprint)
+      throw new Error('无法完整核对 Git 工作区，请检查项目后重新确认', { cause: error });
     return {
       branch: '非 Git 项目',
       commit: '待计算 JAR 哈希',

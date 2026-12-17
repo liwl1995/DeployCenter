@@ -4,6 +4,7 @@ import { DeploymentTargetList } from './DeploymentTargetList';
 import { HistorySnapshotWorkspace } from './HistorySnapshotWorkspace';
 import { Confirm } from './Confirm';
 import { HistoryDetail } from './HistoryDetail';
+import { reconcileTargets } from './model';
 import { WorkspaceSearch, type SearchDestination } from './WorkspaceSearch';
 import { ReleaseSchedules, type ScheduleViewState } from './ReleaseSchedules';
 import { ReleaseManifest, type ReleaseDraft } from './ReleaseManifest';
@@ -950,7 +951,8 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
     notify('success', '配置已删除', '历史和远程文件已保留。');
   }
   function saveTarget(t: Target) {
-    setDb((old) => ({ ...old, targets: upsert(old.targets, t) }));
+    setDb((old) => ({ ...old, targets: reconcileTargets(old, { ...old, targets: upsert(old.targets, t) }) }));
+    setRuntime(({ [t.id]: removed, ...rest }) => rest);
     setOverrides((old) => {
       const next = { ...old };
       delete next[t.id];
@@ -2117,7 +2119,12 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
               }))
             }
             onSave={(s) => {
-              setDb((old) => ({ ...old, servers: upsert(old.servers, s) }));
+              setDb((old) => {
+                const next = { ...old, servers: upsert(old.servers, s) };
+                return { ...next, targets: reconcileTargets(old, next) };
+              });
+              setRuntime((old) => Object.fromEntries(Object.entries(old).filter(([id]) =>
+                !db.targets.some((t) => t.serverId === s.id && t.id === id))));
               setDialog(null);
               notify('success', '服务器配置已保存', '选择本机加密时，口令将在下次认证后保存。');
             }}
@@ -2161,7 +2168,10 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
           scheduledAt={dialog.plan?.scheduledAt}
           onCopy={(value) => void copy(value)}
           returnFocus={dialog.returnFocus}
-          onClose={() => setDialog(null)}
+          onClose={() => {
+            setDialog(null);
+            if (page === 'deploy' && !dialog.schedule) setInfoRefresh((n) => n + 1);
+          }}
           saved={saved}
           onStart={async (t, values, approval, scheduledAt) => {
             if (desktop && dialog.schedule) {

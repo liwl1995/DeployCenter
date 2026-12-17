@@ -12,7 +12,7 @@ export function ConfirmTargets({ task: initial, showObservation = false }: { tas
         const deploying = initial.operation === 'deploy' && !initial.dryRun;
         const sameJar = deploying && initial.build === 'existing' &&
           !!initial.artifact.sha256 && initial.artifact.sha256 === r.target.currentHash;
-        const backupPreview = deploying && r.backup.enabled && r.target.hasOldJar && r.plannedBackupPath;
+        const backupPreview = deploying && r.backup.enabled && r.plannedBackupPath;
         const canCreate = deploying && r.target.createDirectory;
         return (
           <div className="confirm-target" key={r.target.id}>
@@ -62,7 +62,7 @@ export function ConfirmTargets({ task: initial, showObservation = false }: { tas
                     健康检查：{healthLabels[r.target.health.type]} · {r.target.health.value}
                   </p>
                 )}
-                {backupPreview && <p className="path">备份预览：{backupPreview}</p>}
+                {backupPreview && <p className="path">存在旧 JAR 时备份至：{backupPreview}</p>}
               </details>
             )}
           </div>

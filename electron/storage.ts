@@ -1,8 +1,10 @@
+import { isDeepStrictEqual } from 'node:util';
 import Sqlite from 'better-sqlite3';
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
+  reconcileTargets,
   safeConfigJson,
   validDatabase,
   type Database,
@@ -250,11 +252,11 @@ export class Storage {
     return (this.sql.prepare('SELECT json FROM docker_jobs ORDER BY seq DESC LIMIT ?')
       .all(dockerJobLimit) as { json: string }[]).map(({ json }) => JSON.parse(json) as DockerJob);
   }
-  private writeState() {
+  private writeState(state = this.state) {
     if (!this.recovery)
       this.sql
         .prepare('INSERT INTO config VALUES (1,?) ON CONFLICT(id) DO UPDATE SET json=excluded.json')
-        .run(safeConfigJson(this.state));
+        .run(safeConfigJson(state));
   }
   confirmRecovery() {
     this.recovery = undefined;
@@ -272,23 +274,14 @@ export class Storage {
     next.settings.artifactPolicy = this.state.settings.artifactPolicy;
     next.settings.historyLimit = this.state.settings.historyLimit;
     next.settings.historyDays = this.state.settings.historyDays;
-    next.targets = next.targets.map((t) => {
-      const old = this.state.targets.find((x) => x.id === t.id);
-      return old
-        ? {
-            ...t,
-            version: old.version,
-            lastDeploy: old.lastDeploy,
-            healthState: old.healthState,
-            currentHash: old.currentHash,
-            currentCommit: old.currentCommit,
-          }
-        : t;
-    });
-    this.dropChangedCredentials(next.servers);
-    this.state = next;
-    this.writeState();
-    this.scheduleMaintenance();
+    next.targets = reconcileTargets(this.state, next);
+    // 预检和部署前仍等待保存，只有与已落库状态相同的请求跳过写入。
+    if (!isDeepStrictEqual(next, this.state)) {
+      this.dropChangedCredentials(next.servers);
+      this.writeState(next);
+      this.state = next;
+      this.scheduleMaintenance();
+    }
     for (const id of this.credentialIds())
       if (!next.servers.some((s) => s.id === id && s.credentialMode === 'windows'))
         this.deleteCredential(id);

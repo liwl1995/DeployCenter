@@ -1,5 +1,7 @@
 // @vitest-environment node
 import { describe, it, expect, afterEach, vi } from 'vitest';
+import { execFileSync } from 'node:child_process';
+import { checkBuildSource, gitInfo } from '../electron/files';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { Storage } from '../electron/storage';
@@ -30,6 +32,65 @@ afterEach(async () => {
       throw new Error('测试目录越界');
     await fs.rm(dir, { recursive: true, force: true });
   }
+});
+it('确认后切换分支、再次编辑未跟踪文件或提交时拒绝构建', async () => {
+  const { dataDir } = await fixture();
+  const root = path.join(dataDir, 'source');
+  await fs.mkdir(root);
+  const git = (...args: string[]) => execFileSync('git', ['-C', root, ...args]);
+  git('init', '-q');
+  const commit = () => git('-c', 'user.name=test', '-c', 'user.email=test@example.org',
+    'commit', '-q', '--allow-empty', '-m', 'test');
+  commit();
+  const initial = await gitInfo(root, true);
+  expect(initial.commit).toMatch(/^[a-f0-9]{40,64}$/);
+  git('checkout', '-qb', 'test-change');
+  const branch = await gitInfo(root, true);
+  expect(() => checkBuildSource(initial, branch)).toThrow('重新确认');
+  const file = path.join(root, '示例.txt');
+  await fs.writeFile(file, 'a');
+  const dirty = await gitInfo(root, true);
+  expect(() => checkBuildSource(branch, dirty)).toThrow('重新确认');
+  checkBuildSource(dirty, await gitInfo(root, true));
+  await fs.writeFile(file, 'b');
+  const changed = await gitInfo(root, true);
+  expect(() => checkBuildSource(dirty, changed)).toThrow('重新确认');
+  git('add', '.');
+  commit();
+  const end = await gitInfo(root, true);
+  expect(() => checkBuildSource(branch, end)).toThrow('重新确认');
+});
+it('仅改健康检查保留版本，修改远端路径或服务器地址重置结果', async () => {
+  const storage = await fixture();
+  const db = storage.database();
+  const t = db.targets[0];
+  const copy = { ...structuredClone(t), id: 'copy', name: 'copy', version: 'v1' };
+  db.targets.push(copy);
+  storage.saveConfig(db);
+  t.health.type = 'http';
+  t.health.value = 'http://localhost:9000/status';
+  storage.saveConfig(db);
+  expect(storage.database().targets[0]).toMatchObject({ version: t.version, healthState: '健康未验证' });
+  t.directory += '/new';
+  storage.saveConfig(db);
+  expect(storage.database().targets[0]).toMatchObject({ version: '未部署', lastDeploy: '—' });
+  expect(storage.database().targets.at(-1)?.version).toBe('v1');
+  db.servers.find((s) => s.id === t.serverId)!.host = 'changed.example.org';
+  storage.saveConfig(db);
+  expect(storage.database().targets.at(-1)?.version).toBe('未部署');
+});
+it('相同配置只写一次，写入失败允许重试', async () => {
+  const storage = await fixture();
+  const write = vi.spyOn(storage as unknown as { writeState(): void }, 'writeState');
+  const db = storage.database();
+  db.services[0].description = '基准测试';
+  for (let i = 0; i < 40; i++) storage.saveConfig(structuredClone(db));
+  expect(write).toHaveBeenCalledTimes(1);
+  db.services[0].description = '新备注';
+  write.mockImplementationOnce(() => { throw new Error('模拟失败'); });
+  expect(() => storage.saveConfig(db)).toThrow('模拟失败');
+  storage.saveConfig(db);
+  expect(write).toHaveBeenCalledTimes(3);
 });
 describe('主进程任务确认与持久化边界', () => {
   it('未知服务、其他服务目标、重复目标均在 worker 启动前拒绝', async () => {

@@ -10,7 +10,7 @@ import { confirmProduction } from '../src/presentation';
 import { canRollback } from '../src/records';
 import { backupPath, localJar, type Artifact, type Task } from '../src/model';
 import type { Approval, DesktopEvent, TrustRequest } from '../src/platform';
-import { inspectJar, resolveBuild, gitInfo } from './files';
+import { inspectJar, resolveBuild, gitInfo, checkBuildSource } from './files';
 import { Storage } from './storage';
 import { parsePrepare, parseApproval, credentialsSchema, validateBackup } from './validate';
 import type { ControlMessage, WorkerInput, WorkerMessage } from './contracts';
@@ -151,7 +151,7 @@ export class Controller {
     const service = structuredClone(s);
     service.git = history
       ? { ...history.service.git, commit: history.backupVersion || history.target.version }
-      : await gitInfo(s.root);
+      : await gitInfo(s.root, request.build === 'rebuild' && !request.dryRun);
     let artifact: Artifact;
     let resolved: Awaited<ReturnType<typeof resolveBuild>> | undefined;
     if (history) {
@@ -343,6 +343,11 @@ export class Controller {
       if (!availability.available) throw new Error(availability.reason);
     }
     task.protectCurrent = approval.protectCurrent;
+    const checkConfiguration = () => {
+      if (scheduleConfiguration(this.storage.database(), task) !== pending.configuration)
+        throw new Error('确认期间关键配置已变化，请重新准备');
+    };
+    checkConfiguration();
     if (task.operation === 'deploy' && task.build === 'rebuild')
       await (this.options.resolveBuild || resolveBuild)(
         task.service,
@@ -350,9 +355,6 @@ export class Controller {
         path.join(this.storage.dataDir, 'tmp'),
       );
     if (schedule) {
-      const current = this.storage.database();
-      if (scheduleConfiguration(current, task) !== pending.configuration)
-        throw new Error('确认期间关键配置已变化，请重新准备');
       if (task.dryRun || task.operation !== 'deploy') throw new Error('只能为正式部署创建定时计划');
       for (const r of task.targets) {
         if (r.server.auth !== 'alias' && r.server.credentialMode !== 'windows')
@@ -365,12 +367,13 @@ export class Controller {
       }
     }
     const credentials = await this.credentials(task, values);
+    if (!task.dryRun && task.operation === 'deploy' && task.build === 'rebuild')
+      checkBuildSource(task.service.git, await gitInfo(task.service.root, true));
     // 读取凭据期间配置可能被另一请求更新，不能发布未经确认的新配置。
     this.assertRelease(!!releaseId);
     if (this.active()) throw new Error('已有任务正在执行');
     this.assertOperations(task);
-    if (schedule && scheduleConfiguration(this.storage.database(), task) !== pending.configuration)
-      throw new Error('确认期间关键配置已变化，请重新准备');
+    checkConfiguration();
     const started = startTask(task);
     started.releaseId = releaseId;
     // 启动校验结束后才提交清单派发记录，记录保存失败时不能进入工作进程。
