@@ -26,7 +26,7 @@ export class RemoteBackupCatalog {
         throw new Error();
       if ('requested' in value) {
         if (
-          !['pending', 'success', 'partial', 'failed', 'unknown'].includes(value.status) ||
+          !['pending', 'success', 'partial', 'failed', 'unknown', 'verified'].includes(value.status) ||
           typeof value.message !== 'string' ||
           typeof value.directory !== 'string' ||
           !Number.isFinite(Date.parse(value.time)) ||

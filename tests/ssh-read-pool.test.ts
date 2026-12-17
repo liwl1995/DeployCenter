@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { expect, it, vi } from 'vitest';
 import { SshReadPool } from '../electron/ssh-read-pool';
-import type { Transport } from '../electron/ssh';
+import { createTransport, memoryChannel, sshFailure, type Transport } from '../electron/ssh';
 import type { Server } from '../src/model';
 
 const server: Server = {
@@ -85,4 +85,47 @@ it('变更信任关闭旧握手和未验证连接，只保留呈现新指纹的�
     finish();
     await Promise.all([oldReady, waiting, newReady]);
   } finally { pool.invalidate(() => true); }
+});
+it('排队共享截止时间，超时移除后按顺序交接通道', async () => {
+  vi.useFakeTimers();
+  const pool = new SshReadPool(60000, 1);
+  const calls: string[] = [];
+  let finish!: () => void;
+  const lease = pool.acquire(server, 'pin', '', () => ({
+    connect: async () => {}, close() {},
+    exec: async (command: string) => {
+      calls.push(command);
+      if (command === 'first') await new Promise<void>((resolve) => { finish = resolve; });
+      return { code: 0, stdout: '', stderr: '' };
+    },
+  }) as Transport);
+  try {
+    const first = lease.exec('first');
+    const expired = expect(lease.exec('late', { timeout: 20 })).rejects.toThrow('超时');
+    const next = [lease.exec('second'), lease.exec('third')];
+    await vi.advanceTimersByTimeAsync(25);
+    await expired;
+    expect(calls).toEqual(['first']);
+    finish();
+    await Promise.all([first, ...next]);
+    expect(calls).toEqual(['first', 'second', 'third']);
+  } finally { lease.close(); pool.invalidate(() => true); vi.useRealTimers(); }
+});
+it('建立超时只关闭迟到的 SSH 通道，不泄露底层错误中的凭据', async () => {
+  vi.useFakeTimers();
+  const t = createTransport(server, { pins: {}, trust: async () => false });
+  let opened!: (ch: ReturnType<typeof memoryChannel>) => void;
+  const ch = memoryChannel();
+  const stop = vi.spyOn(ch, 'stop');
+  vi.spyOn(t, 'channel').mockImplementation(() => new Promise((resolve) => { opened = resolve; }));
+  try {
+    const done = expect(t.exec('test', { timeout: 5 })).rejects.toThrow('通道建立超时');
+    await vi.advanceTimersByTimeAsync(6);
+    await done;
+    opened(ch);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(stop).toHaveBeenCalledOnce();
+    expect(sshFailure('Permission denied secret').message).not.toContain('secret');
+    expect(sshFailure('ENOTFOUND').message).toContain('解析');
+  } finally { t.close(); vi.useRealTimers(); }
 });

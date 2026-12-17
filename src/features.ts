@@ -91,6 +91,7 @@ export type BackupEntry = {
   selected: boolean;
 };
 export type BackupPlan = {
+  expiresAt?: number;
   token: string;
   targetId: string;
   environment: string;
@@ -243,8 +244,9 @@ export type MaintenanceRecord = {
   serverName: string;
   taskId?: string;
   time: string;
-  status: 'pending' | 'success' | 'partial' | 'failed' | 'unknown';
+  status: 'pending' | 'success' | 'partial' | 'failed' | 'unknown' | 'verified';
   requested: { id: string; path: string; size: number; hash?: string }[];
+  outcomes?: Record<string, '已删除' | '已不存在' | '文件变化' | '未执行' | '待核实' | '删除失败' | '仍存在'>;
   deleted: string[];
   message: string;
 };

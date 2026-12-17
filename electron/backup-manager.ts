@@ -93,10 +93,10 @@ cd -P -- ${q(directory)}
 [ "$(pwd -P)" = ${q(directory)} ] || { printf 'REJECTED:备份目录包含链接\\n'; exit 1; }
 hash_file() { if command -v sha256sum >/dev/null 2>&1; then timeout ${q(String(target.commandTimeout || 120))} sha256sum -- "$1" | awk '{print $1}'; elif command -v shasum >/dev/null 2>&1; then timeout ${q(String(target.commandTimeout || 120))} shasum -a 256 -- "$1" | awk '{print $1}'; elif command -v openssl >/dev/null 2>&1; then timeout ${q(String(target.commandTimeout || 120))} openssl dgst -sha256 "$1" | awk '{print $NF}'; else return 1; fi; }
 check_file() { [ "$(pwd -P)" = ${q(directory)} ] && [ ! -L "$1" ] && [ -f "$1" ] && [ "$(stat -c%s -- "$1")" = "$2" ] && [ "$(stat -c%Y -- "$1")" = "$3" ] && [ "$(hash_file "$1")" = "$4" ]; }
-${entries.map((e) => `${verify(e)} || { printf 'REJECTED:文件变化，已保留\\n'; exit 1; }`).join('\n')}
+${entries.map((e) => `${verify(e)} || { printf 'REJECTED:文件变化，已保留\\nCHANGED\\t%s\\n' ${q(e.id)}; exit 1; }`).join('\n')}
 printf 'VERIFIED\\n'
 failed=0
-${entries.map((e) => `if ${verify(e)} && rm -f -- ${q('./' + path.posix.basename(e.path))}; then printf 'DELETED\\t%s\\n' ${q(e.id)}; else printf 'FAILED\\t%s\\n' ${q(e.id)}; failed=1; fi`).join('\n')}
+${entries.map((e) => `if ${verify(e)} && rm -- ${q('./' + path.posix.basename(e.path))}; then printf 'DELETED\\t%s\\n' ${q(e.id)}; else printf 'FAILED\\t%s\\n' ${q(e.id)}; failed=1; fi`).join('\n')}
 printf 'FINISHED\\n'
 exit "$failed"
 `;
@@ -245,6 +245,7 @@ export class BackupManager {
     const token = randomUUID(),
       plan: BackupPlan = {
         token,
+        expiresAt: this.now() + 300000,
         targetId,
         environment: target.name,
         production: target.production,
@@ -272,7 +273,7 @@ export class BackupManager {
       signature: this.signature(target, server),
       records,
       metadata,
-      until: this.now() + 300000,
+      until: plan.expiresAt!,
       timer,
     });
     return structuredClone(plan);
@@ -293,7 +294,7 @@ export class BackupManager {
         ' · ' +
         record.message +
         '\n' +
-        record.deleted.map((p) => '已清理或核实不存在：' + p).join('\n') +
+        record.requested.map((f) => (record.outcomes?.[f.id] ?? '待核实') + '：' + f.path).join('\n') +
         '\n',
     );
     this.onAudit(structuredClone(record));
@@ -303,7 +304,7 @@ export class BackupManager {
     if (this.storage.hasUnreadableTasks())
       throw new Error('有任务记录无法读取，不能确定保护范围，请先检查数据库备份');
     const frame = this.frames.get(token);
-    if (!frame || frame.until < this.now()) throw new Error('备份清单已过期，请重新读取');
+    if (!frame || frame.until <= this.now()) throw new Error('备份清单已过期，请重新读取');
     const { target, server } = this.context(frame.target.id);
     if (frame.signature !== this.signature(target, server))
       throw new Error('目标、备份或任务状态已变化，请重新读取清单');
@@ -337,15 +338,17 @@ export class BackupManager {
     const transport = this.connect(frame.server, frame.credential),
       mask = new MemoryCredentials({ active: frame.credential });
     this.busy = true;
+    let dispatched = false;
     try {
       this.save(audit);
       await transport.connect();
       const current = this.context(target.id);
       if (
-        this.storage.hasUnreadableTasks() ||
+        frame.until <= this.now() || this.storage.hasUnreadableTasks() ||
         frame.signature !== this.signature(current.target, current.server)
       )
         throw new Error('任务或配置已变化，清理已停止');
+      dispatched = true;
       const result = await transport.exec('bash -s', {
         input: cleanupBackupsScript(frame.target, frame.directory, audit.id, files),
         timeout: 120000 + files.length * 1000,
@@ -356,6 +359,11 @@ export class BackupManager {
         .map((l) => l.split('\t')[1])
         .filter((id) => ids.includes(id));
       audit.deleted = files.filter((f) => deletedIds.includes(f.id)).map((f) => f.path);
+      const lines = new Set(result.stdout.split('\n'));
+      audit.outcomes = Object.fromEntries(files.map(({ id }) => [id,
+        deletedIds.includes(id) ? '已删除' : lines.has('CHANGED\t' + id) ? '文件变化' :
+          lines.has('FAILED\t' + id) ? '删除失败' : result.stdout.includes('REJECTED:') ? '未执行' : '待核实',
+      ]));
       audit.status = result.stdout.includes('FINISHED')
         ? audit.deleted.length === files.length
           ? 'success'
@@ -378,6 +386,13 @@ export class BackupManager {
       this.save(audit, deletedIds);
       return structuredClone(audit);
     } catch (e) {
+      if (!dispatched) {
+        audit.status = 'failed';
+        audit.outcomes = Object.fromEntries(files.map((file) => [file.id, '未执行' as const]));
+        audit.message = mask.redact('未执行清理，请重新读取清单。' + String(e));
+        this.save(audit);
+        throw new Error(audit.message);
+      }
       audit.status = 'unknown';
       audit.message = mask.redact(
         '清理结果待核实：' + String(e) + '。未取得完整结果，不会改变已完成的部署结果。',
@@ -422,10 +437,20 @@ export class BackupManager {
         remaining.every((e) =>
           result.stdout.split('\n').some((l) => l.startsWith(e.id + '\tFILE\t')),
         );
-      audit.deleted = audit.requested.filter((e) => missing.has(e.id)).map((e) => e.path);
+      // 查无文件不能证明是本次操作删除的，只保留已收到的明确删除回执。
+      const lines = result.stdout.split('\n');
+      audit.deleted = audit.requested.filter((e) => audit.outcomes?.[e.id] === '已删除').map((e) => e.path);
+      audit.outcomes = Object.fromEntries(audit.requested.map((file) => {
+        const line = lines.find((line) => line.startsWith(file.id + '\t'));
+        const [, kind, meta] = line?.split('\t') ?? [];
+        const outcome = audit.deleted.includes(file.path) ? '已删除' :
+          missing.has(file.id) ? '已不存在' : kind === 'LINK' || kind === 'OTHER' ? '文件变化' :
+          kind === 'FILE' ? (Number(meta?.split(' ')[0]) === file.size ? '仍存在' : '文件变化') : '待核实';
+        return [file.id, outcome];
+      }));
       audit.status = known
         ? !remaining.length
-          ? 'success'
+          ? 'verified'
           : missing.size
             ? 'partial'
             : 'failed'
@@ -438,7 +463,7 @@ export class BackupManager {
           ' 个仍存在或需检查；未再次删除远程文件。\n' +
           result.stderr,
       );
-      this.save(audit, [...missing]);
+      this.save(audit, audit.requested.filter((file) => missing.has(file.id) || audit.deleted.includes(file.path)).map((file) => file.id));
       return structuredClone(audit);
     } catch (e) {
       throw new Error(mask.redact(String(e)));

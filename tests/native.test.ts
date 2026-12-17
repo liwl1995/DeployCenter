@@ -320,6 +320,22 @@ describe('真实引擎的假能力测试（不访问文件、进程或网络）'
     expect(engine.task.status).toBe('success');
     expect(engine.task.targets[0]).toMatchObject({ status: 'unverified', cleanupWarning: expect.stringContaining('keep.txt') });
   });
+  it('中断核实成功但还有跳过的目标时仅部分完成', async () => {
+    const value = input(3);
+    value.kind = 'recover';
+    value.task.status = 'interrupted';
+    value.task.buildPhase = 3;
+    const [first, second] = value.task.targets;
+    first.status = 'success';
+    second.status = 'unknown';
+    second.remote = remotePaths(value.task, second);
+    second.remote.protocol = undefined;
+    const fake = fakeCapabilities(value);
+    const engine = new Deployment(value, () => {}, async () => false, fake.deps, async () => {});
+    await engine.run();
+    expect(engine.task.targets.map((t) => t.status)).toEqual(['success', 'unverified', 'skipped']);
+    expect(engine.task.status).toBe('partial');
+  });
   it('切换后断线标记远端未知，不继续后续目标', async () => {
     const value = input(2),
       fake = fakeCapabilities(value, { disconnect: true });

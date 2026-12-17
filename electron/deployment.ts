@@ -179,7 +179,16 @@ export class Deployment {
       credential: this.deps.credentials.get(r.server.id),
       signal: cleanup ? undefined : this.controller.signal,
       pins: this.input.pins,
+      aliasIdentity: r.server.auth === 'alias' && !this.task.dryRun && !this.task.preparation ? {
+        config: r.aliasConfigHash ?? this.task.scheduleAliases?.[r.server.id],
+        fingerprint: r.hostFingerprint ?? this.task.scheduleAliasKeys?.[r.server.id],
+        record: (config, fingerprint) => {
+          r.aliasConfigHash = config;
+          r.hostFingerprint = fingerprint;
+        },
+      } : undefined,
       trust: async (request, key) => {
+        if (this.input.kind === 'recover') return false;
         if (this.input.kind === 'schedule-deploy') {
           this.task.scheduleCheck = 'changed';
           return false;
@@ -276,7 +285,7 @@ export class Deployment {
       }
     } catch (e) {
       this.log(errorText(e) + '\n', undefined, true);
-      if (this.task.buildPhase < 3 || this.task.preparation) {
+      if (this.input.kind !== 'recover' && (this.task.buildPhase < 3 || this.task.preparation)) {
         const current = this.task.buildSteps[this.task.buildPhase];
         if (current) this.finish(current, this.cancelled ? 'skipped' : 'failed');
         for (const r of this.task.targets) if (r.status === 'pending') r.status = 'skipped';
@@ -302,7 +311,10 @@ export class Deployment {
         const successes = this.task.targets.some((r) =>
           ['success', 'unverified'].includes(r.status),
         );
-        this.task.status = this.cancelled
+        const incomplete = successes && this.task.targets.some((r) => !['success', 'unverified'].includes(r.status));
+        this.task.status = incomplete && this.input.kind === 'recover'
+          ? 'partial'
+          : this.cancelled
           ? 'cancelled'
           : this.task.status === 'failed'
             ? 'failed'
@@ -631,6 +643,10 @@ export class Deployment {
     try {
       await this.phase(r, 'connect', async () => {
         await this.transport!.connect();
+        if (r.server.auth !== 'alias') {
+          const endpoint = r.server.host.toLowerCase().replace(/^\[|\]$/g, '') + ':' + r.server.port;
+          r.hostFingerprint = this.input.pins[endpoint]?.fingerprint;
+        }
         this.log('SSH 连接已建立：' + r.server.name + '\n', r);
       });
       if (this.task.operation === 'rollback') {

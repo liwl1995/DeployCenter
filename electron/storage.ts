@@ -471,7 +471,9 @@ export class Storage {
     this.scheduleMaintenance(task.id);
   }
   recordMaintenance(record: MaintenanceRecord, removedIds: string[] = []) {
-    const paths = new Set(record.deleted.map((file) => path.posix.normalize(file)));
+    // 核实缺失的备份同样不能再用于回滚，但不算作已确认删除。
+    const paths = new Set(record.requested.filter((file) => removedIds.includes(file.id))
+      .map((file) => path.posix.normalize(file.path)));
     this.sql.transaction(() => {
       this.remoteBackups.saveAudit(record);
       this.remoteBackups.removed(removedIds);
@@ -693,7 +695,7 @@ export class Storage {
           id: m.id,
           service: backupCleanupService,
           operation: 'deploy',
-          status: m.status === 'pending' || m.status === 'unknown' ? 'interrupted' : m.status,
+          status: m.status === 'pending' || m.status === 'unknown' ? 'interrupted' : m.status === 'verified' ? 'success' : m.status,
           started: m.time,
           elapsed: 0,
           note: m.message.split('\n')[0],
@@ -705,7 +707,7 @@ export class Storage {
               serverId: m.serverId,
               server: m.serverName,
               status:
-                m.status === 'success'
+                m.status === 'success' || m.status === 'verified'
                   ? 'success'
                   : m.status === 'pending' || m.status === 'unknown'
                     ? 'unknown'

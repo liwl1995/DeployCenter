@@ -146,6 +146,34 @@ it('远程清理先展示影响、大小、保护原因；正式环境准确名�
     expect(api.applyBackups).toHaveBeenCalledWith('fixture', ['old'], target.name),
   );
 });
+it('重读失败时只供查看，过期不提交，受保护文件不计入预估', async () => {
+  const db = seed(), user = userEvent.setup();
+  const plan = {
+    token: 'test', targetId: db.targets[0].id, environment: 'test', production: false,
+    count: 2, bytes: 3145728, effects: [],
+    entries: [
+      { id: 'old', path: '/test/old.jar', time: '', size: 1048576, selected: true },
+      { id: 'new', path: '/test/new.jar', time: '', size: 2097152, selected: true, protectedReason: '受保护' },
+    ],
+  };
+  const api = {
+    backupAudits: vi.fn().mockResolvedValue([]),
+    previewBackups: vi.fn().mockResolvedValueOnce(plan).mockRejectedValueOnce(new Error('刷新失败'))
+      .mockResolvedValueOnce({ ...plan, expiresAt: Date.now() - 1 }),
+    applyBackups: vi.fn(), cancelBackupPlan: vi.fn().mockResolvedValue(undefined),
+  } as unknown as DesktopAPI;
+  render(<RemoteBackups api={api} target={db.targets[0]} server={db.servers[0]} onClose={() => {}} />);
+  const read = screen.getByRole('button', { name: /读取备份列表/ });
+  await user.click(read);
+  const preview = await screen.findByRole('button', { name: /预览清理 1 个文件 · 1.0 MB/ });
+  await user.click(read);
+  await screen.findByText(/刷新失败/);
+  expect(preview.hasAttribute('disabled')).toBe(true);
+  await user.click(read);
+  await screen.findByText(/清单已过期/);
+  expect(preview.hasAttribute('disabled')).toBe(true);
+  expect(api.applyBackups).not.toHaveBeenCalled();
+});
 it('嵌套弹窗 Esc 只关闭最上层，Ctrl Enter 不能触发被禁用的确认', async () => {
   const user = userEvent.setup(),
     parent = vi.fn(),

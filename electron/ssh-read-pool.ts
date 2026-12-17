@@ -17,7 +17,7 @@ type Session = {
   established: boolean;
   leases: number;
   channels: number;
-  waiters: Set<() => void>;
+  waiters: Set<() => boolean>;
   idle?: ReturnType<typeof setTimeout>;
 };
 
@@ -27,6 +27,37 @@ function abortable<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
     const abort = () => reject(signal.reason);
     signal.addEventListener('abort', abort, { once: true });
     void work.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort));
+  });
+}
+
+// 直接将空位交给队首，避免新请求抢占或唤醒整条队列。
+function releaseChannel(session: Session) {
+  for (const grant of session.waiters) {
+    session.waiters.delete(grant);
+    if (grant()) return;
+  }
+  session.channels--;
+}
+
+function reserveChannel(session: Session, limit: number, signal: AbortSignal) {
+  signal.throwIfAborted();
+  if (session.channels < limit) {
+    session.channels++;
+    return Promise.resolve();
+  }
+  return new Promise<void>((resolve, reject) => {
+    const abort = () => {
+      session.waiters.delete(grant);
+      reject(signal.reason);
+    };
+    const grant = () => {
+      signal.removeEventListener('abort', abort);
+      if (signal.aborted) { reject(signal.reason); return false; }
+      resolve();
+      return true;
+    };
+    session.waiters.add(grant);
+    signal.addEventListener('abort', abort, { once: true });
   });
 }
 
@@ -85,27 +116,28 @@ export class SshReadPool {
       connect,
       close,
       exec: async (command, options) => {
-        const execution = options?.signal ? AbortSignal.any([request, options.signal]) : request;
-        await abortable(current.ready, execution);
-        while (current.channels >= this.channelLimit) {
-          let wake!: () => void;
-          const available = new Promise<void>((resolve) => { wake = resolve; });
-          current.waiters.add(wake);
-          try { await abortable(available, execution); }
-          finally { current.waiters.delete(wake); }
-        }
-        execution.throwIfAborted();
-        current.channels++;
+        const deadline = new AbortController();
+        const ms = options?.timeout || 30000;
+        const end = Date.now() + ms;
+        const timer = setTimeout(() => deadline.abort(new Error('SSH 请求超时，请稍后重试')), ms);
+        const execution = AbortSignal.any([request, deadline.signal, ...(options?.signal ? [options.signal] : [])]);
+        let reserved = false;
         try {
-          const result = await current.transport.exec(command, { ...options, signal: execution });
+          await abortable(current.ready, execution);
+          await reserveChannel(current, this.channelLimit, execution);
+          reserved = true;
+          execution.throwIfAborted();
+          const timeout = end - Date.now();
+          if (timeout <= 0) throw new Error('SSH 排队超时，请稍后重试');
+          const result = await abortable(current.transport.exec(command, { ...options, timeout, signal: execution }), execution);
           execution.throwIfAborted();
           return result;
         } catch (error) {
           if (current.transport.isConnected?.() === false) this.disconnect(key, current);
           throw error;
         } finally {
-          current.channels--;
-          for (const notify of current.waiters) notify();
+          clearTimeout(timer);
+          if (reserved) releaseChannel(current);
           this.markIdle(key, current);
         }
       },

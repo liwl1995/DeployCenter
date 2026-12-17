@@ -70,6 +70,7 @@ export const taskResult = (
     ? {
         pending: '执行结果待返回',
         success: '清理完成',
+        verified: '已核实不存在',
         partial: '部分清理',
         failed: '未清理',
         unknown: '清理结果待核实',

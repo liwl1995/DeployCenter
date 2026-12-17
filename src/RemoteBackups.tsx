@@ -9,6 +9,7 @@ const size = (n: number) => (n / 1048576).toFixed(1) + ' MB';
 const labels = {
   pending: '执行结果待返回',
   success: '清理完成',
+  verified: '已核实不存在',
   partial: '部分清理',
   failed: '未清理',
   unknown: '清理结果待核实',
@@ -32,7 +33,7 @@ export function BackupAudit({ value }: { value: MaintenanceRecord }) {
         <div className="list-row" key={f.id}>
           <code className="grow path">{f.path}</code>
           <span>{size(f.size)}</span>
-          <Badge>{value.deleted.includes(f.path) ? '已不存在' : '保留 / 待核实'}</Badge>
+          <Badge>{value.outcomes?.[f.id] ?? (value.deleted.includes(f.path) ? '已不存在' : '保留 / 待核实')}</Badge>
         </div>
       ))}
     </div>
@@ -60,6 +61,16 @@ export function RemoteBackups({
     [audits, setAudits] = useState<MaintenanceRecord[]>([]),
     [detail, setDetail] = useState<MaintenanceRecord>();
   const token = useRef<string | undefined>(undefined);
+  const [valid, setValid] = useState(false);
+  useEffect(() => {
+    if (!valid || busy || !plan?.expiresAt) return;
+    const timer = setTimeout(() => {
+      setValid(false);
+      setConfirm(false);
+      setError('备份清单已过期，请重新读取并确认。');
+    }, Math.max(0, plan.expiresAt - Date.now()));
+    return () => clearTimeout(timer);
+  }, [busy, valid, plan]);
   const refresh = () => api.backupAudits(target.id).then(setAudits);
   useEffect(() => {
     void refresh().catch((e) => setError(String(e)));
@@ -73,6 +84,10 @@ export function RemoteBackups({
     try {
       await action();
     } catch (e) {
+      if (confirm && /过期|变化|重新读取|受保护|未知文件/.test(String(e))) {
+        setConfirm(false);
+        setValid(false);
+      }
       setError(String(e));
     } finally {
       setBusy(false);
@@ -84,12 +99,12 @@ export function RemoteBackups({
       onClose();
     }
   };
-  const chosen = plan?.entries.filter((e) => selected.includes(e.id)) || [];
+  const chosen = plan?.entries.filter((e) => !e.protectedReason && selected.includes(e.id)) || [];
   return (
     <Modal title={target.name + ' · 远程备份管理'} onClose={close} wide size="detail" footer={<>
       <Button variant="neutral" size="compact" disabled={busy} onClick={close}>返回</Button>
-      {plan && <Button variant="danger" size="compact" disabled={busy || !chosen.length || chosen.length > 100}
-        onClick={() => { setWord(''); setConfirm(true); }}>
+      {plan && <Button variant="danger" size="compact" disabled={!valid || busy || !chosen.length || chosen.length > 100}
+        onClick={() => { setWord(''); setError(''); setConfirm(true); }}>
         预览清理 {chosen.length} 个文件 · {size(chosen.reduce((n, f) => n + f.size, 0))}
       </Button>}
     </>}>
@@ -114,17 +129,19 @@ export function RemoteBackups({
         disabled={busy}
         onClick={() =>
           void run(async () => {
+            setValid(false);
             if (token.current) await api.cancelBackupPlan(token.current);
             const p = await api.previewBackups(target.id, credential);
             token.current = p.token;
             setPlan(p);
-            setSelected(p.entries.filter((e) => e.selected).map((e) => e.id));
+            setValid(true);
+            setSelected(p.entries.filter((e) => !e.protectedReason && e.selected).map((e) => e.id));
           })
         }
       >
         读取备份列表（只读）
       </Button>
-      {error && (
+      {error && !confirm && (
         <p role="alert" className="warning">
           {error}
         </p>
@@ -146,7 +163,7 @@ export function RemoteBackups({
                   type="checkbox"
                   className="ui-checkbox"
                   checked={selected.includes(e.id)}
-                  disabled={busy || !!e.protectedReason}
+                  disabled={!valid || busy || !!e.protectedReason}
                   onChange={(event) =>
                     setSelected((old) =>
                       event.target.checked ? [...old, e.id] : old.filter((id) => id !== e.id),
@@ -218,6 +235,7 @@ export function RemoteBackups({
               {e.path}
             </p>
           ))}
+          {error && <p role="alert" className="warning">{error}</p>}
           {plan.production && (
             <Field label={'输入正式环境名称：' + plan.environment}>
               <input autoFocus value={word} onChange={(e) => setWord(e.target.value)} />
@@ -229,10 +247,11 @@ export function RemoteBackups({
             </Button>
             <Button busy={busy}
               variant="danger" size="compact"
-              disabled={busy || (plan.production && word !== plan.environment)}
+              disabled={!valid || busy || (plan.production && word !== plan.environment)}
               onClick={() =>
                 void run(async () => {
-                  const result = await api.applyBackups(plan.token, selected, word);
+                  if (plan.expiresAt && Date.now() >= plan.expiresAt) throw new Error('清单已过期，请重新读取');
+                  const result = await api.applyBackups(plan.token, chosen.map((e) => e.id), word);
                   setDetail(result);
                   setConfirm(false);
                   setPlan(undefined);

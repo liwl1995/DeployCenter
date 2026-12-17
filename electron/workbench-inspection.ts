@@ -10,6 +10,7 @@ export type Inspection = {
   cleanupOwner: string;
   state: string;
   process: '0' | '1' | '2';
+  created?: number;
   hasPid: boolean;
   present: boolean;
   age: number;
@@ -54,7 +55,7 @@ export async function inspectWorkbench(transport: Transport, target: Target): Pr
       '  printf "present\\t1\\n"',
       '  dc_dir "$LOCK"',
       '  created="$(dc_value "$LOCK/created" || true)"',
-      '  if [[ "$created" =~ ^[0-9]{1,12}$ ]]; then printf "age\\t%s\\n" "$(( $(date +%s) - created ))"; fi',
+      '  if [[ "$created" =~ ^[0-9]{1,12}$ ]]; then printf "created\\t%s\\n" "$created"; printf "age\\t%s\\n" "$(( $(date +%s) - created ))"; fi',
       '  lockOwner="$(dc_value "$LOCK/owner" || true)"; [[ "$lockOwner" =~ ^DC-[A-Za-z0-9_-]+$ ]] && printf "lockOwner\\t%s\\n" "$lockOwner"',
       '  cleanup="$(dc_value "$LOCK/cleanup" || true)"; [[ "$cleanup" =~ ^DC-[A-Za-z0-9_-]+$ ]] && printf "cleanupOwner\\t%s\\n" "$cleanup"',
       '  for entry in "$LOCK"/*; do',
@@ -111,6 +112,7 @@ export async function inspectWorkbench(transport: Transport, target: Target): Pr
     process: values.process === '0' || values.process === '1' ? values.process : '2',
     hasPid: values.hasPid === '1',
     present: values.present === '1',
+    created: /^\d{1,12}$/.test(values.created) ? Number(values.created) : undefined,
     age: Number.isSafeInteger(Number(values.age)) ? Number(values.age) : -1,
     unknown: rows.filter(([key]) => key === 'UNEXPECTED').map(([, name]) => name),
     legacy: rows.filter(([key]) => key === 'LEGACY').map(([, name]) => name),

@@ -13,7 +13,7 @@ import type { Database } from './model';
 import type { DesktopAPI } from './platform';
 import type { DataUsage } from './features';
 import { pruneHistory } from './records';
-import { Demo, Field, Switch } from './ui';
+import { Demo, Field, InputWithEnd, Switch } from './ui';
 import { WorkspaceTabs } from './WorkspaceLayout';
 import { startupPages, zoomOptions, type DesktopPreferences } from './desktop-preferences';
 
@@ -305,8 +305,8 @@ export function SettingsWorkspace({
                   { value: 'continue', label: '继续其他目标' },
                 ]}
               />
-              <Field label="陈旧锁阈值（分钟）" hint={lockMinutesHint}>
-                <input
+              <Field label="陈旧锁阈值" error={validLockMinutes ? undefined : lockMinutesHint}>
+                <InputWithEnd aria-label="陈旧锁阈值（分钟）" end={<span className="target-time-unit" aria-hidden="true">分钟</span>}
                   type="number"
                   min={min}
                   max={max}

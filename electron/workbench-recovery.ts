@@ -137,6 +137,15 @@ export class WorkbenchRecovery {
           (known ? '（与本机已记录版本一致）' : '（本机未记录此指纹）')
         : '线上 JAR 指纹不可读或文件不存在。',
     ];
+    if (info.lockOwner || info.owner) {
+      const local = unfinished?.task ?? (current && this.storage.task(current.id));
+      evidence.unshift(
+        '任务标识：' + (info.lockOwner || info.owner),
+        '锁创建时间：' + (info.created ? new Date(info.created * 1000).toLocaleString('zh-CN') : '未知'),
+        '进程：' + (info.process === '0' ? '运行中' : info.process === '1' ? '已退出' : '无法确认'),
+        '本机任务：' + (local?.id || '未匹配到记录'),
+      );
+    }
     if (current?.artifact.sha256)
       evidence.push(
         '本次产物指纹：' +
@@ -190,6 +199,8 @@ export class WorkbenchRecovery {
       message = '远端结果待核实。请核对线上版本、容器和备份证据，确认原任务停止后再处理。';
       if (canDiscard(info, db.settings.staleLockMinutes || 120)) action = 'discard';
     }
+    const actions = { cleanup: '补清理', import: '补存结果', discard: '核实后结案', archive: '归档旧文件' };
+    if (info.lockOwner || info.owner) evidence.push('允许操作：' + (action ? actions[action] + '（需手动确认）' : '仅查看'));
     return {
       token: '',
       target: target.name,

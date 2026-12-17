@@ -28,6 +28,7 @@ import { DesktopPreferenceStore, fitWindow, preferencesSchema } from './desktop-
 import { createTrayPanel } from './tray-panel';
 import { checkForUpdateOnStartup } from './background-updates';
 import { cleanCompletedInstallerBackups, dataPaths, DirectoryLocator } from './data-paths';
+import { TaskGuard, exitBlock } from './task-guard';
 import { StorageCleanup, storageCleanupKinds } from './storage-cleanup';
 import { StorageUsageCache } from './storage-usage-cache';
 import { plainPath } from './managed-path';
@@ -473,6 +474,8 @@ async function boot() {
       {
         releaseActive: releaseBusy,
         operationBlock: (task) =>
+          storageCleanup.busy() || storage.artifacts.isBusy() ? '正在清理本机文件，请等待完成' :
+          backups?.isBusy() || workbench?.isBusy() ? '正在处理远程备份或工作台，请等待完成' :
           dockerManagement?.busy() ? '容器管理任务正在执行，请等待结束' :
           operations?.isBusy() ? '服务运维正在执行，请等待结束' :
             task.dryRun ? undefined : task.targets.map((run) => operations?.reason(workbenchScope(run.target, run.server))).find(Boolean),
@@ -634,6 +637,18 @@ async function boot() {
       confirmedScheduleExit = choice.response === 1;
       return confirmedScheduleExit;
     };
+    const guard = new TaskGuard(() => ({
+      migration: migrating,
+      cleanup: storageCleanup.busy() || storage.artifacts.isBusy(),
+      workbench: workbench.isBusy(),
+      backup: backups.isBusy(),
+      operations: operations.isBusy(),
+      docker: dockerManagement?.busy(),
+      image: imageJobs.busy(),
+      dispatch: scheduler?.isDispatching(),
+      download: onlineLogs.isExporting(),
+      deploy: controller.active() || releaseBusy(),
+    }));
     scheduler = new ReleaseScheduler(
       storage,
       controller,
@@ -642,6 +657,7 @@ async function boot() {
         pendingRestart ||
         releaseBusy() ||
         !!updater?.isInstalling() ||
+        guard.starting || storageCleanup.busy() ||
         imageJobs.usingMaven() ||
         backups.isBusy() ||
         workbench.isBusy() ||
@@ -836,51 +852,16 @@ async function boot() {
               : '正在处理数据目录，暂时不能执行其他操作。',
           );
         if (blockedDuringRelease.has(name)) assertNoRelease();
-        if (storageCleanup.busy() && ['image-start-build', 'image-start-import', 'migrate-directory', 'switch-directory', 'restart', 'remove-old-data', 'install-update'].includes(name))
-          throw new Error('正在清理本机文件，请稍后重试');
-        if (storage.artifacts.isBusy() && ['prepare', 'start', 'recover', 'create-schedule', 'reschedule'].includes(name))
-          throw new Error('正在整理本地产物，请完成后重新准备部署');
         if (imageJobs.usingMaven() && ['prepare', 'start', 'create-schedule', 'reschedule'].includes(name))
           throw new Error('镜像任务正在使用本地项目构建，请等待完成后再部署');
-        if (
-          workbench?.isBusy() &&
-          ['save', 'prepare', 'start', 'recover', 'takeover-lock', 'import-config',
-            'migrate-directory', 'switch-directory', 'restart', 'remove-old-data', 'apply-cleanup', 'apply-history-retention',
-            'apply-backups', 'reconcile-backup', 'create-schedule', 'reschedule'].includes(name)
-        )
-          throw new Error('正在核实远程工作台，请等待结果后再操作');
-        if (
-          backups?.isBusy() &&
-          [
-            'save',
-            'prepare',
-            'start',
-            'create-schedule',
-            'reschedule',
-            'recover',
-            'takeover-lock',
-            'import-config',
-            'migrate-directory',
-            'switch-directory',
-            'restart',
-            'remove-old-data',
-            'apply-cleanup',
-            'apply-history-retention',
-          ].includes(name)
-        )
-          throw new Error('正在处理远程备份，请等待结果后再操作');
+        const state = guard.state();
+        if (['save', 'prepare', 'reschedule'].includes(name) && (state.workbench || state.backup || state.docker))
+          throw new Error('远程维护正在进行，请等待结束后再修改配置或准备部署');
+        if (state.operations && ['prepare', 'reschedule'].includes(name))
+          throw new Error('服务运维正在执行，请等待结束');
         if (scheduler?.isDispatching() && !readOnlyDuringMigration.has(name) && !['trust', 'cancel', 'cancel-schedule'].includes(name))
           throw new Error('定时发布正在启动，请稍后再操作');
-        if (operations.isBusy() && [
-          'prepare', 'start', 'recover', 'create-schedule', 'reschedule', 'takeover-lock',
-          'resolve-workbench', 'apply-backups', 'migrate-directory', 'switch-directory', 'restart', 'import-config',
-        ].includes(name)) throw new Error('服务运维正在执行，请等待结束');
-        if (dockerManagement?.busy() && [
-          'save', 'prepare', 'start', 'recover', 'takeover-lock', 'apply-backups', 'reconcile-backup',
-          'create-schedule', 'reschedule', 'resolve-workbench', 'operations-run', 'image-start-import',
-          'migrate-directory', 'switch-directory', 'restart', 'remove-old-data', 'import-config',
-        ].includes(name)) throw new Error('容器管理任务正在执行，请等待结束');
-        return fn(...args);
+        return guard.run(name, () => fn(...args));
       });
     handle('copy-text', (value) => {
       const content = text(value, 16 * 1024 * 1024);
@@ -916,13 +897,7 @@ async function boot() {
         if (controller.active() || releaseBusy() || storage.unfinished().length)
           return '请先等待部署结束，并核实尚未结束的任务，再安装更新';
         if (migrating || pendingRestart) return '请先完成数据迁移并重启，再安装更新';
-        if (imageJobs.busy()) return '镜像任务正在执行，请等待完成后再安装更新';
-        if (dockerManagement?.busy()) return '容器管理任务正在执行，请等待完成后再安装更新';
-        if (onlineLogs.isExporting()) return '线上日志正在下载，请完成或取消后再安装更新';
-        if (backups.isBusy() || workbench.isBusy() || operations.isBusy() || storage.artifacts.isBusy())
-          return '远程维护或本地清理尚未结束，请等待后再安装更新';
-        if (scheduler?.isDispatching()) return '定时发布正在启动，请稍后再安装更新';
-        return undefined;
+        return exitBlock(guard.state());
       },
     });
     await registerUpdateHandlers(handle, updater, dataDir);
@@ -1948,6 +1923,8 @@ async function boot() {
     handle('restart', async () => {
       if (migrating || controller.active() || operations.isBusy() || imageJobs.busy() || dockerManagement.busy() || onlineLogs.isExporting()) throw new Error('请等待任务、下载或迁移结束');
       if (!(await confirmScheduleExit())) return;
+      const blocked = exitBlock(guard.state());
+      if (blocked) throw new Error(blocked);
       app.relaunch();
       app.quit();
     });
@@ -1975,28 +1952,10 @@ async function boot() {
         win?.hide();
         return;
       }
-      if (imageJobs.busy() || dockerManagement.busy()) {
+      const blocked = exitBlock(guard.state(), !controller.active() && !releaseBusy());
+      if (blocked) {
         event.preventDefault();
-        void dialog.showMessageBox(win!, { message: '镜像或容器任务仍在执行，请等待完成后再退出', buttons: ['返回'] });
-        return;
-      }
-      if (onlineLogs.isExporting()) {
-        event.preventDefault();
-        void dialog.showMessageBox(win!, { message: '线上日志正在下载，请完成或取消后再退出', buttons: ['返回'] });
-        return;
-      }
-      if (operations.isBusy()) {
-        event.preventDefault();
-        void dialog.showMessageBox(win!, { message: '服务运维正在执行，请等待结果后再退出', buttons: ['返回'] });
-        return;
-      }
-      if (migrating || backups.isBusy() || workbench.isBusy()) {
-        event.preventDefault();
-        void dialog.showMessageBox(win!, {
-          message: workbench.isBusy() ? '远程工作台正在核实，请等待结果' : backups.isBusy() ? '远程备份操作正在进行，请等待结果' : '数据迁移正在进行',
-          detail: '请等待迁移结束，或在设置页取消迁移后再关闭。',
-          buttons: ['返回'],
-        });
+        void dialog.showMessageBox(win!, { message: blocked, buttons: ['返回'] });
         return;
       }
       if (!controller.active() && !releaseBusy() && !confirmedScheduleExit && storage.schedules().some(pendingSchedule)) {

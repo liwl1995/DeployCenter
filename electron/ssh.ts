@@ -1,3 +1,4 @@
+import { runProcess } from './process';
 import { Client } from 'ssh2';
 import { windowsRoot } from './system-paths';
 import path from 'node:path';
@@ -28,6 +29,7 @@ export type ConnectOptions = {
   credential?: string;
   signal?: AbortSignal;
   pins: Record<string, Pin>;
+  aliasIdentity?: { config?: string; fingerprint?: string; record(config: string, fingerprint: string): void };
   currentPin?: (endpoint: string) => Pin | undefined;
   trust: (request: TrustRequest, key: string) => Promise<boolean>;
 };
@@ -53,10 +55,49 @@ export interface Transport {
 }
 export class SshOutputLimitError extends Error {}
 
+export function sshFailure(error: unknown) {
+  const message = error instanceof Error ? error.message : String(error);
+  const reasons: [RegExp, string][] = [
+    [/ECONNREFUSED|connection refused/i, '服务器拒绝连接，请检查地址和端口'],
+    [/ETIMEDOUT|timed? ?out/i, '连接超时，请检查网络'],
+    [/ENOTFOUND|EAI_AGAIN|resolve hostname/i, '无法解析服务器地址'],
+    [/EHOSTUNREACH|ENETUNREACH|no route/i, '服务器不可达'],
+    [/host key|identification has changed/i, '主机指纹验证失败，请核实服务器身份'],
+    [/EACCES|EPERM/i, '没有读取文件或执行命令的权限'],
+    [/auth|permission denied|private key/i, '认证失败，请检查账号、密钥或访问权限'],
+    [/channel|administratively prohibited/i, '服务器拒绝打开命令通道'],
+  ];
+  const reason = reasons.find(([pattern]) => pattern.test(message))?.[1] ?? '连接或协议异常';
+  const code = message.match(/\b(?:ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|EHOSTUNREACH|ENETUNREACH|EACCES|EPERM|ECONNRESET)\b/)?.[0];
+  return new Error('SSH ' + reason + (code ? '（' + code + '）' : ''));
+}
+
+/** 超时或取消后，迟到的通道也必须释放，不能影响同一连接的其他请求。 */
+async function openResource<T>(opening: Promise<T>, close: (resource: T) => void, signal?: AbortSignal) {
+  const deadline = new AbortController();
+  const timer = setTimeout(() => deadline.abort(new Error('SSH 通道建立超时')), 30000);
+  const stop = signal ? AbortSignal.any([signal, deadline.signal]) : deadline.signal;
+  let cancel!: () => void;
+  try {
+    return await Promise.race([opening, new Promise<never>((_, reject) => {
+      cancel = () => reject(stop.reason);
+      if (stop.aborted) cancel();
+      else stop.addEventListener('abort', cancel, { once: true });
+    })]);
+  } catch (error) {
+    if (stop.aborted) void opening.then(close, () => {});
+    throw error;
+  } finally {
+    clearTimeout(timer);
+    stop.removeEventListener('abort', cancel);
+  }
+}
+
 class BaseTransport {
   /** 同一 SSH 通道读取有边界的二进制响应，避免别名模式为每个日志文件重复握手。 */
   async execBytes(this: Transport, command: string, input: string, maxOutput: number) {
-    const channel = await this.channel(command);
+    const deadline = Date.now() + 30000;
+    const channel = await openResource(this.channel(command), (ch) => ch.stop());
     const chunks: Buffer[] = [];
     let size = 0,
       exceeded = false,
@@ -72,7 +113,7 @@ class BaseTransport {
     const timer = setTimeout(() => {
       timedOut = true;
       channel.stop();
-    }, 30000);
+    }, Math.max(0, deadline - Date.now()));
     channel.input.end(input);
     try {
       const code = await channel.done;
@@ -86,10 +127,11 @@ class BaseTransport {
   }
 
   async exec(this: Transport, command: string, options: ExecOptions = {}) {
-    const signal = options.signal;
-    signal?.throwIfAborted();
+    options.signal?.throwIfAborted();
+    const deadline = new AbortController();
+    const signal = options.signal ? AbortSignal.any([options.signal, deadline.signal]) : deadline.signal;
     let channel: Channel | undefined;
-    let timeout: ReturnType<typeof setTimeout> | undefined;
+    const timeout = setTimeout(() => deadline.abort(new Error(channel ? 'SSH 命令执行超时' : 'SSH 通道建立超时')), options.timeout || 30000);
     let cancel: (() => void) | undefined;
     const aborted = signal && new Promise<never>((_, reject) => {
       cancel = () => {
@@ -115,7 +157,6 @@ class BaseTransport {
       const stdout = consume(chunks), stderr = consume(errors);
       ch.output.on('data', stdout);
       ch.error.on('data', stderr);
-      timeout = setTimeout(() => ch.stop(), options.timeout || 30000);
       try {
         ch.input.end(options.input || '');
         const code = await (aborted ? Promise.race([ch.done, aborted]) : ch.done);
@@ -141,7 +182,7 @@ class BaseTransport {
     onProgress: (bytes: number) => void,
     signal?: AbortSignal,
   ) {
-    const ch = await this.channel(`umask 077; set -C; cat > ${q(remote)}`);
+    const ch = await openResource(this.channel(`umask 077; set -C; cat > ${q(remote)}`), (channel) => channel.stop(), signal);
     let bytes = 0,
       stderr = '';
     ch.output.resume();
@@ -165,16 +206,7 @@ class BaseTransport {
   async read(this: Transport, file: string, offset: number, max = 262144) {
     if (!Number.isSafeInteger(offset) || offset < 0 || max > 1048576)
       throw new Error('日志读取范围无效');
-    const ch = await this.channel(
-      `if [ ! -L ${q(file)} ] && [ -f ${q(file)} ]; then tail -c +${offset + 1} -- ${q(file)} | head -c ${max}; fi`,
-    );
-    const buffers: Buffer[] = [];
-    ch.error.resume();
-    ch.input.end();
-    ch.output.on('data', (b) => buffers.push(b));
-    const code = await ch.done;
-    if (code) throw new Error('无法读取远端任务日志');
-    return Buffer.concat(buffers);
+    return BaseTransport.prototype.execBytes.call(this, `if [ ! -L ${q(file)} ] && [ -f ${q(file)} ]; then tail -c +${offset + 1} -- ${q(file)} | head -c ${max}; fi`, '', max);
   }
 }
 class LibraryTransport extends BaseTransport implements Transport {
@@ -215,18 +247,7 @@ class LibraryTransport extends BaseTransport implements Transport {
       });
       this.client.on('error', (e) => {
         if (!complete) {
-          failed(
-            new Error(
-              'SSH 连接失败（' +
-                (/auth|Authentication/i.test(e.message)
-                  ? '认证失败'
-                  : /ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EHOSTUNREACH/.test(e.message)
-                    ? '网络不通'
-                    : '握手或协议错误') +
-                '）：' +
-                e.message,
-            ),
-          );
+          failed(sshFailure(e));
         }
       });
       this.client.once('close', () => {
@@ -290,7 +311,7 @@ class LibraryTransport extends BaseTransport implements Transport {
             this.client.connect({ ...settings, privateKey, passphrase: opt.credential || undefined });
           }
         } catch (e) {
-          failed(e instanceof Error ? e : new Error(String(e)));
+          failed(opt.signal?.aborted ? new Error('连接已取消') : sshFailure(e));
         }
       };
       this.client.on('keyboard-interactive', (_name, _instructions, _lang, prompts, finish) =>
@@ -304,7 +325,7 @@ class LibraryTransport extends BaseTransport implements Transport {
     return new Promise((resolve, reject) =>
       this.client.exec(command, (error, stream) => {
         if (error) {
-          reject(error);
+          reject(sshFailure(error));
           return;
         }
         const done = new Promise<number>((finish, fail) => {
@@ -340,9 +361,9 @@ class LibraryTransport extends BaseTransport implements Transport {
     onProgress: (bytes: number) => void,
     signal?: AbortSignal,
   ) {
-    const sftp = await new Promise<import('ssh2').SFTPWrapper>((resolve, reject) =>
-      this.client.sftp((e, value) => (e ? reject(e) : resolve(value))),
-    );
+    const sftp = await openResource(new Promise<import('ssh2').SFTPWrapper>((resolve, reject) =>
+      this.client.sftp((e, value) => (e ? reject(sshFailure(e)) : resolve(value))),
+    ), (value) => value.end(), signal);
     let bytes = 0;
     const stream = sftp.createWriteStream(remote, { flags: 'wx', mode: 0o600 });
     const meter = new Transform({
@@ -373,11 +394,29 @@ class OpenSshTransport extends BaseTransport implements Transport {
     super();
   }
   async connect() {
-    const result = await this.exec('printf DEPLOY_CENTER_CONNECTED', { timeout: 20000 });
+    const identity = this.options.aliasIdentity;
+    let config = '';
+    if (identity) {
+      const resolved = await runProcess(systemSsh(), [
+        ...(this.server.sshConfigFile ? ['-F', this.server.sshConfigFile] : []),
+        '-G', '--', this.server.alias,
+      ], { timeout: 15000, signal: this.options.signal });
+      if (resolved.code || !resolved.stdout.trim()) throw new Error('无法核实 SSH 别名配置');
+      config = createHash('sha256').update(resolved.stdout.replace(/\r\n/g, '\n')).digest('hex');
+      if (identity.config && config !== identity.config) throw new Error('SSH 别名有效配置已变化，请恢复后再核实');
+    }
+    const result = await this.exec('printf DEPLOY_CENTER_CONNECTED', { timeout: 20000, signal: this.options.signal });
+    if (!result.code && identity) {
+      const keys = result.stderr.match(/Server host key: [^\r\n]+/g);
+      if (!keys?.length) throw new Error('无法核实 SSH 别名主机指纹');
+      const fingerprint = createHash('sha256').update(keys.join('\n')).digest('hex');
+      if (identity.fingerprint && fingerprint !== identity.fingerprint) throw new Error('SSH 别名主机指纹已变化，已停止核实');
+      identity.record(config, fingerprint);
+    }
     if (result.code)
       throw new Error(
         'SSH 别名连接失败：' +
-          result.stderr +
+          sshFailure(result.stderr).message +
           '\n别名模式使用已有 known_hosts 与密钥/Agent；首次主机信任请先在本机 OpenSSH 完成，密码请使用密码认证方式。',
       );
   }
@@ -387,6 +426,7 @@ class OpenSshTransport extends BaseTransport implements Transport {
       systemSsh(),
       [
         ...(this.server.sshConfigFile ? ['-F', this.server.sshConfigFile] : []),
+        ...(this.options.aliasIdentity && command === 'printf DEPLOY_CENTER_CONNECTED' ? ['-v', '-o', 'UpdateHostKeys=no'] : []),
         '-T',
         '-o',
         'BatchMode=yes',

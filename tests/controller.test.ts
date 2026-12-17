@@ -5,6 +5,8 @@ import { checkBuildSource, gitInfo } from '../electron/files';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { Storage } from '../electron/storage';
+import { createTask } from '../src/engine';
+import { remotePaths } from '../electron/remote';
 import { Controller } from '../electron/controller';
 import { seed } from '../src/model';
 import { BlobWriter, ZipWriter, TextReader } from '@zip.js/zip.js';
@@ -91,6 +93,36 @@ it('相同配置只写一次，写入失败允许重试', async () => {
   expect(() => storage.saveConfig(db)).toThrow('模拟失败');
   storage.saveConfig(db);
   expect(write).toHaveBeenCalledTimes(3);
+});
+it('恢复前检查别名配置与指纹，凭据等待期间重新检查任务', async () => {
+  const store = await fixture();
+  const db = store.database();
+  const server = db.servers.find((s) => s.id === db.targets[0].serverId)!;
+  server.auth = 'password';
+  server.credentialMode = 'windows';
+  store.saveConfig(db);
+  const task = createTask(db, db.services[0], [db.targets[0]], {}, 'existing');
+  task.status = 'interrupted';
+  const run = task.targets[0];
+  run.remote = remotePaths(task, run);
+  run.server.sshConfigFile = 'other';
+  store.saveTask(task);
+  const worker = vi.fn(() => ({ send() {}, close() {} }));
+  const controller = new Controller(store, worker, () => {});
+  await expect(controller.recover(task.id, {})).rejects.toThrow('身份已变化');
+  run.server.sshConfigFile = server.sshConfigFile;
+  run.hostFingerprint = 'original';
+  store.saveTask(task);
+  await expect(controller.recover(task.id, {})).rejects.toThrow('身份已变化');
+  delete run.hostFingerprint;
+  store.saveTask(task);
+  vi.spyOn(store, 'credential').mockImplementationOnce(async () => {
+    task.status = 'failed';
+    store.saveTask(task);
+    return 'fixture';
+  });
+  await expect(controller.recover(task.id, {})).rejects.toThrow('核实期间');
+  expect(worker).not.toHaveBeenCalled();
 });
 describe('主进程任务确认与持久化边界', () => {
   it('未知服务、其他服务目标、重复目标均在 worker 启动前拒绝', async () => {

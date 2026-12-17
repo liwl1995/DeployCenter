@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { scheduleConfiguration, schedulePins, validScheduleTime } from './scheduler';
 import type { ReleaseSchedule } from '../src/schedules';
 import { scheduleWindow } from '../src/schedules';
@@ -530,6 +531,7 @@ export class Controller {
     if (task?.preparation) throw new Error('准备任务未执行远端部署，请在发布计划中重新准备');
     if (!task || task.status !== 'interrupted') throw new Error('没有对应的中断任务');
     const db = this.storage.database();
+    const pins = this.storage.pins();
     for (const r of task.targets.filter((r) => r.remote && r.remote.phase !== 'complete')) {
       const current = db.servers.find((s) => s.id === r.server.id);
       if (
@@ -537,7 +539,11 @@ export class Controller {
         current.host !== r.server.host ||
         current.port !== r.server.port ||
         current.alias !== r.server.alias ||
-        current.user !== r.server.user
+        current.user !== r.server.user ||
+        current.auth !== r.server.auth ||
+        current.keyPath !== r.server.keyPath ||
+        current.sshConfigFile !== r.server.sshConfigFile ||
+        (current.auth !== 'alias' && r.hostFingerprint && pins[current.host.toLowerCase().replace(/^\[|\]$/g, '') + ':' + current.port]?.fingerprint !== r.hostFingerprint)
       )
         throw new Error('服务器身份已变化，请先恢复原连接配置再核实');
     }
@@ -563,6 +569,11 @@ export class Controller {
     );
     this.assertRelease();
     if (this.active()) throw new Error('已有任务正在执行');
+    const latest = this.storage.database();
+    if (!isDeepStrictEqual(task, this.storage.task(taskId)) ||
+        schedulePins(task, pins) !== schedulePins(task, this.storage.pins()) ||
+        scheduleConfiguration(db, task) !== scheduleConfiguration(latest, task))
+      throw new Error('核实期间任务、连接或目标已变化，请重新核实');
     this.assertOperations(task);
     this.activeCredentials = credentials;
     task.status = 'running';

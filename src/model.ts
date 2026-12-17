@@ -195,6 +195,8 @@ export type TargetStatus =
   | 'skipped'
   | 'unknown';
 export type RunTarget = {
+  hostFingerprint?: string;
+  aliasConfigHash?: string;
   target: Target;
   server: Server;
   backup: Backup;

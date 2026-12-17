@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import Sqlite from 'better-sqlite3';
@@ -60,7 +60,7 @@ async function fixture() {
           code: 0,
           stdout: store.remoteBackups
             .records()
-            .map((r) => `${r.id}\tFILE\t1024 100`)
+            .map((r) => output === 'missing' ? r.id + '\tMISSING' : `${r.id}\tFILE\t1024 100`)
             .join('\n'),
           stderr: '',
         };
@@ -81,6 +81,7 @@ async function fixture() {
     store,
     () => transport,
     () => {},
+    () => Date.now(),
   );
   return {
     store,
@@ -156,6 +157,15 @@ it('运行和中断任务的回滚来源保护，状态变化后旧清单不能�
   expect(next.entries.find((e) => e.path === t.sourceBackup)?.protectedReason).toContain('中断');
   manager.close();
 });
+it('清理清单满五分钟后无法继续提交', async () => {
+  const { manager, target, scripts } = await fixture();
+  const plan = await manager.preview(target.id, '');
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(plan.expiresAt!);
+  try {
+    await expect(manager.apply(plan.token, plan.entries.filter((e) => e.selected).map((e) => e.id), '')).rejects.toThrow('过期');
+    expect(scripts).toHaveLength(1);
+  } finally { clock.mockRestore(); manager.close(); }
+});
 it('断线保留待核实审计且脱敏；核实仅发送只读脚本', async () => {
   const { store, target, manager, scripts, outcome } = await fixture();
   const p = await manager.preview(target.id, 'secret-fixture');
@@ -170,7 +180,13 @@ it('断线保留待核实审计且脱敏；核实仅发送只读脚本', async (
   expect(store.remoteBackups.records().every((r) => !r.removed)).toBe(true);
   const protectedPlan = await manager.preview(target.id, '');
   expect(protectedPlan.entries.filter((e) => e.selected)).toHaveLength(0);
-  await manager.reconcile(result.id, '');
+  outcome('missing');
+  const verified = await manager.reconcile(result.id, '');
+  expect(verified.deleted).toEqual([]);
+  expect(verified.status).toBe('verified');
+  expect(Object.values(verified.outcomes!)).toEqual(verified.requested.map(() => '已不存在'));
+  expect(store.database().history.filter((h) => verified.requested.some((f) => f.path === h.backupPath))
+    .every((h) => h.backupRemoved)).toBe(true);
   expect(scripts.at(-1)).not.toContain('rm -');
   expect(scripts.at(-1)).not.toContain('mkdir');
   manager.close();
@@ -189,7 +205,7 @@ it('清理脚本拒绝目录穿越与外部文件，仅固定目录内单文件�
       cleanupBackupsScript(target, '/safe/backups', 'DC-CLEAN-test', [{ ...entry, path: file }]),
     ).toThrow('范围');
   const script = cleanupBackupsScript(target, '/safe/backups', 'DC-CLEAN-test', [entry]);
-  expect(script.indexOf('VERIFIED')).toBeLessThan(script.indexOf("rm -f -- './a.jar'"));
+  expect(script.indexOf('VERIFIED')).toBeLessThan(script.indexOf("rm -- './a.jar'"));
   expect(script).toContain('cd -P');
   expect(script).toContain('[ ! -L "$1" ]');
 });
