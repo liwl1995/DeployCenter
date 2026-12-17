@@ -8,7 +8,7 @@ import {
 import { Button } from '../ui/button';
 import { HoverTip } from '../ui/hover-tip';
 import { useSidebarCollapsed } from '../useSidebarCollapsed';
-import { EntityIcon, EntityStateIcon } from '../../entity-icons';
+import { EntityIcon } from '../../entity-icons';
 import type { EntityIcon as EntityIconType } from '../../model';
 import type { WorkspacePage } from '../../workspace-model';
 import { workspaceIcons } from './workspace-icons';
@@ -19,6 +19,7 @@ type DropPosition = 'before' | 'after';
 
 export function ServiceSidebar({
   services,
+  showDeploymentStatus,
   onReorder,
   savingOrder,
   current,
@@ -33,6 +34,7 @@ export function ServiceSidebar({
   development,
 }: {
   services: { id: string; name: string; tone: number; deployed: boolean; icon?: EntityIconType }[];
+  showDeploymentStatus: boolean;
   onReorder: (ids: string[]) => Promise<void>;
   savingOrder: boolean;
   current: string;
@@ -168,13 +170,13 @@ export function ServiceSidebar({
                   >
                     <EntityIcon kind="service" icon={service.icon} size={17} strokeWidth={1.6} />
                     <span>{service.name}</span>
-                    <i
-                      className="sidebar-service-status"
-                      data-deployed={service.deployed}
-                      title={service.deployed ? '已部署' : '未部署'}
-                    >
-                      <EntityStateIcon tone={service.deployed ? 'good' : 'neutral'} size={12} />
-                    </i>
+                    {showDeploymentStatus && (
+                      <i
+                        className="sidebar-service-status"
+                        data-deployed={service.deployed}
+                        title={service.deployed ? '已部署' : '未部署'}
+                      />
+                    )}
                   </button>
                 </HoverTip>
               ))}

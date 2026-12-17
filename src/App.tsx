@@ -1457,6 +1457,7 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
         development={boot?.development}
         updateAvailable={updateAvailable}
         services={sidebarEntries}
+        showDeploymentStatus={desktopPreferences.showSidebarDeploymentStatus}
         onReorder={saveSidebarOrder}
         savingOrder={savingSidebarOrder}
         current={serviceId}

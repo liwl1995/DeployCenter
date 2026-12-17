@@ -16,6 +16,7 @@ export const preferencesSchema = z.object({
   lastWorkspacePage: z.enum(rememberedWorkspacePages).optional(),
   tutorialInstallId: z.string().regex(/^\d{12,20}-\d{1,10}$/).optional(),
   sortSidebarByDeployment: z.boolean(),
+  showSidebarDeploymentStatus: z.boolean(),
   sidebarServiceOrder: z.array(z.string()),
   showReleaseSchedules: z.boolean(),
   showReleaseManifest: z.boolean(),

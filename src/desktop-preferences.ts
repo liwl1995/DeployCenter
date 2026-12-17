@@ -17,6 +17,7 @@ export type DesktopPreferences = {
   lastWorkspacePage?: RememberedWorkspacePage;
   tutorialInstallId?: string;
   sortSidebarByDeployment: boolean;
+  showSidebarDeploymentStatus: boolean;
   sidebarServiceOrder: string[];
   showReleaseSchedules: boolean;
   showReleaseManifest: boolean;
@@ -32,6 +33,7 @@ export const desktopPreferenceDefaults: DesktopPreferences = {
   closeToTray: false,
   startupPage: 'deploy',
   sortSidebarByDeployment: false,
+  showSidebarDeploymentStatus: false,
   sidebarServiceOrder: [],
   showReleaseSchedules: true,
   showReleaseManifest: true,

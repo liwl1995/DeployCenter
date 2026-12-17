@@ -44,12 +44,14 @@ test('侧栏支持滚动、最近部署排序和手动排序，其他页面保�
     const rows = () => list().getByRole('button');
     const settings = () => page.getByRole('button', { name: '设置', exact: true });
     const toggle = () => page.getByRole('switch', { name: '按最近部署排序' });
+    const status = () => page.getByRole('switch', { name: '显示服务部署状态' });
+    const dots = () => list().locator('.sidebar-service-status');
     const back = () => page.getByRole('button', { name: '返回应用', exact: true });
     const theme = (name: string) =>
       page.getByRole('group', { name: '界面主题', exact: true }).getByRole('button', { name, exact: true });
     await page.addInitScript(() => {
       const observer = new MutationObserver(() => {
-        const names = Array.from(document.querySelectorAll('.sidebar-services button span:first-of-type'), (item) => item.textContent);
+        const names = Array.from(document.querySelectorAll('.sidebar-services button[data-service-tone]'), (item) => item.getAttribute('aria-label'));
         if (!names.length) return;
         document.documentElement.dataset.firstSidebarServices = JSON.stringify(names);
         observer.disconnect();
@@ -60,6 +62,7 @@ test('侧栏支持滚动、最近部署排序和手动排序，其他页面保�
       expect(page.locator('html')).toHaveAttribute('data-first-sidebar-services', JSON.stringify(order));
 
     await expect(rows()).toHaveText(names);
+    await expect(dots()).toHaveCount(0);
     await expect(list()).toHaveCSS('scrollbar-width', 'none');
     await list().hover();
     await page.mouse.wheel(0, 1000);
@@ -70,6 +73,9 @@ test('侧栏支持滚动、最近部署排序和手动排序，其他页面保�
     await settings().click();
     await expect(page.getByRole('tab', { name: '通用', exact: true })).toHaveAttribute('aria-selected', 'true');
     await expect(toggle()).not.toBeChecked();
+    await expect(status()).not.toBeChecked();
+    await status().click();
+    await expect(status()).toBeChecked();
     await theme('浅色').click();
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
     await toggle().click();
@@ -79,6 +85,18 @@ test('侧栏支持滚动、最近部署排序和手动排序，其他页面保�
     await expect(rows()).toHaveText(recentOrder);
     await page.reload();
     await expectInitialOrder(recentOrder);
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1000, 650));
+    await expect(dots()).toHaveCount(names.length);
+    await expect(dots().first()).toBeVisible();
+    await expect(dots().first()).toHaveCSS('width', '5px');
+    await expect(dots().first()).toHaveAttribute('title', '已部署');
+    await expect(dots().nth(2)).toHaveAttribute('title', '未部署');
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(900, 600));
+    await settings().click();
+    await status().click();
+    await expect(status()).not.toBeChecked();
+    await back().click();
+    await expect(dots()).toHaveCount(0);
 
     await rows().nth(1).dragTo(rows().nth(0), { targetPosition: { x: 50, y: 22 } });
     await expect(rows()).toHaveText(recentOrder);

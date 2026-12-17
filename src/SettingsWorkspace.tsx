@@ -226,6 +226,10 @@ export function SettingsWorkspace({
                 help="最近部署的服务排在侧栏顶部。手动调整顺序后自动关闭。"
                 checked={preferences.sortSidebarByDeployment} disabled={saving}
                 onChange={(sortSidebarByDeployment) => void changePreferences({ sortSidebarByDeployment })} />
+              <Switch label="显示服务部署状态"
+                help="在侧栏服务名右侧显示圆点，绿色表示已部署，灰色表示未部署。"
+                checked={preferences.showSidebarDeploymentStatus} disabled={saving}
+                onChange={(showSidebarDeploymentStatus) => void changePreferences({ showSidebarDeploymentStatus })} />
               <div className="settings-subgroup" role="group" aria-label="显示菜单">
                 <h3>显示菜单</h3>
                 <Switch label="发布计划" checked={preferences.showReleaseSchedules} disabled={saving}
