@@ -164,6 +164,14 @@ test('服务工作台在桌面窗口中可切换目标、打开任务和设置',
     await actions.getByRole('button', { name: '恢复默认' }).click();
     await expect(failurePolicy).toHaveValue('stop');
     const sizes = [[900, 600], [1000, 620], [1280, 800], ...(scale === 1 ? [[1600, 900]] : [])];
+    const health = window.locator('.deployment-target-main .target-health');
+    await expect(health.locator('.compact-status')).toHaveText(['检查通过', '未部署']);
+    await health.first().locator('.compact-status').hover();
+    await expect(window.getByRole('tooltip')).toContainText('不代表当前运行状态');
+    await health.first().locator('time').hover();
+    await expect(window.getByRole('tooltip')).toHaveCount(1);
+    await expect(window.getByRole('tooltip')).toHaveText(/^上次部署时间：\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
+    await window.mouse.move(0, 0);
     for (const theme of ['dark', 'light']) {
       await window.getByRole('button', { name: '设置', exact: true }).click();
       await window.getByRole('tab', { name: '通用' }).click();
