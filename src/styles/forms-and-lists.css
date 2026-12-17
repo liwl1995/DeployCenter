@@ -282,6 +282,11 @@
 .workspace-search .service-result[aria-selected='true'] { background: var(--bg-selected); }
 .workspace-search .service-result .grow { min-width: 0; overflow-wrap: anywhere; }
 .workspace-search .service-result > svg { flex: none; }
+.modal-form-tabs [role='tab']:disabled {
+  opacity: 1;
+  color: var(--text-2);
+}
+.modal-form-tabs [role='tab'] { cursor: default; }
 .modal-form > .modal-form-tabs,
 .service-picker > .field {
   flex: none;

@@ -85,7 +85,8 @@ describe('组件交互', () => {
     const dialog = screen.getByRole('dialog');
     const remote = within(dialog).getByRole('textbox', { name: '远程 JAR 文件名' });
     expect((remote as HTMLInputElement).value).toBe('crm.jar');
-    await user.click(within(dialog).getByRole('tab', { name: '健康检查' }));
+    await user.click(within(dialog).getByRole('button', { name: '下一步' }));
+    await user.click(within(dialog).getByRole('button', { name: '下一步' }));
     expect(within(dialog).getByLabelText('检查方式')).toBeTruthy();
   });
   it('用户配置中的 HTML 被当成文本渲染', async () => {

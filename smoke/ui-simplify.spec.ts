@@ -338,7 +338,8 @@ test('部署设置的锁阈值草稿与健康检查回滚说明在最小窗口�
   await button('部署目标').click();
   await page.locator('.entity-list').getByRole('button', { name: '编辑', exact: true }).first().click();
   const dialog = page.getByRole('dialog', { name: '部署目标配置' });
-  await dialog.getByRole('tab', { name: '健康检查' }).click();
+  await dialog.getByRole('button', { name: '下一步' }).click();
+  await dialog.getByRole('button', { name: '下一步' }).click();
   await dialog.getByLabel('检查方式', { exact: true }).selectOption('http');
   await expect(dialog.getByText(/有可用备份时，可在任务详情发起回滚并确认/)).toBeVisible();
   const help = dialog.getByRole('button', { name: '最长等待窗口（秒）说明' });
@@ -802,12 +803,9 @@ test('弹窗固定底栏、路径浏览、服务器提醒和带图标下拉', as
   await template.fill('');
   await target.getByRole('button', { name: '保存配置' }).click();
   await expect(template).toBeFocused();
-  await target.getByRole('tab', { name: '基本信息' }).click();
-  await environment.fill('');
-  await target.getByRole('tab', { name: '备份与安全' }).click();
-  await target.getByRole('button', { name: '保存配置' }).click();
-  await expect(environment).toBeFocused();
-  await target.getByRole('tab', { name: '基本信息' }).click();
+  await expect(target.getByRole('tab', { name: '基本信息' })).toBeDisabled();
+  for (let i = 0; i < 3; i++) await target.getByRole('button', { name: '上一步' }).click();
+  await expect(environment).toHaveValue('测试环境');
   expect(await footer.boundingBox()).toEqual(box);
 
   await size(900, 600);

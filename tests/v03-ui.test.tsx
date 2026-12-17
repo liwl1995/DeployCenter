@@ -222,7 +222,8 @@ describe('v0.3 组件回归', () => {
     expect(screen.queryByRole('button', { name: '查看旧产物提醒' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '展开测试环境详情' }));
     fireEvent.click(screen.getByRole('button', { name: '编辑测试环境' }));
-    fireEvent.click(within(screen.getByRole('dialog')).getByRole('tab', { name: '备份与安全' }));
+    for (let step = 0; step < 3; step++)
+      fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '下一步' }));
     expect(screen.queryByRole('switch', { name: '模拟首次部署（无旧 JAR）' })).toBeNull();
     fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '取消' }));
     start();

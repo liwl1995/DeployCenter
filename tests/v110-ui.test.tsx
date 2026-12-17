@@ -34,7 +34,8 @@ it('健康检查可保存启动等待和分钟级窗口，原配置编辑时使�
     onSave = vi.fn();
   const user = userEvent.setup();
   render(<TargetForm initial={db.targets[3]} db={db} onSave={onSave} onClose={() => {}} />);
-  await user.click(screen.getByRole('tab', { name: '健康检查' }));
+  await user.click(screen.getByRole('button', { name: '下一步' }));
+  await user.click(screen.getByRole('button', { name: '下一步' }));
   const preview = () => within(screen.getByRole('region', { name: '健康检查时间轴' }));
   await user.selectOptions(screen.getByLabelText('检查方式'), 'http');
   expect(screen.getByText(/有可用备份时，可在任务详情发起回滚并确认/)).toBeTruthy();
@@ -74,7 +75,13 @@ it('旧的全局探测设置不影响新目标，已有目标保留自己的配�
   await user.click(screen.getByRole('button', { name: '返回应用' }));
   await user.click(screen.getByRole('button', { name: '添加部署目标' }));
   const dialog = within(screen.getByRole('dialog'));
-  await user.click(dialog.getByRole('tab', { name: '健康检查' }));
+  await user.type(dialog.getByLabelText('环境名称'), '测试环境');
+  await user.selectOptions(dialog.getByLabelText('关联服务器'), db.servers[0].id);
+  await user.type(dialog.getByLabelText('远程 JAR 目录'), '/opt/example');
+  await user.type(dialog.getByLabelText('远程 JAR 文件名'), 'example.jar');
+  await user.click(dialog.getByRole('button', { name: '下一步' }));
+  await user.type(dialog.getByLabelText('启动命令'), './example.jar start');
+  await user.click(dialog.getByRole('button', { name: '下一步' }));
   expect(dialog.getByLabelText('检查方式')).toHaveProperty('value', 'none');
   await user.selectOptions(dialog.getByLabelText('检查方式'), 'http');
   expect(dialog.getByLabelText('单次超时（秒）')).toHaveProperty('value', '10');

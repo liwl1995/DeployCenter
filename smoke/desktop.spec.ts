@@ -465,7 +465,8 @@ test('1.1.0 自动读取 JAR/Git、刷新信息、字段提示及部署按钮间
   await page.getByRole('button', { name: '展开仅配置不连接详情', exact: true }).click();
   await page.getByRole('button', { name: '编辑仅配置不连接', exact: true }).click();
   const targetForm = page.getByRole('dialog');
-  await targetForm.getByRole('tab', { name: '健康检查' }).click();
+  await targetForm.getByRole('button', { name: '下一步' }).click();
+  await targetForm.getByRole('button', { name: '下一步' }).click();
   await targetForm.getByLabel('检查方式', { exact: true }).selectOption('http');
   await targetForm
     .getByLabel('HTTP 健康地址', { exact: true })

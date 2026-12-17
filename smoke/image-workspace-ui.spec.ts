@@ -47,9 +47,10 @@ test('镜像紧凑列表、返回位置、输入控件与固定操作栏', async
     const targetTabs = page.getByRole('tablist', { name: '部署目标配置' });
     await targetTabs.getByRole('tab', { name: '基本信息' }).focus();
     await page.keyboard.press('ArrowRight');
-    await expect(targetTabs.getByRole('tab', { name: '运行方式' })).toBeFocused();
+    await expect(targetTabs.getByRole('tab', { name: '运行方式' })).toBeDisabled();
+    await expect(targetTabs.getByRole('tab', { name: '基本信息' })).toBeFocused();
     await expect(targetTabs.locator('[tabindex="0"]')).toHaveCount(1);
-    await expect(page.getByRole('tabpanel', { name: '运行方式' })).toBeVisible();
+    await expect(page.getByRole('tabpanel', { name: '基本信息' })).toBeVisible();
     await page.keyboard.press('Escape');
 
     await app.evaluate(({ ipcMain }) => {

@@ -647,10 +647,16 @@ export function TargetForm({ initial, db, onSave, onClose, onDirtyChange, initia
   const logObservation = useRef<HTMLDetailsElement>(null);
   const step = targetTabs.indexOf(tab);
   const lastStep = step === targetTabs.length - 1;
+  const previousTab = useRef(tab);
+  useLayoutEffect(() => {
+    // 切换后当前步骤才解除禁用，首次打开时仍由弹窗管理焦点。
+    if (previousTab.current !== tab) document.getElementById(tabId + '-' + tab)?.focus();
+    previousTab.current = tab;
+  }, [tab, tabId]);
   const showTab = (next: (typeof targetTabs)[number]) => {
-    if (next !== tab) formScroll.current?.scrollTo?.(0, 0);
+    if (next === tab) return;
+    formScroll.current?.scrollTo?.(0, 0);
     setTab(next);
-    document.getElementById(tabId + '-' + next)?.focus();
   };
   const update = <K extends keyof Target>(key: K, value: Target[K]) => {
     set((old) => ({ ...old, [key]: value }));
@@ -735,9 +741,9 @@ export function TargetForm({ initial, db, onSave, onClose, onDirtyChange, initia
       <PageTabs
         aria-label="部署目标配置"
         className="modal-form-tabs"
-        items={targetTabs.map((value) => ({ value, label: value }))}
+        items={targetTabs.map((value) => ({ value, label: value, disabled: value !== tab }))}
         value={tab}
-        onValueChange={(value) => showTab(value)}
+        onValueChange={() => {}}
         idPrefix={tabId}
         controls={(value) => tabId + '-panel-' + value}
       />
