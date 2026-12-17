@@ -1,14 +1,18 @@
 import { Button } from './design/ui/button';
+import { Check, Circle, CircleX, Loader2 } from 'lucide-react';
 import type { LocalPrecheck, PrecheckItem } from './features';
 import { knownCommit, shortHash, validHash } from './presentation';
 import type { Target } from './model';
-import { Card } from './ui';
+const icons = { pass: Check, fail: CircleX, unchecked: Circle, pending: Loader2 };
 const states: Record<PrecheckItem['state'], string> = {
   pass: '通过',
   fail: '未通过',
   unchecked: '未检查',
   pending: '检查中',
 };
+export function blocksDeployment(item: PrecheckItem) {
+  return item.blocking && item.state !== 'pass';
+}
 export function deploymentBlockReason(
   check: LocalPrecheck | null,
   pending: boolean,
@@ -17,7 +21,15 @@ export function deploymentBlockReason(
   if (!selected) return '请先选择部署目标。';
   if (pending) return '正在检查本地环境和产物，请稍候。';
   if (!check) return '尚未完成本次选择的本机预检。';
-  return check.items.find((x) => x.blocking && x.state !== 'pass')?.reason || '';
+  return check.items.find(blocksDeployment)?.reason || '';
+}
+export function locatePrecheck(container: HTMLElement | null) {
+  const panel = container?.querySelector<HTMLDetailsElement>('.deployment-precheck');
+  const first = panel?.querySelector<HTMLElement>('[data-blocking]');
+  if (!panel || !first) return;
+  panel.open = true;
+  first.focus({ preventScroll: true });
+  first.scrollIntoView({ block: 'center' });
 }
 export function PrecheckPanel({
   check,
@@ -26,33 +38,38 @@ export function PrecheckPanel({
   check: LocalPrecheck | null;
   pending: boolean;
 }) {
+  const items = pending ? [] : check?.items ?? [];
+  const count = items.filter(blocksDeployment).length;
   return (
-    <Card title="部署预检">
-      <p className="note">
-        {pending ? '检查当前选择中…' : '只读检查本机；未连接的远端项目如实标为未检查。'}
-      </p>
-      <ul className="precheck-list">
-        {check?.items.map((item) => (
-          <li key={item.key}>
-            <div className="row spread">
-              <strong>{item.label}</strong>
-              <span
-                className={
-                  item.state === 'fail'
-                    ? 'warning'
-                    : item.state === 'pass'
-                      ? 'accent-text'
-                      : 'muted'
-                }
-              >
-                {states[item.state]}
-              </span>
-            </div>
-            <p className="note">{item.reason}</p>
-          </li>
-        ))}
-      </ul>
-    </Card>
+    <details className="workspace-disclosure deployment-precheck">
+      <summary>
+        <strong>部署预检</strong>
+        {pending ? <span className="precheck-pending">检查中</span>
+          : count > 0 ? <span className="precheck-count">{count} 项阻塞</span>
+          : items.length > 0 && <span>本机预检通过</span>}
+        <span className="precheck-scope">仅检查本机，未连接服务器</span>
+      </summary>
+      <div className="disclosure-body">
+        {items.length ? (
+          <ul className="precheck-list" aria-label="部署预检明细">
+            {items.map((item, index) => {
+              const Icon = icons[item.state];
+              const blocking = blocksDeployment(item);
+              return (
+                <li key={item.key + '-' + index} data-blocking={blocking || undefined} tabIndex={blocking ? -1 : undefined}>
+                  <strong>{item.label}</strong>
+                  <span className="precheck-reason">{item.reason}</span>
+                  <span className="precheck-state" data-state={item.state}>
+                    <Icon size={14} aria-hidden="true" className={item.state === 'pending' ? 'spin' : undefined} />
+                    {states[item.state]}
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        ) : <p className="note">{pending ? '正在检查本地环境和产物…' : '暂无本机预检结果。'}</p>}
+      </div>
+    </details>
   );
 }
 export function HashValue({

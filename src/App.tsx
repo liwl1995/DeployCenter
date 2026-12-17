@@ -66,7 +66,7 @@ import {
   cloneTarget,
   deletionReason,
 } from './presentation';
-import { deploymentBlockReason, PrecheckPanel, VersionFacts } from './DeployDetails';
+import { blocksDeployment, deploymentBlockReason, locatePrecheck, PrecheckPanel, VersionFacts } from './DeployDetails';
 import type { LocalPrecheck } from './features';
 import { RemoteBackups, BackupAudit } from './RemoteBackups';
 import { WorkbenchReviewPanel } from './WorkbenchReview';
@@ -85,7 +85,7 @@ import { ServicesWorkspace } from './ServicesWorkspace';
 import { DateRangeFilter } from './DateRangeFilter';
 import { withinDateRange, type DateRange } from './date-range';
 import { readExpandedTargets, saveExpandedTargets } from './layout-state';
-import { Disclosure, type EntityLocation } from './WorkspaceLayout';
+import type { EntityLocation } from './WorkspaceLayout';
 import { DiagnosticPanel } from './TaskExtras';
 import { TaskView } from './TaskView';
 import type { DiagnosticKind } from './features';
@@ -1660,9 +1660,7 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
                       onCreate={() => db.servers.length ? setDialog({ kind: 'target', value: newTarget() }) : setPage('servers')}
                       toggleTarget={toggleTarget} copy={copy}
                       observationOverrides={observationOverrides} setObservationOverrides={setObservationOverrides} />
-                    <Disclosure title="部署预检明细">
-                      <PrecheckPanel check={desktop ? preflight : null} pending={preflightBusy} />
-                    </Disclosure>
+                    <PrecheckPanel check={desktop ? preflight : null} pending={preflightBusy} />
                     {desktop && (
                       <details className="deployment-note">
                         <summary>
@@ -1684,7 +1682,14 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
                     {chosen.some((t) => t.production) && <p className="warning">包含正式环境，需要逐项输入环境名称确认。</p>}
                     {busy && <p className="note" role="status"><Loader2 size={14} className="spin" />正在检查本地构建环境和产物…</p>}
                   </div>
-                  {blockReason && <p className="deployment-block" role="status">{blockReason}</p>}
+                  {blockReason && <div className="deployment-block">
+                    <span role="status">{blockReason}</span>
+                    {!taskIssues.length && !preflightBusy && preflight?.items.some(blocksDeployment) && (
+                      <Button variant="link" size="compact" onClick={() => locatePrecheck(serviceScrollRef.current)}>
+                        定位首个阻塞项
+                      </Button>
+                    )}
+                  </div>}
                   <div className="deployment-footer" aria-label="部署操作">
                     <div className="deployment-count"><strong>已选 {chosen.length} 个目标</strong><small>{build === 'rebuild' ? '构建一次' : '使用现有 JAR'} · {chosen.filter((t) => effective(t).enabled).length} 个开启备份</small></div>
                     <DeployFailurePolicy value={failureOverride} fallback={db.settings.failurePolicy} onChange={setFailureOverride} />

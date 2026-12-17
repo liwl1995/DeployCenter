@@ -924,11 +924,17 @@ button.release-run-row:hover { border-color: var(--border-strong); }
   .release-steps { margin-inline: var(--space-4); }
 }
 .deployment-block {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
   padding: 6px 24px;
   color: var(--warning-text);
   font-size: var(--fs-caption);
   background: var(--bg-subtle);
 }
+.deployment-block > span { overflow-wrap: anywhere; }
+.deployment-block .link { flex: none; min-height: 0; height: auto; padding: 0; }
 .deployment-count {
   flex: 1;
   min-width: 116px;
@@ -1101,15 +1107,53 @@ summary:hover {
   padding: 4px 0 12px;
   min-width: 0;
 }
-.precheck-list,
 .confirm-targets {
   display: grid;
   gap: var(--space-2);
 }
-.precheck-list li {
-  padding: 7px 9px;
-  background: var(--bg-subtle);
+.deployment-precheck .precheck-count {
+  color: var(--danger-text);
+  background: var(--danger-soft);
   border-radius: var(--radius-control);
+  padding: 1px 6px;
+}
+.deployment-precheck .precheck-scope { float: right; }
+.precheck-list {
+  padding: 0 var(--space-3);
+  background: var(--bg-subtle);
+  border-radius: var(--radius-panel);
+}
+.precheck-list li {
+  display: grid;
+  grid-template-columns: minmax(96px, 20%) minmax(0, 1fr) 68px;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 46px;
+  padding-block: var(--space-2);
+  overflow-wrap: anywhere;
+}
+.precheck-list li + li { border-top: 1px solid var(--line); }
+.precheck-list li:focus {
+  outline: 1px solid var(--action-text);
+  outline-offset: 2px;
+  border-radius: var(--radius-control);
+}
+.precheck-reason, .precheck-state {
+  color: var(--text-3);
+  font-size: var(--fs-caption);
+}
+.precheck-state {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  justify-self: end;
+  white-space: nowrap;
+}
+.precheck-state[data-state='pass'] { color: var(--success-text); }
+.precheck-state[data-state='fail'] { color: var(--danger-text); }
+.precheck-state[data-state='pending'], .deployment-precheck .precheck-pending { color: var(--action-text); }
+@media (prefers-reduced-motion: reduce) {
+  .precheck-state .spin { animation: none; }
 }
 .version-facts {
   display: flex;

@@ -239,6 +239,25 @@ test('默认紧凑，预设载入仍需确认且快捷键不误触', async () =>
   await openPresets();
   await expect(page.getByText('只读夹具预设', { exact: true })).toBeVisible();
 });
+test('部署预检可定位首个阻塞项，切换有效产物后清除阻塞', async () => {
+  const page = await app.firstWindow();
+  const panel = page.locator('.deployment-precheck');
+  const locate = page.getByRole('button', { name: '定位首个阻塞项' });
+  await expect(panel.getByText('2 项阻塞')).toBeVisible();
+  await expect(panel.locator('ul')).toBeHidden();
+  await locate.click();
+  const jdk = panel.locator('li').filter({ hasText: '构建 JDK' });
+  await expect(jdk).toBeFocused();
+  await expect(jdk).toBeInViewport({ ratio: 1 });
+  await expect(jdk).toContainText('未通过');
+  await page.screenshot({ path: test.info().outputPath('部署预检.png') });
+  await expect(page.getByRole('button', { name: '部署', exact: true })).toBeDisabled();
+  await page.getByRole('button', { name: '使用现有 JAR', exact: true }).click();
+  await expect(panel.getByText('本机预检通过')).toBeVisible();
+  await expect(locate).toHaveCount(0);
+  await expect(panel.getByText('未检查', { exact: true })).toBeVisible();
+});
+
 test('拖入系统文件经过主进程完整JAR校验；相同指纹提示不会绕过确认', async () => {
   const page = await app.firstWindow();
   await page.getByRole('link', { name: 'YOTOO 部署中心', exact: true }).click();
@@ -283,14 +302,12 @@ test('拖入系统文件经过主进程完整JAR校验；相同指纹提示不�
   await page.reload();
   await page.getByRole('link', { name: 'YOTOO 部署中心', exact: true }).click();
   await page.getByRole('button', { name: '使用现有 JAR', exact: true }).click();
-  await page.getByText('部署预检明细', { exact: true }).click();
-  await expect(
-    page.getByRole('heading', { name: '部署预检' }).locator('..').locator('..'),
-  ).toContainText('与线上相同');
+  await page.getByText('部署预检', { exact: true }).click();
+  await expect(page.getByRole('list', { name: '部署预检明细' })).toContainText('与线上相同');
   await page.getByRole('button', { name: '部署', exact: true }).click();
-  await expect(page.getByRole('dialog', { name: '确认部署' })).toContainText(
-    '与线上相同：JAR 指纹一致',
-  );
+  const confirm = page.getByRole('dialog', { name: '确认部署' });
+  await confirm.getByText('目标详情', { exact: true }).click();
+  await expect(confirm.getByText('所选 JAR 与上次记录的线上指纹一致')).toBeVisible();
   expect((await page.evaluate(() => window.deployCenter!.load())).task).toBeUndefined();
 });
 
