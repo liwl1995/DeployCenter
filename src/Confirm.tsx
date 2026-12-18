@@ -1,6 +1,6 @@
 import { ConfirmTargets } from './ConfirmTargets';
 import { GitBranch, Rocket } from 'lucide-react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { storageSize } from './DataSettings';
 import { ArtifactInfo } from './ArtifactInfo';
 import { ConfirmWarning, confirmationWarnings } from './ConfirmWarning';
@@ -9,6 +9,7 @@ import { credentialServers } from './credentials';
 import { prototype } from './defaults';
 import { HashValue } from './DeployDetails';
 import { Button } from './design/ui/button';
+import { pendingSchedule, scheduleTimeError, scheduleWindow, type ReleaseSchedule } from './schedules';
 import { fmtTime, type Task } from './model';
 import { desktop, type Approval } from './platform';
 import { confirmProduction, productionNames } from './presentation';
@@ -27,8 +28,12 @@ export function Confirm({
   saved = [],
   schedule,
   scheduledAt,
+  planId,
+  plans = [],
 }: {
-  schedule?: 'create' | 'reprepare' | 'reschedule';
+  schedule?: 'create' | 'reprepare' | 'reschedule' | 'resume';
+  planId?: string;
+  plans?: ReleaseSchedule[];
   scheduledAt?: number;
   onCopy: (value: string) => void;
   saved?: string[];
@@ -43,6 +48,8 @@ export function Confirm({
   returnFocus?: HTMLElement;
 }) {
   const [scheduleTime, setScheduleTime] = useState(() => {
+    if ((schedule === 'reschedule' || schedule === 'resume') && scheduledAt !== undefined && scheduledAt <= Date.now())
+      return '';
     const date = new Date(
       scheduledAt && scheduledAt > Date.now() ? scheduledAt : Date.now() + 3600000,
     );
@@ -55,7 +62,13 @@ export function Confirm({
   const [credentials, setCredentials] = useState<Record<string, string>>({});
   const [starting, setStarting] = useState(false),
     [error, setError] = useState('');
-  const changingTime = schedule === 'reschedule';
+  const changingTime = schedule === 'reschedule' || schedule === 'resume';
+  const [timeTouched, setTimeTouched] = useState(false);
+  const timeInput = useRef<HTMLInputElement>(null);
+  const at = new Date(scheduleTime).getTime();
+  const timeError = scheduleTimeError(at);
+  const conflicts = timeError ? [] : plans.filter((plan) => plan.id !== planId &&
+    pendingSchedule(plan) && plan.state !== 'paused' && Math.abs(plan.scheduledAt - at) <= scheduleWindow);
   const servers = credentialServers(initial.targets.map((r) => r.server));
   const production = !initial.dryRun && initial.targets.some((r) => r.target.production),
     degraded =
@@ -65,7 +78,7 @@ export function Confirm({
     !(desktop && s.credentialMode === 'windows' && saved.includes(s.id));
   const firstPassword = servers.find(needsPassword);
   const title = schedule
-    ? { create: '确认定时发布', reprepare: '重新准备发布计划', reschedule: '调整发布时间' }[schedule]
+    ? { create: '确认定时发布', reprepare: '重新准备发布计划', reschedule: '调整发布时间', resume: '恢复发布计划' }[schedule]
     : initial.dryRun
       ? '确认试运行（远程只读）'
       : initial.operation === 'rollback'
@@ -98,6 +111,11 @@ export function Confirm({
             servers.some((s) => needsPassword(s) && !credentials[s.id])
           }
           onClick={async () => {
+            if (schedule && scheduleTimeError(at)) {
+              setTimeTouched(true);
+              timeInput.current?.focus();
+              return;
+            }
             setStarting(true);
             setError('');
             const task = structuredClone(initial);
@@ -113,9 +131,6 @@ export function Confirm({
               });
             }
             try {
-              const at = new Date(scheduleTime).getTime();
-              if (schedule && (!Number.isFinite(at) || at <= Date.now()))
-                throw new Error('请选择未来的发布时间');
               await onStart(
                 task,
                 credentials,
@@ -129,7 +144,10 @@ export function Confirm({
               );
               setCredentials({});
             } catch (e) {
-              setError(shortReason(String(e)));
+              if (schedule && scheduleTimeError(at)) {
+                setTimeTouched(true);
+                timeInput.current?.focus();
+              } else setError(shortReason(String(e)));
             } finally {
               setStarting(false);
             }
@@ -137,7 +155,7 @@ export function Confirm({
         >
           <Rocket size={17} />
           {schedule
-            ? changingTime ? '确认改期' : '确认计划'
+            ? schedule === 'resume' ? '确认恢复' : changingTime ? '确认改期' : '确认计划'
             : initial.dryRun
               ? '开始试运行'
               : initial.operation === 'rollback'
@@ -151,22 +169,26 @@ export function Confirm({
     <Modal title={title} onClose={onClose} closeDisabled={starting} wide footer={actions} returnFocus={returnFocus}>
       {schedule && (
         <>
-          <Field label="发布时间">
+          <Field label="发布时间" error={timeTouched ? timeError : undefined}>
             <input
+              ref={timeInput}
               aria-label="发布时间"
               type="datetime-local"
               data-autofocus={(changingTime && !production && !degraded) || undefined}
               value={scheduleTime}
+              onBlur={() => setTimeTouched(true)}
               onChange={(e) => setScheduleTime(e.target.value)}
             />
           </Field>
+          {changingTime && scheduledAt !== undefined && <p className="note">原发布时间 {fmtTime(new Date(scheduledAt).toISOString())}</p>}
+          {!timeError && <p className="note">最晚启动 {fmtTime(new Date(at + scheduleWindow).toISOString())} · {Intl.DateTimeFormat().resolvedOptions().timeZone}</p>}
           <p className="note">
-            时区：{Intl.DateTimeFormat().resolvedOptions().timeZone}。
-            {changingTime
-              ? '保存新时间后复用原产物，发布前会重新检查远端连接和版本。'
-              : '现在准备产物并检查连接，到点上传部署，最晚延后 15 分钟开始。'}
-            电脑须开机且应用保持运行，退出或休眠错过时间不补发。
+            任务占用或远端锁可在 15 分钟启动窗口内等待。退出或休眠错过时间不补发，可手动重新安排。
           </p>
+          {conflicts.length > 0 && <div className="warning">
+            <p>附近有 {conflicts.length} 个计划，任务会按顺序执行，后续计划可能等待或错过启动窗口。</p>
+            <ul>{conflicts.slice(0, 5).map((plan) => <li key={plan.id}>{plan.task.service.name} · {fmtTime(new Date(plan.scheduledAt).toISOString())}</li>)}</ul>
+          </div>}
           {!!servers.length && (
             <p className="note">
               {changingTime

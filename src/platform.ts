@@ -119,7 +119,7 @@ export type DesktopEvent =
   | { kind: 'window-size'; canReset: boolean }
   | { kind: 'open-settings' }
   | { kind: 'open-service'; serviceId: string }
-  | { kind: 'open-schedules' }
+  | { kind: 'open-schedules'; planId?: string }
   | { kind: 'schedules'; schedules: import('./schedules').ReleaseScheduleView[] }
   | { kind: 'release-run'; run: ReleaseRun }
   | {
@@ -198,6 +198,11 @@ export interface DesktopAPI {
   resetWindowSize(): Promise<void>;
   listSchedules(): Promise<import('./schedules').ReleaseScheduleView[]>;
   createSchedule(token: string, credentials: Record<string, string>, approval: Approval, scheduledAt: number, replaces?: string): Promise<import('./schedules').ReleaseSchedule>;
+  pauseSchedule(id: string): Promise<void>;
+  checkScheduleReadiness(id: string): Promise<import('./schedules').ScheduleReadiness>;
+  scheduleRetention(): Promise<number>;
+  previewScheduleCleanup(days: number): Promise<import('./schedules').ScheduleCleanupPreview>;
+  applyScheduleCleanup(preview: import('./schedules').ScheduleCleanupPreview, confirmed: boolean): Promise<void>;
   cancelSchedule(id: string): Promise<void>;
   reschedule(id: string, scheduledAt: number, approval: Approval): Promise<void>;
   copyText(value: string): Promise<void>;

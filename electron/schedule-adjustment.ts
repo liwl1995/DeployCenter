@@ -1,7 +1,9 @@
+import { lstatSync } from 'node:fs';
+import { plainPath } from './managed-path';
 import { credentialServers } from '../src/credentials';
 import type { Approval } from '../src/platform';
 import { confirmProduction } from '../src/presentation';
-import type { ReleaseSchedule, ReleaseScheduleView } from '../src/schedules';
+import { scheduleResult, type ReleaseSchedule, type ReleaseScheduleView, type ScheduleReadiness } from '../src/schedules';
 import { inspectJar } from './files';
 import { scheduleConfiguration, schedulePins, validScheduleTime } from './scheduler';
 import type { Storage } from './storage';
@@ -18,7 +20,10 @@ function rescheduleCheck(storage: Storage): (plan: ReleaseSchedule) => string | 
   return (plan) => {
     if (plan.state === 'preparing' || plan.state === 'executing')
       return '请等待当前准备或部署结束。';
-    if (plan.state === 'completed') return '此计划已执行。再次发布请重新准备。';
+    if (plan.replacementId && plan.state === 'paused') return '替换计划仍在准备，请等待结果。';
+    if (['completed', 'partial', 'unverified', 'superseded'].includes(plan.state))
+      return '此计划已执行或已替代。再次发布请重新准备。';
+    if (plan.state === 'interrupted') return '请先核实关联部署任务。';
     if (plan.taskId) {
       const task = storage.task(plan.taskId);
       if (!task || (task.status === 'interrupted' && !task.preparation))
@@ -43,15 +48,61 @@ function rescheduleCheck(storage: Storage): (plan: ReleaseSchedule) => string | 
         return '请将服务器凭据模式设为 Windows 加密保存，再重新准备。';
       if (server.auth === 'password' && !saved.has(server.id)) return missingPassword(server.name);
     }
+    if (!snapshotExists(plan)) return '本机固定产物已清理或不可读，请重新准备。';
     return null;
   };
+}
+
+function snapshotExists(plan: ReleaseSchedule) {
+  try {
+    const file = lstatSync(plainPath(plan.task.artifact.path));
+    return file.isFile() && file.size === plan.task.artifact.size && !plan.task.artifact.snapshotRemoved;
+  } catch { return false; }
 }
 
 /** 列表随当前配置和凭据变化，改期资格不写入计划快照。 */
 export function scheduleViews(storage: Storage, plans: ReleaseSchedule[]): ReleaseScheduleView[] {
   if (!plans.length) return [];
   const check = rescheduleCheck(storage);
-  return plans.map((plan) => ({ ...plan, rescheduleBlock: check(plan) }));
+  return plans.map((plan) => {
+    const task = plan.taskId && plan.state === 'completed' && !plan.result ? storage.task(plan.taskId) : undefined;
+    const view = task && !task.preparation ? { ...plan, ...scheduleResult(task) } : plan;
+    const block = check(view);
+    const artifactState = view.state === 'preparing' ? '准备中' : !view.task.artifact.sha256
+      ? view.state === 'failed' ? '准备失败' : '未生成'
+      : snapshotExists(view) ? '可用' : '已清理或不可读';
+    return { ...view, rescheduleBlock: block, artifactState,
+      readiness: ['ready', 'waiting', 'paused'].includes(view.state) ? block : undefined };
+  });
+}
+
+async function fullReadiness(storage: Storage, plan: ReleaseSchedule) {
+  const block = rescheduleCheck(storage)(plan);
+  if (block) throw new Error(block);
+  const artifact = await inspectJar(plan.task.artifact.path).catch(() => {
+    throw new Error('无法校验原计划产物，请重新准备。');
+  });
+  if (artifact.sha256 !== plan.task.artifact.sha256) throw new Error('固定产物校验失败，请重新准备。');
+  for (const server of credentialServers(plan.task.targets.map(({ server }) => server))) {
+    const readable = await storage.credential(server.id).then(Boolean).catch(() => {
+      throw new Error('无法读取「' + server.name + '」的 Windows 加密凭据。' + credentialHint);
+    });
+    if (server.auth === 'password' && !readable) throw new Error(missingPassword(server.name));
+  }
+  const current = storage.schedule(plan.id);
+  if (!current || JSON.stringify(current) !== JSON.stringify(plan)) throw new Error('计划状态已变化，请刷新后重试。');
+  const updatedBlock = rescheduleCheck(storage)(current);
+  if (updatedBlock) throw new Error(updatedBlock);
+}
+
+export async function checkScheduleReadiness(storage: Storage, id: string): Promise<ScheduleReadiness> {
+  const plan = storage.schedule(id);
+  if (!plan) throw new Error('发布计划不存在。');
+  const issues: string[] = [];
+  try { await fullReadiness(storage, plan); }
+  catch (error) { issues.push(error instanceof Error ? error.message : String(error)); }
+  if (plan.scheduledAt <= Date.now()) issues.push('原定发布时间已过，请重新选择发布时间。');
+  return { checkedAt: Date.now(), issues };
 }
 
 /** 复用已确认的准备结果，并在异步校验结束后核对计划仍是同一版本。 */
@@ -63,7 +114,7 @@ export async function reschedulePlan(
   isDispatching: () => boolean = () => false,
 ) {
   validScheduleTime(scheduledAt);
-  const plan = storage.schedules().find((entry) => entry.id === id);
+  const plan = storage.schedule(id);
   if (!plan) throw new Error('发布计划不存在。');
   const block = rescheduleCheck(storage)(plan);
   if (block) throw new Error(block);
@@ -73,30 +124,15 @@ export async function reschedulePlan(
   )
     throw new Error('请重新确认正式环境及弱校验策略。');
 
-  const artifact = await inspectJar(plan.task.artifact.path).catch((error) => {
-    throw new Error('无法校验原计划产物，请重新准备。' + (error instanceof Error ? error.message : String(error)));
-  });
-  if (artifact.sha256 !== plan.task.artifact.sha256)
-    throw new Error('固定产物校验失败，请重新准备。');
-  for (const server of credentialServers(plan.task.targets.map(({ server }) => server))) {
-    const readable = await storage.credential(server.id).then(Boolean).catch(() => {
-      throw new Error('无法读取「' + server.name + '」的 Windows 加密凭据。' + credentialHint);
-    });
-    if (server.auth === 'password' && !readable) throw new Error(missingPassword(server.name));
-  }
-
-  // 校验期间调度器仍可能启动计划，最后一次确认和保存之间不能等待。
-  const current = storage.schedules().find((entry) => entry.id === id);
-  if (!current || JSON.stringify(current) !== JSON.stringify(plan))
-    throw new Error('计划状态已变化，请刷新后重试。');
-  const updatedBlock = rescheduleCheck(storage)(current);
-  if (updatedBlock) throw new Error(updatedBlock);
+  await fullReadiness(storage, plan);
   if (isDispatching()) throw new Error('定时发布正在启动，请稍后再改期。');
   validScheduleTime(scheduledAt);
   storage.saveSchedule({
-    ...current,
+    ...plan,
     scheduledAt,
     approval,
+    finishedAt: undefined,
+    nextAttemptAt: undefined,
     state: 'ready',
     reason: '已重新确认发布时间',
   });

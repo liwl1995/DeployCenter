@@ -13,8 +13,9 @@ import {
   schedulePins,
   validScheduleTime,
 } from '../electron/scheduler';
+import Sqlite from 'better-sqlite3';
 import { Storage } from '../electron/storage';
-import { reschedulePlan, scheduleViews } from '../electron/schedule-adjustment';
+import { checkScheduleReadiness, reschedulePlan, scheduleViews } from '../electron/schedule-adjustment';
 import { Controller } from '../electron/controller';
 import { Deployment } from '../electron/deployment';
 import { snapshotJar } from '../electron/files';
@@ -226,11 +227,12 @@ describe('定时调度与持久化', () => {
   it('启动交接曾中断时不创建第二个任务', async () => {
     const { store, plan, task } = await fixture();
     task.status = 'interrupted';
+    task.preparation = false;
     store.claimSchedule({ ...plan, state: 'executing', taskId: task.id }, task);
     const run = scheduler(store);
     run.scheduler.restore();
     await run.scheduler.tick();
-    expect(store.schedules()[0].state).toBe('failed');
+    expect(store.schedules()[0].state).toBe('interrupted');
     expect(run.start).not.toHaveBeenCalled();
     expect(store.schedules()[0].taskId).toBe(task.id);
   });
@@ -637,7 +639,7 @@ it('远端锁重试复用唯一任务，非交互发布拒绝主机信任弹窗'
   completed.status = 'success';
   completed.targets[0].status = 'unverified';
   report({ kind: 'done', task: completed });
-  expect(store.schedules()[0].state).toBe('completed');
+  expect(store.schedules()[0].state).toBe('unverified');
   expect(store.database().history).toHaveLength(1);
 });
 it('到点缺少已保存密码时，不启动 worker，也不等待用户输入', async () => {
@@ -659,7 +661,7 @@ it('到点缺少已保存密码时，不启动 worker，也不等待用户输入
     () => {},
   );
   await scheduler.tick();
-  expect(store.schedules()[0].state).toBe('failed');
+  expect(store.schedules()[0].state).toBe('confirmation');
   expect(factory).not.toHaveBeenCalled();
 });
 it('SSH 别名的有效配置变化时暂停发布，即使数据库配置未变化', async () => {
@@ -802,4 +804,103 @@ it('到点远端实际指纹变化时要求重新确认，不请求人工信任�
   expect(engine.task.scheduleCheck).toBe('changed');
   expect(prompt).not.toHaveBeenCalled();
   expect(run.fake.uploads).toEqual([]);
+});
+it('替换事务写入失败保留旧计划，准备失败后仍需手动恢复，成功后原子替代', async () => {
+  const { store, plan, task, dir } = await fixture();
+  store.saveTask({ ...task, status: 'success' });
+  store.saveSchedule(plan);
+  const draft = { ...plan, id: 'SP-replacement', preparationId: 'DC-replacement', replacesId: plan.id, state: 'preparing' as const };
+  const sql = new Sqlite(path.join(dir, 'deploy-center.sqlite'));
+  try {
+    sql.exec("CREATE TRIGGER stop_replacement BEFORE INSERT ON tasks WHEN NEW.id='DC-replacement' BEGIN SELECT RAISE(ABORT, '挂起写入'); END");
+    expect(() => store.claimSchedule(draft, { ...task, id: draft.preparationId }, plan)).toThrow('挂起写入');
+    expect(store.schedule(plan.id)).toEqual(plan);
+    expect(store.schedule(draft.id)).toBeUndefined();
+    sql.exec('DROP TRIGGER stop_replacement');
+    store.claimSchedule(draft, { ...task, id: draft.preparationId }, plan);
+    expect(store.schedule(plan.id)).toMatchObject({ state: 'paused', replacementId: draft.id, preparationId: task.id });
+    await scheduler(store).scheduler.tick();
+    store.finishSchedule({ ...draft, state: 'failed' });
+    expect(store.schedule(plan.id)?.state).toBe('paused');
+    expect(store.schedule(plan.id)?.replacementId).toBeUndefined();
+    const source = store.schedule(plan.id)!;
+    store.claimSchedule(draft, { ...task, id: draft.preparationId }, source);
+    store.finishSchedule({ ...draft, state: 'ready' });
+    expect(store.activeSchedules(true).map(({ id }) => id)).toEqual([draft.id]);
+    expect(store.schedule(plan.id)).toMatchObject({ state: 'superseded', preparationId: task.id });
+    const ended = store.schedule(plan.id)!;
+    store.claimSchedule({ ...draft, id: 'SP-again' }, { ...task, id: 'DC-again' }, ended);
+    expect(store.schedule(plan.id)).toEqual(ended);
+  } finally { sql.close(); }
+});
+
+it('暂停跨过发布时间保持暂停，缺少产物无法恢复', async () => {
+  const { store, plan } = await fixture();
+  store.saveSchedule({ ...plan, state: 'paused' });
+  const run = scheduler(store, plan.scheduledAt + scheduleWindow + 1);
+  run.scheduler.restore();
+  await run.scheduler.tick();
+  expect(store.schedule(plan.id)?.state).toBe('paused');
+  expect(run.start).not.toHaveBeenCalled();
+  const readiness = await checkScheduleReadiness(store, plan.id);
+  expect(readiness.issues.join(' ')).toMatch(/产物.*原定发布时间已过/);
+  await expect(reschedulePlan(store, plan.id, Date.now() + 60_000, plan.approval)).rejects.toThrow('产物');
+});
+
+it('长期计划只扫描活动记录，结束计划保留规则保护关联及待核实任务', async () => {
+  const { store, plan, task, dir } = await fixture();
+  store.saveTask({ ...task, status: 'success' });
+  const sql = new Sqlite(path.join(dir, 'deploy-center.sqlite'));
+  const start = Date.now();
+  try {
+    const insert = sql.prepare('INSERT INTO release_schedules(id,json) VALUES(?,?)');
+    const row = { ...plan, state: 'completed', finishedAt: start - 90 * 86400000 };
+    sql.transaction(() => {
+      for (let i = 0; i < 5000; i++) {
+        const id = 'SP-finished-' + i;
+        insert.run(id, JSON.stringify({ ...row, id }));
+      }
+    })();
+    store.saveSchedule({ ...plan, replacesId: 'SP-finished-1' });
+    store.saveSchedule({ ...plan, id: 'SP-review', state: 'interrupted', finishedAt: row.finishedAt });
+    const from = performance.now();
+    const all = store.schedules();
+    const allMs = performance.now() - from;
+    const indexedAt = performance.now();
+    const active = store.activeSchedules(true);
+    console.info('计划调度 5002 条 (ms)', { all: allMs, indexed: performance.now() - indexedAt });
+    expect(all).toHaveLength(5002);
+    expect(active.map(({ id }) => id)).toEqual([plan.id]);
+    const preview = store.scheduleCleanupPreview(30, start);
+    expect(preview.planIds).toHaveLength(4999);
+    expect(preview.planIds).not.toContain('SP-finished-1');
+    store.applyScheduleCleanup(preview);
+    expect(store.schedules().map(({ id }) => id).sort()).toEqual(['SP-finished-1', plan.id, 'SP-review'].sort());
+    expect(store.task(task.id)).toBeDefined();
+  } finally { sql.close(); }
+});
+it('凭据读取期间超过发布时间时放弃落库，不启动准备进程', async () => {
+  const { store, dir } = await fixture();
+  const db = store.database();
+  const server = db.servers.find((item) => item.id === db.targets[0].serverId)!;
+  Object.assign(server, { auth: 'password', credentialMode: 'windows' });
+  store.saveConfig(db);
+  const zip = new ZipWriter(new BlobWriter(), { useWebWorkers: false });
+  await zip.add('META-INF/MANIFEST.MF', new TextReader('Manifest-Version: 1.0\r\n'));
+  await fs.writeFile(path.join(dir, 'fixture.jar'), Buffer.from(await (await zip.close()).arrayBuffer()));
+  const factory = vi.fn();
+  const controller = new Controller(store, factory, () => {});
+  const prepare = await controller.prepare({ serviceId: db.services[0].id, targetIds: [db.targets[0].id],
+    build: 'existing', overrides: {}, failurePolicy: 'stop' });
+  const at = Date.now() + 60_000;
+  let finishRead!: (value: string) => void;
+  const read = vi.spyOn(store, 'credential').mockReturnValueOnce(new Promise((resolve) => { finishRead = resolve; }));
+  const start = controller.start(prepare.token, {}, { allowWeak: false, protectCurrent: true, productionWord: '' }, { at });
+  const rejected = expect(start).rejects.toThrow('必须晚于当前时间');
+  await vi.waitFor(() => expect(read).toHaveBeenCalledWith(server.id));
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(at + 1);
+  try { finishRead('fixture'); await rejected; }
+  finally { clock.mockRestore(); }
+  expect(store.schedules()).toHaveLength(0);
+  expect(factory).not.toHaveBeenCalled();
 });

@@ -14,7 +14,7 @@ import {
 import { recordTask, pruneHistory } from '../src/records';
 import { historyKey, serverIdentity } from '../src/config-transfer';
 import { mavenPathKey, normalizeMavenConfiguration } from '../src/maven';
-import type { ReleaseSchedule } from '../src/schedules';
+import { pendingSchedule, scheduleWindow, type ReleaseSchedule, type ScheduleCleanupPreview } from '../src/schedules';
 import type { ReleaseRun } from '../src/serial-release';
 import type { Pin } from './contracts';
 import type { TaskSummary } from '../src/platform';
@@ -154,6 +154,8 @@ export class Storage {
       }
       // 附加历史表独立于现有记录结构，旧版程序仍可读取原有配置与历史。
       this.sql.exec('CREATE INDEX IF NOT EXISTS tasks_updated ON tasks(updated DESC);');
+      this.sql.exec(`CREATE INDEX IF NOT EXISTS schedules_dispatch ON release_schedules(
+        json_extract(json,'$.state'), json_extract(json,'$.scheduledAt')) WHERE json_valid(json)`);
       this.sql.exec('CREATE TABLE IF NOT EXISTS docker_jobs (seq INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, json TEXT NOT NULL CHECK(json_valid(json)));');
     } catch (e) {
       try {
@@ -373,10 +375,21 @@ export class Storage {
   }
   schedules(): ReleaseSchedule[] {
     if (!this.sql.open) return structuredClone(this.scheduleCache);
-    this.scheduleCache = (
-      this.sql.prepare('SELECT json FROM release_schedules ORDER BY id').all() as { json: string }[]
-    ).map((row) => JSON.parse(row.json) as ReleaseSchedule);
+    this.scheduleCache = this.readSchedules('SELECT json FROM release_schedules ORDER BY id');
     return structuredClone(this.scheduleCache);
+  }
+  private readSchedules(query: string) {
+    return (this.sql.prepare(query).all() as { json: string }[]).map((row) => JSON.parse(row.json) as ReleaseSchedule);
+  }
+  schedule(id: string): ReleaseSchedule | undefined {
+    const row = this.sql.prepare('SELECT json FROM release_schedules WHERE id=?').get(id) as { json: string } | undefined;
+    return row ? JSON.parse(row.json) as ReleaseSchedule : undefined;
+  }
+  activeSchedules(dispatchOnly = false) {
+    const states = dispatchOnly ? "'preparing','ready','waiting'" :
+      "'preparing','ready','waiting','confirmation','paused','executing'";
+    return this.readSchedules(`SELECT json FROM release_schedules WHERE json_valid(json) AND json_extract(json,'$.state') IN (${states})
+      ORDER BY json_extract(json,'$.scheduledAt'), json_extract(json,'$.createdAt'), id`);
   }
   saveSchedule(schedule: ReleaseSchedule) {
     this.sql
@@ -386,11 +399,65 @@ export class Storage {
       .run(schedule.id, JSON.stringify(schedule));
   }
   /** 认领和任务保存必须同时提交，崩溃后禁止创建第二个发布任务。 */
-  claimSchedule(schedule: ReleaseSchedule, task: Task) {
+  claimSchedule(schedule: ReleaseSchedule, task: Task, previous?: ReleaseSchedule) {
     this.sql.transaction(() => {
+      if (previous && pendingSchedule(previous)) {
+        const current = this.schedule(previous.id);
+        if (!current || JSON.stringify(current) !== JSON.stringify(previous) || current.replacementId)
+          throw new Error('原计划已变化，请重新查看');
+        this.saveSchedule({ ...previous, state: 'paused', replacementId: schedule.id, reason: '正在准备替换计划' });
+      }
       this.saveSchedule(schedule);
       this.saveTask(task);
     })();
+  }
+  finishSchedule(schedule: ReleaseSchedule) {
+    this.sql.transaction(() => {
+      const source = schedule.replacesId ? this.schedule(schedule.replacesId) : undefined;
+      if (source?.state === 'paused' && source.replacementId === schedule.id) {
+        if (schedule.state === 'ready') {
+          this.saveSchedule({ ...source, state: 'superseded', reason: '已由新计划替代', finishedAt: Date.now() });
+        } else if (schedule.state !== 'preparing') {
+          this.saveSchedule({ ...source, replacementId: undefined,
+            reason: '替换准备未完成。请核对时间和产物后手动恢复。' });
+        }
+      }
+      this.saveSchedule(schedule);
+    })();
+  }
+  scheduleRetentionDays() {
+    return Number(this.sql.prepare("SELECT value FROM app_meta WHERE key='schedule-retention-days'").pluck().get() || 0);
+  }
+  scheduleCleanupPreview(days: number, now = Date.now()): ScheduleCleanupPreview {
+    const rows = this.schedules();
+    const retained = new Set(rows.filter((plan) => pendingSchedule(plan) || plan.state === 'executing' || plan.state === 'interrupted')
+      .flatMap((plan) => [plan.id, plan.replacesId, plan.replacementId]));
+    const safeTasks = new Map<string, boolean>();
+    const taskSettled = (id: string) => {
+      const cached = safeTasks.get(id);
+      if (cached !== undefined) return cached;
+      const task = this.task(id);
+      const settled = !!task && !['interrupted', 'running', 'cancelling'].includes(task.status) &&
+        !task.targets.some((target) => target.status === 'unknown');
+      safeTasks.set(id, settled);
+      return settled;
+    };
+    const selected = days ? rows.filter((plan) => !retained.has(plan.id) &&
+      (plan.finishedAt ?? plan.scheduledAt + scheduleWindow) < now - days * 86400000 &&
+      [plan.preparationId, plan.taskId].every((id) => !id || taskSettled(id))) : [];
+    return { days, planIds: selected.map((plan) => plan.id),
+      taskCount: new Set(selected.flatMap((plan) => plan.taskId ? [plan.preparationId, plan.taskId] : [plan.preparationId])).size };
+  }
+  applyScheduleCleanup(preview: ScheduleCleanupPreview) {
+    this.sql.transaction(() => {
+      if (JSON.stringify(this.scheduleCleanupPreview(preview.days).planIds) !== JSON.stringify(preview.planIds))
+        throw new Error('计划清理范围已变化，请重新预览');
+      const remove = this.sql.prepare('DELETE FROM release_schedules WHERE id=?');
+      for (const id of preview.planIds) remove.run(id);
+      this.sql.prepare("INSERT INTO app_meta VALUES ('schedule-retention-days',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
+        .run(String(preview.days));
+    })();
+    if (preview.planIds.length) this.scheduleMaintenance();
   }
   saveTask(task: Task) {
     this.artifacts.register(task);

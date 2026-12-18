@@ -40,7 +40,7 @@ import { BackupManager } from './backup-manager';
 import { WorkbenchRecovery } from './workbench-recovery';
 import { workbenchHeader, workbenchPath, workbenchScope } from './workbench';
 import { ReleaseScheduler } from './scheduler';
-import { reschedulePlan, scheduleViews } from './schedule-adjustment';
+import { checkScheduleReadiness, reschedulePlan, scheduleViews } from './schedule-adjustment';
 import { SerialRelease } from './serial-release';
 import { pendingSchedule } from '../src/schedules';
 import { ServiceOperations } from './service-operations';
@@ -604,39 +604,39 @@ async function boot() {
           ? '请等待镜像任务、远程维护或本地清理结束' : undefined,
     }, (run) => storage.saveReleaseRun(run), (run) => emit({ kind: 'release-run', run }), storage.releaseRun());
     const scheduleNotices = new Map<string, string>();
+    const canNotifySchedule = () => process.env.DEPLOY_CENTER_TESTING !== '1' &&
+      (localPreferences?.preferences.notifications ?? storage.database().settings.notifications) !== false &&
+      Notification.isSupported();
+    const showScheduleNotice = (plan: import('../src/schedules').ReleaseSchedule, body: string) => {
+      const notification = new Notification({
+        title: 'YOTOO 部署中心 · ' + plan.task.service.name, body,
+        silent: (localPreferences?.preferences.notificationSound ?? storage.database().settings.notificationSound) === false,
+      });
+      notification.on('click', () => {
+        activate();
+        emit({ kind: 'open-schedules', planId: plan.id });
+      });
+      notification.show();
+    };
     const scheduleChanged = () => {
       const plans = storage.schedules();
+      const activeIds = new Set(plans.map(({ id }) => id));
+      for (const id of scheduleNotices.keys()) if (!activeIds.has(id)) scheduleNotices.delete(id);
       for (const plan of plans) {
         const previous = scheduleNotices.get(plan.id);
         scheduleNotices.set(plan.id, plan.state);
         if (
-          previous &&
-          previous !== plan.state &&
-          ['failed', 'missed', 'confirmation', 'ready'].includes(plan.state) &&
-          process.env.DEPLOY_CENTER_TESTING !== '1' &&
-          (localPreferences?.preferences.notifications ?? storage.database().settings.notifications) !== false &&
-          Notification.isSupported()
+          previous && previous !== plan.state &&
+          ['failed', 'missed', 'confirmation', 'ready'].includes(plan.state) && canNotifySchedule()
         ) {
-          const notification = new Notification({
-            title: 'YOTOO 部署中心',
-            body:
-              plan.state === 'ready'
-                ? '定时发布产物已准备完成'
-                : '定时发布需要处理，请查看发布计划',
-            silent: (localPreferences?.preferences.notificationSound ?? storage.database().settings.notificationSound) === false,
-          });
-          notification.on('click', () => {
-            activate();
-            emit({ kind: 'open-schedules' });
-          });
-          notification.show();
+          showScheduleNotice(plan, plan.state === 'ready' ? '定时发布产物已准备完成' : plan.reason);
         }
       }
     };
     onSchedulesChanged = scheduleChanged;
     const publishSchedules = () => emit({ kind: 'schedules', schedules: storage.schedules() });
     const confirmScheduleExit = async () => {
-      if (confirmedScheduleExit || !storage.schedules().some(pendingSchedule)) return true;
+      if (confirmedScheduleExit || !storage.activeSchedules(true).length) return true;
       const choice = await dialog.showMessageBox(win!, {
         type: 'warning',
         message: '仍有待发布计划',
@@ -660,6 +660,8 @@ async function boot() {
       download: onlineLogs.isExporting(),
       deploy: controller.active() || releaseBusy(),
     }));
+    const reminded = new Map<string, number>();
+    let lastScheduleMaintenance = 0;
     scheduler = new ReleaseScheduler(
       storage,
       controller,
@@ -675,6 +677,33 @@ async function boot() {
         operations.isBusy() || dockerManagement?.busy() ||
         storage.artifacts.isBusy(),
       publishSchedules,
+      Date.now,
+      undefined,
+      (plans, now) => {
+        const minutes = localPreferences?.preferences.scheduleReminderMinutes ?? 0;
+        if (minutes && canNotifySchedule()) {
+          for (const plan of plans) {
+            const remaining = plan.scheduledAt - now;
+            if (plan.state !== 'ready' || remaining <= 0 || remaining > minutes * 60000 ||
+                reminded.get(plan.id) === plan.scheduledAt || scheduleViews(storage, [plan])[0].readiness) continue;
+            reminded.set(plan.id, plan.scheduledAt);
+            const targets = plan.task.targets.map((run) => run.target.name + (run.target.production ? '（正式）' : ''));
+            showScheduleNotice(plan, new Date(plan.scheduledAt).toLocaleString('zh-CN') + ' · ' + targets.join('、'));
+          }
+        }
+        if (now - lastScheduleMaintenance >= 3600000 && !Object.values(guard.state()).some(Boolean)) {
+          lastScheduleMaintenance = now;
+          for (const [planId, time] of reminded) if (time <= now) reminded.delete(planId);
+          const days = storage.scheduleRetentionDays();
+          if (days) {
+            const preview = storage.scheduleCleanupPreview(days, now);
+            if (preview.planIds.length) {
+              storage.applyScheduleCleanup(preview);
+              publishSchedules();
+            }
+          }
+        }
+      },
     );
     scheduler.start();
     powerMonitor.on('suspend', () => scheduler?.suspend());
@@ -782,7 +811,7 @@ async function boot() {
         trayPanel = createTrayPanel(icon, () => {
           const db = storage.database();
           const task = storage.latestTask();
-          const upcoming = storage.schedules().filter(pendingSchedule)
+          const upcoming = storage.activeSchedules(true)
             .sort((a, b) => a.scheduledAt - b.scheduledAt)[0];
           const recent = new Set([db.lastService, ...db.history.map((item) => item.service.id)]);
           return {
@@ -1007,16 +1036,35 @@ async function boot() {
         at: z.number().int().parse(at),
         replaces: replaces === undefined ? undefined : id(replaces),
       });
-      return storage.schedules().find((p) => p.id === task.scheduleId)!;
+      return storage.schedule(task.scheduleId!)!;
     });
     handle('cancel-schedule', (value) => {
-      const plan = storage.schedules().find((p) => p.id === id(value));
+      const plan = storage.schedule(id(value));
       if (!plan) throw new Error('计划不存在');
+      if (plan.state === 'cancelled') return;
       if (plan.state === 'executing') throw new Error('请在关联部署任务中请求安全取消');
-      if (plan.state === 'preparing') controller.cancel(plan.preparationId);
-      plan.state = 'cancelled';
-      plan.reason = '用户已取消计划';
-      storage.saveSchedule(plan);
+      if (!pendingSchedule(plan)) throw new Error('计划已结束，无法取消');
+      if (plan.replacementId) throw new Error('替换计划正在准备，请先处理新计划');
+      const preparing = plan.state === 'preparing';
+      storage.finishSchedule({ ...plan, state: 'cancelled', reason: '用户已取消计划', finishedAt: Date.now() });
+      if (preparing) controller.cancel(plan.preparationId);
+      publishSchedules();
+    });
+    handle('pause-schedule', (value) => {
+      const plan = storage.schedule(id(value));
+      if (!plan || !['ready', 'waiting'].includes(plan.state) || scheduler?.isDispatching())
+        throw new Error('计划已变化，当前无法暂停');
+      storage.saveSchedule({ ...plan, state: 'paused', reason: '已手动暂停，请核对时间后恢复' });
+      publishSchedules();
+    });
+    handle('check-schedule-readiness', (value) => checkScheduleReadiness(storage, id(value)));
+    const scheduleRetentionDays = z.union([z.literal(0), z.literal(30), z.literal(90), z.literal(180)]);
+    handle('schedule-retention', () => storage.scheduleRetentionDays());
+    handle('preview-schedule-cleanup', (days) => storage.scheduleCleanupPreview(scheduleRetentionDays.parse(days)));
+    handle('apply-schedule-cleanup', (raw, confirmed) => {
+      if (confirmed !== true || Object.values(guard.state()).some(Boolean)) throw new Error('请确认清理范围并等待当前任务完成');
+      const preview = z.object({ days: scheduleRetentionDays, planIds: z.array(z.string()).max(100000), taskCount: z.number().int() }).parse(raw);
+      storage.applyScheduleCleanup(preview);
       publishSchedules();
     });
     handle('reschedule', async (value, at, rawApproval) => {
@@ -1484,8 +1532,12 @@ async function boot() {
       const string = text(secret, 8192);
       if (string) await storage.saveCredential(server.id, string);
       else storage.deleteCredential(server.id);
+      publishSchedules();
     });
-    handle('delete-credential', (value) => { storage.deleteCredential(id(value)); });
+    handle('delete-credential', (value) => {
+      storage.deleteCredential(id(value));
+      publishSchedules();
+    });
     handle('saved-credential-ids', () => storage.credentialIds());
     handle('clear-saved-credentials', (value) => {
       if (controller.active()) throw new Error('请等待当前部署任务结束后再清除凭据。');
@@ -2087,7 +2139,7 @@ async function boot() {
         void dialog.showMessageBox(win!, { message: blocked, buttons: ['返回'] });
         return;
       }
-      if (!controller.active() && !releaseBusy() && !confirmedScheduleExit && storage.schedules().some(pendingSchedule)) {
+      if (!controller.active() && !releaseBusy() && !confirmedScheduleExit && storage.activeSchedules(true).length) {
         event.preventDefault();
         void confirmScheduleExit().then((confirmed) => { if (confirmed) app.quit(); });
         return;

@@ -267,6 +267,7 @@ export function SettingsWorkspace({
               />
               <Switch
                 label="通知提示音"
+                disabled={saving || (preferences.notifications ?? db.settings.notifications) === false}
                 checked={preferences.notificationSound ?? db.settings.notificationSound !== false}
                 onChange={(notificationSound) => desktop ? void changePreferences({ notificationSound }) :
                   setDb((old) => ({
@@ -275,6 +276,14 @@ export function SettingsWorkspace({
                   }))
                 }
               />
+              <Field label="发布前桌面提醒">
+                <select value={preferences.scheduleReminderMinutes ?? 0}
+                  disabled={saving || (preferences.notifications ?? db.settings.notifications) === false}
+                  onChange={(event) => void changePreferences({ scheduleReminderMinutes: Number(event.target.value) as 0 | 1 | 5 | 10 })}>
+                  <option value={0}>不提醒</option><option value={1}>提前 1 分钟</option>
+                  <option value={5}>提前 5 分钟</option><option value={10}>提前 10 分钟</option>
+                </select>
+              </Field>
             </SettingsGroup>
           )}
           {showDemo && (

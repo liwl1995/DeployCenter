@@ -191,6 +191,14 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
   const buildEnvironmentChecks = useBuildEnvironmentChecks(desktop, db, page === 'tools' || buildEnvironmentOpened);
   const historyViews = useRef(new Map<string, HistoryViewState>());
   const scheduleView = useRef<ScheduleViewState>(undefined);
+  const [scheduleViewVersion, refreshScheduleView] = useState(0);
+  const showSchedule = useCallback((planId: string, filter: ScheduleViewState['filter']) => {
+    guardWorkspaceExit.current(() => {
+      scheduleView.current = { filter, expanded: scheduleView.current?.expanded ?? new Set(), openedPlan: planId };
+      refreshScheduleView((version) => version + 1);
+      navigate('schedules');
+    });
+  }, [navigate]);
   const rememberScheduleView = useCallback((view: ScheduleViewState) => {
     scheduleView.current = view;
   }, []);
@@ -533,7 +541,10 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
         sawReleaseEvent = true;
         setReleaseRun(event.run);
       }
-      if (event.kind === 'open-schedules') setPage('schedules');
+      if (event.kind === 'open-schedules') {
+        if (event.planId) showSchedule(event.planId, 'all');
+        else setPage('schedules');
+      }
       if (event.kind === 'desktop-preferences') setDesktopPreferences(event.preferences);
       if (event.kind === 'open-settings') {
         setSettingsSection('general');
@@ -1805,6 +1816,8 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
           )}
           {page === 'schedules' && desktop && (
             <ReleaseSchedules
+              key={scheduleViewVersion}
+              api={desktop}
               plans={schedules}
               services={db.services}
               busy={busy || taskRunning}
@@ -1819,6 +1832,8 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
                 })
               }
               onCancel={(id) => void nativeAction(() => desktop!.cancelSchedule(id))}
+              onPause={(id) => void nativeAction(() => desktop!.pauseSchedule(id))}
+              onCopy={(value) => void copy(value)}
               onChange={(plan) =>
                 setDialog({
                   kind: 'confirm',
@@ -2246,9 +2261,10 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
         <Confirm
           task={dialog.task}
           schedule={dialog.schedule
-            ? dialog.reschedule ? 'reschedule' : dialog.plan ? 'reprepare' : 'create'
+            ? dialog.reschedule ? dialog.plan?.state === 'paused' ? 'resume' : 'reschedule' : dialog.plan ? 'reprepare' : 'create'
             : undefined}
           scheduledAt={dialog.plan?.scheduledAt}
+          plans={schedules} planId={dialog.plan?.id}
           onCopy={(value) => void copy(value)}
           returnFocus={dialog.returnFocus}
           onClose={() => {
@@ -2259,25 +2275,22 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
           onStart={async (t, values, approval, scheduledAt) => {
             if (desktop && dialog.schedule) {
               if (!scheduledAt) throw new Error('请选择发布时间');
-              if (dialog.reschedule)
-                await desktop.reschedule(dialog.plan!.id, scheduledAt, approval);
-              else
-                await desktop.createSchedule(
-                  dialog.token!,
-                  values,
-                  approval,
-                  scheduledAt,
-                  dialog.plan?.id,
-                );
+              let planId: string;
+              if (dialog.reschedule) {
+                planId = dialog.plan!.id;
+                await desktop.reschedule(planId, scheduledAt, approval);
+              } else {
+                const plan = await desktop.createSchedule(dialog.token!, values, approval, scheduledAt, dialog.plan?.id);
+                planId = plan.id;
+              }
               if (!dialog.plan) {
                 setFailureOverride(null);
                 setOverrides({});
                 setObservationOverrides({});
-                if (scheduleView.current)
-                  scheduleView.current = { ...scheduleView.current, filter: 'pending', openedPlan: undefined };
               }
               setDialog(null);
-              setPage('schedules');
+              showSchedule(planId, 'pending');
+              notify('success', dialog.reschedule ? '发布时间已确认' : '发布计划已保存');
               void refreshSchedules().catch(() => {
                 notify('warning', '计划已保存', '发布计划列表刷新失败。');
               });

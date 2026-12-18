@@ -11,6 +11,7 @@ export const preferencesSchema = z.object({
   theme: z.enum(['system', 'light', 'dark']).optional(),
   notifications: z.boolean().optional(),
   notificationSound: z.boolean().optional(),
+  scheduleReminderMinutes: z.union([z.literal(0), z.literal(1), z.literal(5), z.literal(10)]).optional(),
   lowSpaceAlert: z.boolean().optional(),
   lowSpaceGB: z.number().int().min(1).max(1024).optional(),
   rememberWindow: z.boolean(),

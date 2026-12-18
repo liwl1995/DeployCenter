@@ -36,7 +36,8 @@ it('空计划显示入口与桌面运行条件', () => {
     />,
   );
   expect(screen.getByText('暂无发布计划')).toBeTruthy();
-  expect(screen.getByText(/定时发布需保持开机/)).toBeTruthy();
+  expect(screen.getByRole('button', { name: '发布计划说明' })).toBeTruthy();
+  expect(screen.queryByText(/定时发布需保持开机/)).toBeNull();
 });
 it('发布计划跟随当前服务图标，服务删除后使用计划快照', () => {
   const value = plan();

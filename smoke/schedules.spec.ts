@@ -125,7 +125,8 @@ test.afterEach(async () => {
     await page
       .evaluate(async () => {
         for (const plan of await window.deployCenter!.listSchedules())
-          if (plan.state !== 'executing') await window.deployCenter!.cancelSchedule(plan.id);
+          if (['preparing', 'ready', 'waiting', 'confirmation', 'paused'].includes(plan.state) && !plan.replacementId)
+            await window.deployCenter!.cancelSchedule(plan.id).catch(() => {});
       })
       .catch(() => {});
     await app.close();
@@ -169,15 +170,32 @@ test('定时发布入口、确认时间、计划改期取消与日志返回', as
   await page.getByRole('button', { name: '返回检查', exact: true }).click();
   await page.getByRole('navigation').getByRole('button', { name: '发布计划', exact: true }).click();
   await expect(page.getByText('就绪', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: '调整时间' }).click();
+  const search = page.getByRole('textbox', { name: '搜索发布计划' });
+  await search.fill('不存在的测试发布计划');
+  await expect(page.getByText('没有匹配的发布计划')).toBeVisible();
+  await search.clear();
+  const menu = page.getByRole('button', { name: /发布计划操作/ });
+  await menu.click();
+  await page.getByRole('menuitem', { name: '检查发布就绪' }).click();
+  await expect(page.getByText(/本机检查通过/)).toBeVisible();
+  await menu.click();
+  await page.getByRole('menuitem', { name: '暂停计划' }).click();
+  await expect(page.getByText('已暂停', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: '恢复', exact: true }).click();
+  const recovery = page.getByRole('dialog', { name: '恢复发布计划' });
+  await recovery.getByLabel('发布时间', { exact: true }).fill('');
+  await recovery.getByRole('button', { name: '确认恢复' }).click();
+  await expect(recovery.getByLabel('发布时间')).toHaveAccessibleDescription('请选择发布时间');
+  await recovery.getByRole('button', { name: '取消', exact: true }).click();
+  await page.getByRole('button', { name: '恢复', exact: true }).click();
   const date = new Date(Date.now() + 7200000);
   const local = new Date(date.getTime() - date.getTimezoneOffset() * 60000)
     .toISOString()
     .slice(0, 16);
   await page.getByLabel('发布时间', { exact: true }).fill(local);
-  await page.getByRole('button', { name: '确认改期', exact: true }).click();
+  await page.getByRole('button', { name: '确认恢复', exact: true }).click();
   await page.getByText('产物与计划详情', { exact: true }).click();
-  await expect(page.getByText('已重新确认发布时间', { exact: false })).toBeVisible();
+  await expect(page.locator('.toast')).toContainText('发布时间已确认');
   expect((await page.evaluate(() => window.deployCenter!.listSchedules()))[0].scheduledAt).toBe(
     new Date(local).getTime(),
   );
@@ -429,6 +447,9 @@ test('创建计划通过真实 IPC 和 utilityProcess 准备，认证失败不�
     (id) => window.deployCenter!.readTask(id),
     created.preparationId,
   );
+  await expect(page.evaluate((id) => window.deployCenter!.cancelSchedule(id), created.id))
+    .rejects.toThrow('计划已结束，无法取消');
+  expect((await page.evaluate(() => window.deployCenter!.listSchedules())).find((plan) => plan.id === created.id)?.state).toBe('failed');
   expect(task.preparation).toBe(true);
   expect(task.targets.every((r) => !r.remote)).toBe(true);
   expect((await page.evaluate(() => window.deployCenter!.load())).database.history).toEqual([]);

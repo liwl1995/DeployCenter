@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { Database, Task } from '../src/model';
-import { pendingSchedule, scheduleWindow } from '../src/schedules';
+import { scheduleResult, scheduleTimeError, scheduleWindow, type ReleaseSchedule } from '../src/schedules';
 import type { Storage } from './storage';
 import type { Controller } from './controller';
 import type { Pin } from './contracts';
@@ -42,8 +42,8 @@ export function schedulePins(task: Task, pins: Record<string, Pin>) {
   );
 }
 export function validScheduleTime(value: number, now = Date.now()) {
-  if (!Number.isSafeInteger(value) || value <= now || value > now + 366 * 86400000)
-    throw new Error('请选择未来一年内的发布时间');
+  const error = scheduleTimeError(value, now);
+  if (error) throw new Error(error);
 }
 /** 调度只认领一次发布任务；等待期间不占用执行器或远端锁。 */
 export class ReleaseScheduler {
@@ -53,7 +53,8 @@ export class ReleaseScheduler {
   isDispatching() {
     return this.dispatching;
   }
-  private timer?: ReturnType<typeof setInterval>;
+  private timer?: ReturnType<typeof setTimeout>;
+  private restartTimer?: () => void;
   private resumeTime?: number;
   private last = 0;
   private monotonic = 0;
@@ -64,23 +65,34 @@ export class ReleaseScheduler {
     private changed: () => void,
     private now: () => number = Date.now,
     private elapsed: () => number = () => performance.now(),
+    private observe?: (plans: ReleaseSchedule[], now: number) => void,
   ) {}
   start() {
     this.restore();
     this.last = this.now();
     this.monotonic = this.elapsed();
-    this.timer = setInterval(() => {
-      void this.tick().catch(() => {
-        /* 保留持久记录，下轮重新核实。 */
-      });
-    }, 1000);
+    const poll = () => {
+      if (this.suspended) return;
+      if (this.timer) clearTimeout(this.timer);
+      const active = this.storage.isOpen() ? this.storage.activeSchedules(true) : [];
+      const closest = active[0]?.scheduledAt;
+      const delay = closest === undefined ? 5000 : Math.max(1000, Math.min(5000, closest - this.now()));
+      this.timer = setTimeout(() => {
+        void this.tick().catch(() => {
+          /* 保留持久记录，下轮重新核实。 */
+        }).finally(poll);
+      }, delay);
+    };
+    this.restartTimer = poll;
+    poll();
   }
   close() {
     this.suspended = true;
-    if (this.timer) clearInterval(this.timer);
+    if (this.timer) clearTimeout(this.timer);
   }
   suspend() {
     this.suspended = true;
+    if (this.timer) clearTimeout(this.timer);
   }
   resume() {
     this.suspended = false;
@@ -91,34 +103,38 @@ export class ReleaseScheduler {
     }
     this.last = this.now();
     this.monotonic = this.elapsed();
+    if (this.restartTimer) {
+      if (this.timer) clearTimeout(this.timer);
+      this.restartTimer();
+    }
   }
   private missDue(reason: string, before = this.now()) {
-    for (const plan of this.storage.schedules()) {
-      if (pendingSchedule(plan) && plan.scheduledAt <= before) {
-        if (plan.state === 'preparing') this.controller.cancel(plan.preparationId);
-        plan.state = 'missed';
-        plan.reason = reason;
-        this.storage.saveSchedule(plan);
-      }
+    for (const plan of this.storage.activeSchedules()) {
+      if (['preparing', 'ready', 'waiting', 'confirmation'].includes(plan.state) && plan.scheduledAt <= before)
+        this.markMissed(plan, reason);
     }
     this.changed();
   }
+  private markMissed(plan: ReleaseSchedule, reason: string) {
+    this.storage.finishSchedule({ ...plan, state: 'missed', reason, finishedAt: this.now() });
+    if (plan.state === 'preparing') this.controller.cancel(plan.preparationId);
+  }
   restore() {
-    for (const plan of this.storage.schedules()) {
+    for (const plan of this.storage.activeSchedules()) {
       if (plan.state === 'executing') {
-        const task = plan.taskId && this.storage.task(plan.taskId);
-        plan.state = task && ['success', 'partial'].includes(task.status) ? 'completed' : 'failed';
-        plan.reason = '应用曾中断，请查看关联任务并核实远端状态；不会自动重发';
-      } else if (pendingSchedule(plan)) {
-        if (plan.scheduledAt <= this.now()) {
-          plan.state = 'missed';
-          plan.reason = '应用未运行期间错过发布时间，请重新安排';
-        } else if (plan.state === 'preparing') {
-          plan.state = 'confirmation';
-          plan.reason = '准备曾中断，请重新准备并确认';
-        }
-      }
-      this.storage.saveSchedule(plan);
+        const task = plan.taskId ? this.storage.task(plan.taskId) : undefined;
+        Object.assign(plan, scheduleResult(task));
+      } else if (plan.state === 'paused') {
+        continue;
+      } else if (plan.scheduledAt <= this.now()) {
+        plan.state = 'missed';
+        plan.reason = '应用未运行期间错过发布时间，请重新安排';
+        plan.finishedAt = this.now();
+      } else if (plan.state === 'preparing') {
+        plan.state = 'confirmation';
+        plan.reason = '准备曾中断，请重新准备并确认';
+      } else continue;
+      this.storage.finishSchedule(plan);
     }
     this.changed();
   }
@@ -134,36 +150,33 @@ export class ReleaseScheduler {
         monotonic = this.elapsed();
       // 时间向后跳或向前跳超过一分钟时要求人工核实，避免突然补发。
       if (this.last && Math.abs(now - this.last - (monotonic - this.monotonic)) > 60000) {
-        for (const plan of this.storage.schedules())
-          if (pendingSchedule(plan)) {
+        for (const plan of this.storage.activeSchedules(true))
+          if (['preparing', 'ready', 'waiting'].includes(plan.state)) {
             plan.state = 'confirmation';
             plan.reason = '系统时间已变化，请重新确认发布时间';
-            this.storage.saveSchedule(plan);
+            this.storage.finishSchedule(plan);
           }
         this.changed();
       }
       this.last = now;
       this.monotonic = monotonic;
-      for (const plan of this.storage
-        .schedules()
-        .sort(
-          (a, b) =>
-            a.scheduledAt - b.scheduledAt || a.createdAt - b.createdAt || a.id.localeCompare(b.id),
-        )) {
+      const candidates = this.storage.activeSchedules(true);
+      try { this.observe?.(candidates, now); }
+      catch { /* 维护或通知故障不影响发布派发。 */ }
+      if (!candidates.length) return;
+      const database = this.storage.database();
+      for (const plan of candidates) {
         if (!['preparing', 'ready', 'waiting'].includes(plan.state)) continue;
         if (now > plan.scheduledAt + scheduleWindow) {
-          if (plan.state === 'preparing') this.controller.cancel(plan.preparationId);
-          plan.state = 'missed';
-          plan.reason = '超过最晚启动时间，未自动补发';
-          this.storage.saveSchedule(plan);
+          this.markMissed(plan, '超过最晚启动时间，未自动补发');
           this.changed();
           continue;
         }
-        if (scheduleConfiguration(this.storage.database(), plan.task) !== plan.configuration) {
+        if (scheduleConfiguration(database, plan.task) !== plan.configuration) {
           if (plan.state === 'preparing') this.controller.cancel(plan.preparationId);
           plan.state = 'confirmation';
           plan.reason = '关键配置已变化，请重新准备并确认';
-          this.storage.saveSchedule(plan);
+          this.storage.finishSchedule(plan);
           this.changed();
           continue;
         }
@@ -187,12 +200,12 @@ export class ReleaseScheduler {
         }
         try {
           this.dispatching = true;
-          await this.controller.startScheduled(plan);
+          await this.controller.startScheduled(plan, () => !this.suspended && this.resumeTime === undefined && !this.blocked());
         } catch {
-          const current = this.storage.schedules().find((p) => p.id === plan.id);
+          const current = this.storage.schedule(plan.id);
           if (current && ['ready', 'waiting'].includes(current.state)) {
-            current.state = 'failed';
-            current.reason = '无法启动计划，请检查已保存凭据及本地产物后重新准备';
+            current.state = 'confirmation';
+            current.reason = '无法启动计划，请检查已保存凭据及本地产物后重新确认';
             this.storage.saveSchedule(current);
           }
         } finally {

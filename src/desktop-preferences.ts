@@ -12,6 +12,7 @@ export type DesktopPreferences = {
   theme?: 'system' | 'light' | 'dark';
   notifications?: boolean;
   notificationSound?: boolean;
+  scheduleReminderMinutes?: 0 | 1 | 5 | 10;
   lowSpaceAlert?: boolean;
   lowSpaceGB?: number;
   rememberWindow: boolean;

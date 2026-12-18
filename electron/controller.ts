@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import { scheduleConfiguration, schedulePins, validScheduleTime } from './scheduler';
 import type { ReleaseSchedule } from '../src/schedules';
-import { scheduleWindow } from '../src/schedules';
+import { scheduleResult, scheduleWindow } from '../src/schedules';
 import { workbenchPath, workbenchScope } from './workbench';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { mkdir, stat } from 'node:fs/promises';
@@ -355,6 +355,7 @@ export class Controller {
         pending.jdks,
         path.join(this.storage.dataDir, 'tmp'),
       );
+    let original: ReleaseSchedule | undefined;
     if (schedule) {
       if (task.dryRun || task.operation !== 'deploy') throw new Error('只能为正式部署创建定时计划');
       for (const r of task.targets) {
@@ -362,9 +363,11 @@ export class Controller {
           throw new Error('定时发布请先将服务器认证改为 Windows 加密保存，再重新确认');
       }
       if (schedule.replaces) {
-        const previous = this.storage.schedules().find((p) => p.id === schedule.replaces);
-        if (!previous || ['preparing', 'executing'].includes(previous.state))
-          throw new Error('原计划正在执行或不存在');
+        original = this.storage.schedule(schedule.replaces);
+        if (!original || original.replacementId && original.state !== 'superseded' ||
+            ['preparing', 'executing', 'interrupted'].includes(original.state))
+          throw new Error('原计划正在处理、待核实或不存在');
+        if (original.task.service.id !== task.service.id) throw new Error('替换计划必须与原计划属于同一服务');
       }
     }
     const credentials = await this.credentials(task, values);
@@ -375,12 +378,15 @@ export class Controller {
     if (this.active()) throw new Error('已有任务正在执行');
     this.assertOperations(task);
     checkConfiguration();
+    if (schedule) {
+      validScheduleTime(schedule.at);
+      if (original && JSON.stringify(this.storage.schedule(original.id)) !== JSON.stringify(original))
+        throw new Error('原计划状态已变化，请刷新后再准备');
+    }
     const started = startTask(task);
     started.releaseId = releaseId;
     // 启动校验结束后才提交清单派发记录，记录保存失败时不能进入工作进程。
     beforeLaunch?.(started);
-    this.activeCredentials = credentials;
-    this.prepared.delete(token);
     if (schedule) {
       started.preparation = true;
       for (const run of started.targets)
@@ -400,20 +406,18 @@ export class Controller {
         state: 'preparing',
         reason: '正在检查连接并准备固定产物',
         preparationId: started.id,
+        replacesId: original?.id,
         task: structuredClone(started),
         approval,
         configuration: pending.configuration,
         pins: '',
       };
-      this.storage.claimSchedule(plan, started);
-      if (schedule.replaces) {
-        const previous = this.storage.schedules().find((p) => p.id === schedule.replaces)!;
-        previous.state = 'cancelled';
-        previous.reason = '已由新确认的计划替代';
-        this.storage.saveSchedule(previous);
-      }
+      validScheduleTime(plan.scheduledAt);
+      this.storage.claimSchedule(plan, started, original);
       this.emit({ kind: 'schedules', schedules: this.storage.schedules() });
     }
+    this.activeCredentials = credentials;
+    this.prepared.delete(token);
     this.launch({
       kind: schedule ? 'schedule-prepare' : 'deploy',
       task: started,
@@ -427,7 +431,7 @@ export class Controller {
     return started;
   }
   /** 计划只引用准备好的快照，到点不再解析构建环境或读取原始 JAR。 */
-  async startScheduled(plan: ReleaseSchedule) {
+  async startScheduled(plan: ReleaseSchedule, canDispatch = () => true) {
     this.assertRelease();
     if (this.active()) throw new Error('已有任务正在执行');
     if (this.storage.recovery || this.storage.hasUnreadableTasks())
@@ -466,9 +470,9 @@ export class Controller {
       schedulePins(plan.task, this.storage.pins()) !== plan.pins
     )
       throw new Error('计划配置或主机信任已变化');
-    const current = this.storage.schedules().find((p) => p.id === plan.id);
-    if (!current || !['ready', 'waiting'].includes(current.state)) return;
-    if (Date.now() > current.scheduledAt + scheduleWindow) return;
+    const current = this.storage.schedule(plan.id);
+    if (!current || !['ready', 'waiting'].includes(current.state) || JSON.stringify(current) !== JSON.stringify(plan)) return;
+    if (!canDispatch() || Date.now() < current.scheduledAt || Date.now() > current.scheduledAt + scheduleWindow) return;
     this.activeCredentials = credentials;
     plan.taskId = task.id;
     plan.state = 'executing';
@@ -488,14 +492,20 @@ export class Controller {
   }
   private finishSchedule(task: Task) {
     if (!task.scheduleId) return;
-    const plan = this.storage.schedules().find((p) => p.id === task.scheduleId);
+    const plan = this.storage.schedule(task.scheduleId);
     if (!plan || ['cancelled', 'missed', 'confirmation'].includes(plan.state)) return;
     if (task.id === plan.preparationId) {
-      if (task.status === 'success') {
+      const source = plan.replacesId && this.storage.schedule(plan.replacesId);
+      if (task.status === 'success' && source && source.state === 'paused' && source.replacementId === plan.id &&
+          !this.storage.artifacts.availability(task.id).available) {
+        plan.state = 'failed';
+        plan.reason = '替换计划的固定产物不可用，原计划保持暂停';
+      } else if (task.status === 'success') {
         plan.task = structuredClone(task);
         plan.pins = schedulePins(task, this.storage.pins());
-        plan.state = 'ready';
-        plan.reason = '产物已固定，等待发布时间';
+        const expired = Date.now() > plan.scheduledAt + scheduleWindow;
+        plan.state = expired ? 'missed' : 'ready';
+        plan.reason = expired ? '准备结束时已超过最晚启动时间' : '产物已固定，等待发布时间';
       } else {
         plan.state = task.status === 'cancelled' ? 'cancelled' : 'failed';
         plan.reason = '准备未完成，请查看准备日志并重新准备';
@@ -511,17 +521,12 @@ export class Controller {
       plan.state = 'confirmation';
       plan.reason = '线上版本、连接配置或主机身份已变化，请查看日志并重新准备确认';
     } else {
-      plan.state =
-        task.status === 'success' || task.status === 'partial'
-          ? 'completed'
-          : task.status === 'cancelled'
-            ? 'cancelled'
-            : 'failed';
-      plan.reason = task.preparation
-        ? '执行前检查失败，请查看任务日志；不会自动重试认证'
-        : '请查看关联部署任务结果';
+      Object.assign(plan, scheduleResult(task));
+      if (task.preparation && plan.state === 'failed')
+        plan.reason = '执行前检查失败，请查看任务日志';
     }
-    this.storage.saveSchedule(plan);
+    if (!['ready', 'waiting', 'confirmation'].includes(plan.state)) plan.finishedAt ??= Date.now();
+    this.storage.finishSchedule(plan);
     this.emit({ kind: 'schedules', schedules: this.storage.schedules() });
   }
   async recover(taskId: string, values: unknown) {
@@ -558,8 +563,8 @@ export class Controller {
       task.endedAt = Date.now();
       for (const r of task.targets)
         if (r.status === 'pending' || r.status === 'running') r.status = 'skipped';
-      this.finishSchedule(task);
       this.storage.complete(task);
+      this.finishSchedule(task);
       this.emit({ kind: 'task', task });
       return task;
     }
