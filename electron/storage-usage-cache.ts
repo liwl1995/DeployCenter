@@ -11,6 +11,18 @@ export class StorageUsageCache<T> {
     this.generation++;
   }
 
+  /** 扫描期间发生清理时，页面只接收最新一代结果。 */
+  async latest(refresh = false): Promise<T> {
+    const generation = this.generation;
+    try {
+      const value = await this.read(refresh);
+      if (generation === this.generation) return value;
+    } catch (error) {
+      if (generation === this.generation) throw error;
+    }
+    return this.latest();
+  }
+
   read(refresh = false): Promise<T> {
     if (!refresh && this.current !== undefined) return Promise.resolve(this.current);
     if (this.pending) {

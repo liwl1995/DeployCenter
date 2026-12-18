@@ -66,27 +66,18 @@ test('首次启动居中显示空工作台，添加和导入走原有接口，�
   await fs.writeFile(configPath, JSON.stringify(config));
   await app.evaluate(({ dialog }, file) => {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [file] });
-    const prompts: { message: string; detail: string }[] = [];
-    Object.assign(globalThis, { importPrompts: prompts });
-    dialog.showMessageBox = async (...args: unknown[]) => {
-      prompts.push(args.at(-1) as (typeof prompts)[number]);
-      return { response: prompts.length === 1 ? 0 : 1, checkboxChecked: false };
-    };
   }, configPath);
-  const importPrompts = () =>
-    app.evaluate(() => (globalThis as unknown as {
-      importPrompts: { message: string; detail: string }[];
-    }).importPrompts);
+  const preview = page.getByRole('dialog', { name: '导入配置' });
   await empty.getByRole('button', { name: '导入配置' }).click();
-  await expect.poll(async () => (await importPrompts()).length).toBe(1);
+  await expect(preview).toContainText('将导入 1 个服务、0 台服务器和 0 个部署目标');
+  await expect(preview).toContainText('文件：待导入配置.json');
+  await expect(preview).toContainText('导入前会备份');
+  await expect(preview).not.toContainText('DO-NOT-PREVIEW');
+  await expect(preview).not.toContainText(dir);
+  await preview.getByRole('button', { name: '取消', exact: true }).click();
   expect((await page.evaluate(() => window.deployCenter!.load())).database.services).toHaveLength(0);
-  const [prompt] = await importPrompts();
-  expect(prompt.message).toBe('将导入 1 个服务、0 台服务器和 0 个部署目标');
-  expect(prompt.detail).toContain('文件：待导入配置.json');
-  expect(prompt.detail).toContain('导入前会备份');
-  expect(prompt.detail).not.toContain('DO-NOT-PREVIEW');
-  expect(prompt.detail).not.toContain(dir);
   await empty.getByRole('button', { name: '导入配置' }).click();
+  await preview.getByRole('button', { name: '确认导入' }).click();
   await expect(page.getByRole('heading', { name: '导入回归服务', exact: true })).toBeVisible();
   expect(
     await page.evaluate(() => ({

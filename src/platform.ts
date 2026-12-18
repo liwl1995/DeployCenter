@@ -95,6 +95,7 @@ export type Startup = {
   releaseRun?: ReleaseRun | null;
   unfinished: Task[];
   dataDir: string;
+  canLaunchAtLogin?: boolean;
   savedCredentials: string[];
   encryptionAvailable: boolean;
   pendingTrust?: TrustRequest;
@@ -248,8 +249,9 @@ export interface DesktopAPI {
   deleteCredential(serverId: string): Promise<void>;
   savedCredentialIds(): Promise<string[]>;
   clearSavedCredentials(serverIds: string[]): Promise<{ removed: number; remaining: string[] }>;
-  exportConfig(): Promise<boolean>;
-  importConfig(): Promise<Database | null>;
+  exportConfig(options?: import('./config-transfer').TransferOptions): Promise<boolean>;
+  previewImport(): Promise<import('./config-transfer').ImportPreview | null>;
+  importConfig(token: string, options: import('./config-transfer').TransferOptions): Promise<Database>;
   readLogs(
     taskId: string,
     targetId: string,
@@ -291,6 +293,7 @@ export interface DesktopAPI {
   listTasks(): Promise<TaskSummary[]>;
   readTask(id: string): Promise<Task>;
   openDataDir(): Promise<void>;
+  diskFree(): Promise<number>;
   dataUsage(options?: { refresh?: boolean; includeCleanup?: boolean }): Promise<DataUsage>;
   previewCleanup(
     kind: CleanupKind,

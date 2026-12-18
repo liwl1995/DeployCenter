@@ -6,6 +6,7 @@ import path from 'node:path';
 import { DataDirectory, migrationDestination } from '../electron/data-directory';
 import { MigrationReporter } from '../electron/migration-progress';
 import { Storage } from '../electron/storage';
+import Sqlite from 'better-sqlite3';
 import { seed } from '../src/model';
 import type { MigrationProgress } from '../src/features';
 const roots: string[] = [],
@@ -208,4 +209,26 @@ it('进度事件节流，阶段立即发出，滑动统计的速度和剩余时�
   expect(meter.value.bytesPerSecond).toBe(10000);
   meter.update({ state: 'pending' });
   expect(events.at(-1)?.remainingSeconds).toBe(0);
+});
+it('导入写入失败时配置和原凭据同时回滚，成功后仅作废已变更身份', async () => {
+  const { store, source } = await fixture();
+  const local = store.database();
+  for (const server of local.servers) server.credentialMode = 'windows';
+  store.saveConfig(local);
+  const [first, second] = local.servers;
+  await store.saveCredential(first.id, 'first');
+  await store.saveCredential(second.id, 'second');
+  const incoming = store.database();
+  incoming.servers[0].alias += '-new';
+  const writer = new Sqlite(path.join(source, 'deploy-center.sqlite'));
+  try {
+    writer.exec("CREATE TRIGGER deny_config BEFORE UPDATE ON config BEGIN SELECT RAISE(ABORT, 'blocked'); END");
+    expect(() => store.importDatabase(incoming, false)).toThrow('blocked');
+    expect(store.database().servers[0].alias).toBe(first.alias);
+    expect(await store.credential(first.id)).toBe('first');
+    writer.exec('DROP TRIGGER deny_config');
+    store.importDatabase(incoming, false);
+    expect(await store.credential(first.id)).toBeUndefined();
+    expect(await store.credential(second.id)).toBe('second');
+  } finally { writer.close(); }
 });

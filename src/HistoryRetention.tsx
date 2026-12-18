@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { ToastContext } from './Toast';
+import { settingsError } from './settings-validation';
+import { useContext, useCallback, useEffect, useRef, useState } from 'react';
 import { Button } from './design/ui/button';
 import { storageSize } from './DataSettings';
 import type { HistoryRetentionApplied, HistoryRetentionPolicy, HistoryRetentionPreview } from './features';
@@ -13,11 +15,12 @@ const ranges = [[0, '不按时间清理'], [30, '最近 30 天'], [90, '最近 9
 const rangeFor = (days: number) => ranges.some(([value]) => value === days) ? String(days) : 'custom';
 
 /** 编辑保留规则时只改草稿，避免自动保存把中间值当作清理指令。 */
-export function HistoryRetention({ api, db, disabled, onApplyLocal, onApplied }: {
+export function HistoryRetention({ api, db, disabled, onApplyLocal, onApplied, onDirty }: {
   api?: DesktopAPI;
   db: Database;
   disabled: boolean;
   onApplyLocal: (policy: HistoryRetentionPolicy) => void;
+  onDirty?: (dirty: boolean) => void;
   onApplied?: () => void;
 }) {
   const currentLimit = db.settings.historyLimit;
@@ -28,7 +31,6 @@ export function HistoryRetention({ api, db, disabled, onApplyLocal, onApplied }:
   const [plan, setPlan] = useState<HistoryRetentionPreview>();
   const [applied, setApplied] = useState<HistoryRetentionApplied>();
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
   const previewButton = useRef<HTMLButtonElement>(null);
   const effectiveDays = range === 'custom' ? days : range;
   const policy = { historyLimit: Number(limit), historyDays: Number(effectiveDays) };
@@ -36,6 +38,8 @@ export function HistoryRetention({ api, db, disabled, onApplyLocal, onApplied }:
     /^[0-9]+$/.test(limit) && policy.historyLimit >= 1 && policy.historyLimit <= 10000 &&
     /^[0-9]+$/.test(effectiveDays) && policy.historyDays <= 3650 && (range !== 'custom' || policy.historyDays >= 1);
   const changed = limit !== String(currentLimit) || effectiveDays !== String(currentDays);
+  const notify = useContext(ToastContext);
+  useEffect(() => { onDirty?.(changed); }, [changed, onDirty]);
   const localEstimate = useCallback((draft: HistoryRetentionPolicy) => {
     const cutoff = draft.historyDays ? Date.now() - draft.historyDays * 86400000 : -Infinity;
     return { records: db.history.length - pruneHistory({ ...db,
@@ -59,16 +63,14 @@ export function HistoryRetention({ api, db, disabled, onApplyLocal, onApplied }:
     setLimit(String(currentLimit));
     setDays(String(currentDays));
     setRange(rangeFor(currentDays));
-    setError('');
   };
   const run = async (action: () => Promise<void>, closePreview = false) => {
     setBusy(true);
-    setError('');
     try {
       await action();
     } catch (e) {
       setPlan(undefined);
-      setError(String(e instanceof Error ? e.message : e).replace(/^Error invoking remote method '[^']+': (?:Error: )?/, ''));
+      notify('error', '保留规则操作失败', settingsError(e));
     } finally {
       setBusy(false);
       if (closePreview) setPlan(undefined);
@@ -111,7 +113,6 @@ export function HistoryRetention({ api, db, disabled, onApplyLocal, onApplied }:
             </Button>
           </>}
         />
-        {error && <p className="warning" role="alert">{error}</p>}
       </form>
       {plan && (
         <Modal title="确认应用历史保留规则" onClose={() => setPlan(undefined)} closeDisabled={busy}
@@ -120,7 +121,11 @@ export function HistoryRetention({ api, db, disabled, onApplyLocal, onApplied }:
             <Button variant="neutral" onClick={() => setPlan(undefined)} disabled={busy}>返回</Button>
             <Button busy={busy} disabled={busy || disabled} onClick={() => void run(async () => {
               if (api) {
-                setApplied(await api.applyHistoryRetention(plan.token, true));
+                const result = await api.applyHistoryRetention(plan.token, true);
+                setApplied(result);
+                notify(result.failed ? 'warning' : 'success', '历史保留规则已应用',
+                  result.records || result.tasks ? '已移除 ' + result.records + ' 条记录，释放 ' + storageSize(result.logBytes) +
+                    (result.failed ? '，有 ' + result.failed + ' 个日志文件未删除' : '') : '无需清理');
                 onApplied?.();
               }
               else onApplyLocal(policy);

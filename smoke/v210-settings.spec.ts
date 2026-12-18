@@ -9,7 +9,7 @@ test.skip(process.platform !== 'win32', '托盘和显示缩放需在 Windows 验
 const settingsGroups = {
   通用: ['外观', '窗口与启动', '侧栏', '日志与通知'],
   部署与构建: ['部署默认行为', '构建兼容性'],
-  数据与备份: ['存储占用与清理', '数据位置', '保留规则', '配置备份'],
+  数据与备份: ['存储占用与清理', '磁盘提醒', '数据位置', '保留规则', '配置备份'],
   关于: ['版本与安装'],
 };
 
@@ -170,6 +170,18 @@ for (const scale of [1, 1.25, 1.5]) {
         .getByRole('radio', { name: '总占用不超过', exact: true })).toBeVisible();
       expect(await page.locator('main').evaluate((main) => main.scrollWidth - main.clientWidth)).toBeLessThanOrEqual(1);
       await page.getByRole('tab', { name: '通用', exact: true }).click();
+      await page.getByRole('tab', { name: '数据与备份', exact: true }).click();
+      const count = page.getByLabel('保留不同 JAR 的数量');
+      await count.fill('9');
+      await page.getByRole('tab', { name: '通用', exact: true }).click();
+      await page.getByRole('button', { name: '返回应用', exact: true }).click();
+      await page.getByRole('button', { name: '继续编辑' }).click();
+      await page.getByRole('tab', { name: '数据与备份', exact: true }).click();
+      await expect(count).toHaveValue('9');
+      await page.getByRole('button', { name: '返回应用', exact: true }).click();
+      await page.getByRole('button', { name: '放弃修改', exact: true }).click();
+      await page.getByRole('button', { name: '设置', exact: true }).click();
+      await page.getByRole('tab', { name: '通用', exact: true }).click();
       for (const name of optionalMenus) {
         await menuSwitch(name).press('Space');
         await expect(menuSwitch(name)).not.toBeChecked();
@@ -178,6 +190,7 @@ for (const scale of [1, 1.25, 1.5]) {
       await expect(page.getByRole('switch', { name: '任务日志默认跟随最新' })).not.toBeChecked();
       await page.getByRole('switch', { name: '关闭时最小化到托盘' }).click();
       await expect(page.getByRole('switch', { name: '关闭时最小化到托盘' })).toBeChecked();
+      await page.getByRole('switch', { name: '通知提示音' }).click();
       await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close());
       await expect.poll(() => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.isVisible())).toBe(false);
       await app.close();
@@ -188,6 +201,8 @@ for (const scale of [1, 1.25, 1.5]) {
       for (const name of ['部署目标', '服务器', '构建环境', '部署历史'])
         await expect(sidebarMenu(name)).toBeVisible();
       await page.getByRole('button', { name: '设置', exact: true }).click();
+      await expect(page.getByRole('switch', { name: '通知提示音' })).not.toBeChecked();
+      await expect(page.getByRole('switch', { name: '开机启动' })).toBeDisabled();
       await expect(option('界面缩放', '125%')).toHaveAttribute('aria-pressed', 'true');
       await expect(page.getByRole('switch', { name: '任务日志默认跟随最新' })).not.toBeChecked();
       await expect(page.getByRole('switch', { name: '关闭时最小化到托盘' })).toBeChecked();

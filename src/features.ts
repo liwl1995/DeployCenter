@@ -119,6 +119,7 @@ export type HistoryRetentionPreview = {
   logBytes: number;
 };
 export type HistoryRetentionApplied = Omit<HistoryRetentionPreview, 'token'> & {
+  failed?: number;
   appliedAt: number;
   policy: HistoryRetentionPolicy;
 };
@@ -166,6 +167,9 @@ export type DataUsage = {
   legacy: { pending: boolean; bytes: number; successBytes: number; warnings: string[] };
 };
 export type CleanupResult = {
+  skipped?: number;
+  failed?: number;
+  protected?: number;
   bytes: number;
   files: number;
   directories?: number;

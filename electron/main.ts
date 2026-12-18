@@ -68,6 +68,8 @@ import { taskNotice, taskProgress, taskWindowTitle } from '../src/presentation';
 import { HistorySearch } from './history-services';
 import { deploymentReport } from '../src/report';
 import { createTransport, systemSsh, mustExec } from './ssh';
+import { validCapacity } from '../src/settings-validation';
+import { transferData, exportData } from '../src/config-transfer';
 import { shellQuote, safeConfigJson, validDatabase, type Service } from '../src/model';
 import { isMavenExecutable, mavenInstallationName, mavenInstallations, mavenPathKey } from '../src/maven';
 import type { DesktopEvent } from '../src/platform';
@@ -261,6 +263,7 @@ void startup().catch(async (error) => {
   });
   app.quit();
 });
+let localPreferences: DesktopPreferenceStore | undefined;
 let win: BrowserWindow | undefined, storage: Storage, controller: Controller;
 let confirmedScheduleExit = false;
 let scheduler: ReleaseScheduler | undefined;
@@ -326,14 +329,14 @@ const finishedTask = (task: import('../src/model').Task, credentials: Record<str
   if (notified.has(key)) return;
   notified.add(key);
   win.flashFrame(true);
-  if (storage.database().settings.notifications === false || !Notification.isSupported()) return;
+  if ((localPreferences?.preferences.notifications ?? storage.database().settings.notifications) === false || !Notification.isSupported()) return;
   const redactor = new MemoryCredentials(credentials);
   const body = taskNotice(task, (text) => redactor.redact(text));
   redactor.clear();
   const notification = new Notification({
     title: 'YOTOO 部署中心',
     body,
-    silent: storage.database().settings.notificationSound === false,
+    silent: (localPreferences?.preferences.notificationSound ?? storage.database().settings.notificationSound) === false,
     icon: path.join(__dirname, '..', 'assets', 'icon.ico'),
   });
   notification.on('click', () => {
@@ -438,14 +441,18 @@ async function boot() {
       : Promise.resolve();
     await storage.maintainStartup();
     await fsp.mkdir(path.join(dataDir, 'tmp'), { recursive: true });
+    let storageUsage: StorageUsageCache<import('../src/features').DataUsage>;
     const imageJobs = new ImageJobs(dataDir, {
-      job: (job) => emit({ kind: 'image-job', job }),
+      job: (job) => {
+        if (job.status !== 'running') storageUsage?.invalidate();
+        emit({ kind: 'image-job', job });
+      },
       log: (id, chunks) => emit({ kind: 'image-log', id, chunks }),
     });
     const storageCleanup = new StorageCleanup(dataDir, imageJobs, () =>
       migrating || pendingRestart || !!updater?.isInstalling() || imageJobs.busy() || storage.artifacts.isBusy(),
     );
-    const storageUsage = new StorageUsageCache(async () => ({
+    storageUsage = new StorageUsageCache<import('../src/features').DataUsage>(async () => ({
       ...await storage.artifacts.usage(),
       measuredAt: Date.now(),
     }));
@@ -481,6 +488,8 @@ async function boot() {
             task.dryRun ? undefined : task.targets.map((run) => operations?.reason(workbenchScope(run.target, run.server))).find(Boolean),
         onFinished: (task, credentials) => {
           try {
+            storageUsage.invalidate();
+            legacyUsage.invalidate();
             finishedTask(task, credentials);
           } finally {
             observeAfter?.(task, credentials);
@@ -603,7 +612,7 @@ async function boot() {
           previous !== plan.state &&
           ['failed', 'missed', 'confirmation', 'ready'].includes(plan.state) &&
           process.env.DEPLOY_CENTER_TESTING !== '1' &&
-          storage.database().settings.notifications !== false &&
+          (localPreferences?.preferences.notifications ?? storage.database().settings.notifications) !== false &&
           Notification.isSupported()
         ) {
           const notification = new Notification({
@@ -612,7 +621,7 @@ async function boot() {
               plan.state === 'ready'
                 ? '定时发布产物已准备完成'
                 : '定时发布需要处理，请查看发布计划',
-            silent: storage.database().settings.notificationSound === false,
+            silent: (localPreferences?.preferences.notificationSound ?? storage.database().settings.notificationSound) === false,
           });
           notification.on('click', () => {
             activate();
@@ -680,6 +689,7 @@ async function boot() {
     const testing = process.env.DEPLOY_CENTER_TESTING === '1' || smoke;
     const login = { path: executable, args: ['--login-start'] };
     const preferences = new DesktopPreferenceStore(dataDir);
+    localPreferences = preferences;
     let tutorialInstallId: string | undefined;
     if (!smoke && (installed || testing)) {
       try {
@@ -695,7 +705,7 @@ async function boot() {
     const bounds = savedWindow && fitWindow(savedWindow, screen.getDisplayMatching(savedWindow).workArea);
     const defaultWindowSize = { width: 1000, height: 650 };
     const startInTray = !testing && process.argv.includes('--login-start') && preferences.preferences.closeToTray;
-    nativeTheme.themeSource = storage.database().settings.theme;
+    nativeTheme.themeSource = preferences.preferences.theme ?? storage.database().settings.theme;
     win = new BrowserWindow({
       ...defaultWindowSize,
       ...bounds,
@@ -887,7 +897,11 @@ async function boot() {
       if (windowsChrome && !smoke) window.setOpacity(1);
       if (showOnStartup) await new Promise<void>((resolve) => setTimeout(resolve, 1000));
     });
-    handle('save-desktop-preferences', savePreferences);
+    handle('save-desktop-preferences', (value) => {
+      const result = savePreferences(value);
+      if (result.theme) nativeTheme.themeSource = result.theme;
+      return result;
+    });
     updater = createDesktopUpdater({
       dataDir, nativeHelper, runtimeDirectory: runtimePaths.runtime, executable, installerTemp, emit,
       confirmExit: confirmScheduleExit, resetScheduleExit: () => { confirmedScheduleExit = false; },
@@ -902,7 +916,13 @@ async function boot() {
     });
     await registerUpdateHandlers(handle, updater, dataDir);
     handle('load', async () => ({
-      database: storage.database(),
+      database: (() => {
+        const db = storage.database();
+        // 旧版界面读取数据库内的外观和通知字段，实际优先采用本机偏好。
+        for (const key of ['theme', 'notifications', 'notificationSound'] as const)
+          if (preferences.preferences[key] !== undefined) Object.assign(db.settings, { [key]: preferences.preferences[key] });
+        return db;
+      })(),
       version: app.getVersion(),
       development: !app.isPackaged,
       tutorialInstallId: showOnStartup || win?.isVisible() ? pendingTutorial() : undefined,
@@ -911,6 +931,7 @@ async function boot() {
       unfinished: storage.unfinished(),
       deploymentActive: controller.active(),
       dataDir,
+      canLaunchAtLogin: installed && !testing,
       savedCredentials: storage.credentialIds(),
       encryptionAvailable: await safeStorage.isAsyncEncryptionAvailable(),
       pendingTrust: controller.trust.current(),
@@ -931,7 +952,7 @@ async function boot() {
       onlineLogs.reconcile(config);
       dockerManagement.reconcileLogConnection(config.servers);
       readPool.reconcile(config.servers);
-      nativeTheme.themeSource = config.settings.theme;
+      nativeTheme.themeSource = preferences.preferences.theme ?? config.settings.theme;
       return saved;
     });
     handle('confirm-recovery', () => storage.confirmRecovery());
@@ -1562,7 +1583,11 @@ async function boot() {
         redactor.clear();
       }
     });
-    handle('export-config', async () => {
+    const transferOptions = z.object({ services: z.array(z.string()), environment: z.boolean(),
+      standalone: z.boolean(), history: z.boolean() });
+    let preview: { token: string; source: import('../src/model').Database; baseline: string } | undefined;
+    handle('export-config', async (options) => {
+      const database = exportData(storage.database(), transferOptions.optional().parse(options));
       const result = await dialog.showSaveDialog(win!, {
         defaultPath: 'deploy-center-config.json',
         filters: [{ name: '配置 JSON', extensions: ['json'] }],
@@ -1575,7 +1600,7 @@ async function boot() {
           dataStorageNote:
             '配置导出不包含数据目录位置指针、完整产物、日志和凭据。更换数据目录请使用设置中的完整迁移；本文件不能替代数据目录备份。',
           created: new Date().toISOString(),
-          database: JSON.parse(safeConfigJson(storage.database())),
+          database,
         },
         null,
         2,
@@ -1583,7 +1608,8 @@ async function boot() {
       await fsp.writeFile(result.filePath, value, { encoding: 'utf8', mode: 0o600 });
       return true;
     });
-    handle('import-config', async () => {
+    handle('preview-import', async () => {
+      preview = undefined;
       if (controller.active()) throw new Error('任务执行期间不能导入配置');
       const result = await dialog.showOpenDialog(win!, {
         filters: [{ name: '配置 JSON', extensions: ['json'] }],
@@ -1592,30 +1618,31 @@ async function boot() {
       if (result.canceled) return null;
       const item = await fsp.stat(result.filePaths[0]);
       if (item.size > 32 * 1024 * 1024) throw new Error('配置文件超过 32 MB');
-      const raw = JSON.parse(await fsp.readFile(result.filePaths[0], 'utf8'));
-      const real = raw.application === 'deploy-center' && raw.format === 1;
+      const content = await fsp.readFile(result.filePaths[0], 'utf8');
+      let raw;
+      try { raw = JSON.parse(content.replace(/^\uFEFF/, '')); }
+      catch { throw new Error('无法解析配置文件，请选择有效的 JSON 文件'); }
+      const real = raw?.application === 'deploy-center' && raw.format === 1;
       const value = real ? raw.database : raw;
       if (!validDatabase(value)) throw new Error('配置字段或版本无效，请保留原文件');
       validateDatabase(value);
-      const confirmation = await dialog.showMessageBox(win!, {
-        type: 'question',
-        buttons: ['取消', '导入'],
-        defaultId: 0,
-        cancelId: 0,
-        message: `将导入 ${value.services.length} 个服务、${value.servers.length} 台服务器和 ${value.targets.length} 个部署目标`,
-        detail: [
-          `文件：${path.basename(result.filePaths[0])}`,
-          real ? '导入配置及部署历史。' : '此次仅导入配置。',
-          '请确认文件来源可信。同标识的配置会更新，导入前会备份当前数据库。',
-        ].join('\n'),
-      });
-      if (confirmation.response !== 1) return null;
+      const source = transferData(value, { services: value.services.map((s) => s.id), history: true,
+        environment: true, standalone: true });
+      preview = { source, token: randomUUID(), baseline: safeConfigJson(storage.database()) };
+      return { source, token: preview.token, file: path.basename(result.filePaths[0]) };
+    });
+    handle('import-config', (token, options) => {
       assertNoRelease();
-      storage.importDatabase(value, real);
-      onlineLogs.reconcile(value);
+      if (!preview || preview.token !== token || preview.baseline !== safeConfigJson(storage.database()))
+        throw new Error('本机配置或任务已变化，请重新预览');
+      const selection = transferOptions.parse(options);
+      const incoming = validateDatabase(transferData(preview.source, selection));
+      storage.importDatabase(incoming, selection.history);
+      preview = undefined;
+      storageUsage.invalidate();
+      onlineLogs.reconcile(storage.database());
       dockerManagement.closeLogConnection();
       readPool.invalidate(() => true);
-      emit({ kind: 'database', database: storage.database() });
       return storage.database();
     });
     handle('read-logs', (task, target, before) =>
@@ -1760,9 +1787,13 @@ async function boot() {
         buttons: ['确定'],
       }),
     );
+    handle('disk-free', async () => {
+      const disk = await fsp.statfs(dataDir);
+      return disk.bavail * disk.bsize;
+    });
     handle('data-usage', async (input) => {
       const options = z.object({ refresh: z.boolean().optional(), includeCleanup: z.boolean().optional() }).optional().parse(input);
-      const usage = await storageUsage.read(options?.refresh);
+      const usage = await storageUsage.latest(options?.refresh);
       if (!options?.includeCleanup) return usage;
       const estimates = await storageCleanup.estimates();
       return {
@@ -1782,6 +1813,9 @@ async function boot() {
         if (storageKind.data === 'installer-backups') await startupBackupCleanup;
         return storageCleanup.preview(storageKind.data);
       }
+      // 旧库可包含更细的容量精度。只约束新提交，不改变旧规则的自动清理范围。
+      if (kind === 'policy' && !z.object({ maxGB: z.number().refine(validCapacity) }).safeParse(policy).success)
+        throw new Error('容量范围为 0.01–1024 GB，最多两位小数');
       return storage.artifacts.preview(z.enum(['policy', 'artifacts', 'temporary', 'legacy-success']).parse(kind),
         policy as import('../src/model').ArtifactPolicy | undefined);
     });
@@ -1799,8 +1833,12 @@ async function boot() {
       legacyUsage.invalidate();
       if (result.policy) {
         result.appliedAt = Date.now();
-        storage.applyArtifactPolicy(result.policy, { policy: result.policy, appliedAt: result.appliedAt,
-          files: result.files, bytes: result.bytes });
+        try {
+          storage.applyArtifactPolicy(result.policy, { policy: result.policy, appliedAt: result.appliedAt,
+            files: result.files, bytes: result.bytes });
+        } catch {
+          throw new Error('规则未保存，仍使用原规则。本次已删除 ' + result.files + ' 个文件，释放 ' + result.bytes + ' 字节，请检查数据库权限并重新预览。');
+        }
       }
       emit({ kind: 'database', database: storage.database() });
       return result;
@@ -1813,7 +1851,7 @@ async function boot() {
     handle('estimate-history-retention', (value) => storage.estimateHistoryRetention(historyRetentionSchema.parse(value)));
     handle('estimate-artifact-retention', (value) => {
       const policy = z.object({ mode: z.enum(['success', 'count', 'size']),
-        maxCount: z.number().int().min(1).max(10000), maxGB: z.number().positive().max(1024),
+        maxCount: z.number().int().min(1).max(10000), maxGB: z.number().refine(validCapacity),
         failedDays: z.number().int().min(1).max(3650) }).parse(value);
       const { files, bytes, protected: protectedFiles, totalFiles, totalBytes } = storage.artifacts.preview('policy', policy, false);
       return { files, bytes, protected: protectedFiles, totalFiles, totalBytes };
@@ -1933,7 +1971,8 @@ async function boot() {
     handle('remove-old-data', async (value) => {
       if (controller.active() || storage.unfinished().length)
         throw new Error('任务未处理完，不能清理旧目录');
-      return directories.removePrevious(text(value));
+      try { return await directories.removePrevious(text(value)); }
+      finally { storageUsage.invalidate(); }
     });
     if (app.isPackaged)
       win.webContents.on('before-input-event', (event, input) => {

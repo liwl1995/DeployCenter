@@ -36,3 +36,15 @@ it('扫描失败后保留上一份成功结果，后续允许重试', async () =
   await expect(cache.read()).resolves.toBe(10);
   await expect(cache.read(true)).resolves.toBe(20);
 });
+it('页面统计请求在清理后只返回新的占用', async () => {
+  let finish!: (bytes: number) => void;
+  const scan = vi.fn().mockImplementationOnce(() => new Promise<number>((resolve) => { finish = resolve; }))
+    .mockResolvedValueOnce(4);
+  const cache = new StorageUsageCache<number>(scan);
+  const pending = cache.latest();
+  cache.invalidate();
+  finish(20);
+  expect(await pending).toBe(4);
+  expect(await cache.latest()).toBe(4);
+  expect(scan).toHaveBeenCalledTimes(2);
+});

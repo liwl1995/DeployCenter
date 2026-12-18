@@ -1,3 +1,4 @@
+import { settingsError } from '../src/settings-validation';
 import type { Stats } from 'node:fs';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -240,7 +241,8 @@ export class StorageCleanup {
     try {
       const current = await this.collect(plan.kind);
       const allowed = new Map(current.entries.map((entry) => [entry.file, entry.stamp]));
-      const result = { files: 0, directories: 0, bytes: 0, warnings: current.warnings };
+      const result = { files: 0, directories: 0, bytes: 0, warnings: current.warnings,
+        protected: current.protectedCount, skipped: 0, failed: 0 };
       for (const entry of plan.entries) {
         if (this.blocked()) {
           result.warnings.push('应用状态变化，剩余内容已保留');
@@ -263,9 +265,13 @@ export class StorageCleanup {
             if (stat.nlink === 1) result.bytes += entry.size;
           } else throw new Error('预览后内容变化，已保留');
         } catch (error) {
-          if (!missing(error)) result.warnings.push(path.relative(this.root, entry.file) + '：' + String(error));
+          if (!missing(error)) {
+            if ((error as NodeJS.ErrnoException).code) result.failed++;
+            result.warnings.push(path.relative(this.root, entry.file) + '：' + settingsError(error));
+          }
         }
       }
+      result.skipped = plan.entries.length - result.files - result.directories - result.failed;
       return result;
     } finally {
       this.applying = false;

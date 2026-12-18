@@ -7,6 +7,9 @@ import { HistoryDetail } from './HistoryDetail';
 import { reconcileTargets } from './model';
 import { WorkspaceSearch, type SearchDestination } from './WorkspaceSearch';
 import { ReleaseSchedules, type ScheduleViewState } from './ReleaseSchedules';
+import { settingsError } from './settings-validation';
+import { ConfigTransferDialog } from './ConfigTransferDialog';
+import { exportData, type ImportPreview, type TransferOptions } from './config-transfer';
 import { ReleaseManifest, type ReleaseDraft } from './ReleaseManifest';
 import type { ReleaseRun } from './serial-release';
 import type { ReleaseSchedule, ReleaseScheduleView } from './schedules';
@@ -151,6 +154,11 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
   >(null);
   const { page, returnPage: taskReturnPage, taskSource, navigate, openTask: navigateToTask, returnFromTask,
     mainRef, serviceScrollRef, historySnapshot, setHistorySnapshot, viewedTask, setViewedTask } = useWorkspaceNavigation(initialPage);
+  const [transfer, setTransfer] = useState<ImportPreview | 'export'>();
+  const [historyDirty, setHistoryDirty] = useState(false);
+  const [artifactDirty, setArtifactDirty] = useState(false);
+  const retentionDirty = historyDirty || artifactDirty;
+  const retentionDiscard = useDiscardChanges(retentionDirty, () => {}, '保留规则尚未应用，离开后本次修改将丢失。');
   const [imageBuildDirty, setImageBuildDirty] = useState(false);
   const [imageBuildDraftVersion, setImageBuildDraftVersion] = useState(0);
   const imageBuildDiscard = useDiscardChanges(imageBuildDirty, () => {}, '离开镜像工具后，本次填写的构建配置会丢失。');
@@ -159,16 +167,22 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
     setImageBuildDraftVersion((version) => version + 1);
     action();
   });
-  const guardImageExit = useRef<(action: () => void) => void>((action) => action());
+  const guardWorkspaceExit = useRef<(action: () => void) => void>((action) => action());
   useLayoutEffect(() => {
-    guardImageExit.current = page === 'images' && imageBuildDirty ? leaveImageTools : (action) => action();
+    guardWorkspaceExit.current = page === 'settings' && retentionDirty
+      ? (action) => retentionDiscard.requestChange(() => {
+          setHistoryDirty(false);
+          setArtifactDirty(false);
+          action();
+        })
+      : page === 'images' && imageBuildDirty ? leaveImageTools : (action) => action();
   });
   const setPage: typeof navigate = useCallback((next, source) => {
-    if (next === 'images') navigate(next, source);
-    else guardImageExit.current(() => navigate(next, source));
-  }, [navigate]);
+    if (next === page) navigate(next, source);
+    else guardWorkspaceExit.current(() => navigate(next, source));
+  }, [navigate, page]);
   const openTask: typeof navigateToTask = useCallback((...args) => {
-    guardImageExit.current(() => navigateToTask(...args));
+    guardWorkspaceExit.current(() => navigateToTask(...args));
   }, [navigateToTask]);
   const [buildEnvironmentOpened, setBuildEnvironmentOpened] = useState(page === 'tools');
   useEffect(() => {
@@ -205,7 +219,7 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
   const lastWorkspacePage = rememberWorkspacePage(page, taskSource);
   useEffect(() => {
     if (!desktop || desktopPreferences.startupPage !== 'last') return;
-    void desktop.saveDesktopPreferences?.({ lastWorkspacePage }).catch(() => {});
+    void desktop.saveDesktopPreferences?.({ lastWorkspacePage }).catch((e) => notify('error', '上次停留页面保存失败', settingsError(e)));
   }, [lastWorkspacePage, desktopPreferences.startupPage]);
   const [tutorialInstallId, setTutorialInstallId] = useState(boot?.tutorialInstallId);
   const [tutorialOpen, setTutorialOpen] = useState(!!boot?.tutorialInstallId);
@@ -227,10 +241,11 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
   const sidebarEntries = useMemo(() => sidebarServices(db, desktopPreferences), [db, desktopPreferences]);
   const [savingSidebarOrder, setSavingSidebarOrder] = useState(false);
   const traySelectService = useRef<(id: string) => void>(() => {});
-  const [density, setDensity] = useState<'compact' | 'comfortable'>(() => {
+  const [legacyDensity, setDensity] = useState<'compact' | 'comfortable'>(() => {
     try { return localStorage.getItem('deploy-center-density') === 'comfortable' ? 'comfortable' : 'compact'; }
     catch { return 'compact'; }
   });
+  const density = desktopPreferences.density ?? legacyDensity;
   const [emptyService] = useState(() => newService());
   const [serviceId, setServiceId] = useState(() =>
     db.services.some((s) => s.id === db.lastService) ? db.lastService : db.services[0]?.id || '',
@@ -389,6 +404,21 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
     if (boot?.directorySwitchError) notify('error', '数据目录切换失败', boot.directorySwitchError);
     else if (boot?.directoryActivated) notify('success', '已启用新数据目录', undefined, 4000);
   }, [boot?.directoryActivated, boot?.directorySwitchError, notify]);
+  const spaceWarned = useRef(false);
+  useEffect(() => {
+    if (!desktop || !desktopPreferences.lowSpaceAlert) { spaceWarned.current = false; return; }
+    let active = true;
+    const check = () => void desktop!.diskFree().then((bytes) => {
+      if (!active) return;
+      const low = bytes < (desktopPreferences.lowSpaceGB ?? 5) * 1024 ** 3;
+      if (low && !spaceWarned.current)
+        notify('warning', '数据目录所在磁盘空间不足', '剩余 ' + (bytes / 1024 ** 3).toFixed(2) + ' GB，请检查存储占用。');
+      spaceWarned.current = low;
+    }).catch(() => {});
+    check();
+    const timer = setInterval(check, 5 * 60_000);
+    return () => { active = false; clearInterval(timer); };
+  }, [desktopPreferences.lowSpaceAlert, desktopPreferences.lowSpaceGB, notify]);
   const dismissToast = useCallback((id: number) => setToast((old) => old?.id === id ? undefined : old), []);
   async function saveSidebarOrder(sidebarServiceOrder: string[]) {
     if (savingSidebarOrder) return;
@@ -403,9 +433,26 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
       setSavingSidebarOrder(false);
     }
   }
+  const savedSettings = useRef(db.settings);
   useEffect(() => {
     if (recovery) return;
     if (desktop) {
+      // 设置项在交互时立即提交，主进程同步写入；其余编辑仍合并频繁变更。
+      if (savedSettings.current.failurePolicy !== db.settings.failurePolicy ||
+        savedSettings.current.staleLockMinutes !== db.settings.staleLockMinutes ||
+        savedSettings.current.allowMavenNonzero !== db.settings.allowMavenNonzero) {
+        const settings = db.settings;
+        void desktop.save(db).then(() => {
+          savedSettings.current = settings;
+          setStorageError('');
+        }).catch((error) => {
+          setDb((old) => old.settings === settings ? { ...old, settings: { ...settings,
+            failurePolicy: savedSettings.current.failurePolicy, staleLockMinutes: savedSettings.current.staleLockMinutes,
+            allowMavenNonzero: savedSettings.current.allowMavenNonzero } } : old);
+          notify('error', '设置保存失败', settingsError(error));
+        });
+        return;
+      }
       const timer = setTimeout(() => {
         void desktop!
           .save(db)
@@ -423,14 +470,15 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
   }, [db, recovery]);
   useLayoutEffect(() => {
     const media = window.matchMedia?.('(prefers-color-scheme: dark)');
-    const update = () => applyDocumentTheme(db.settings.theme, nativeDark);
+    const update = () => applyDocumentTheme(desktopPreferences.theme ?? db.settings.theme, nativeDark);
     update();
     if (nativeDark !== undefined) return;
     media?.addEventListener('change', update);
     return () => media?.removeEventListener('change', update);
-  }, [db.settings.theme, nativeDark]);
+  }, [desktopPreferences.theme, db.settings.theme, nativeDark]);
   useEffect(() => {
     document.documentElement.dataset.density = density;
+    if (desktop) return;
     try { localStorage.setItem('deploy-center-density', density); } catch { /* 界面偏好仍在本次会话生效。 */ }
   }, [density]);
   useEffect(() => {
@@ -657,8 +705,25 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
     });
   }
   async function importNative() {
-    await nativeAction(async () => {
-      const data = await desktop!.importConfig();
+    try {
+      const preview = await desktop!.previewImport();
+      if (preview) setTransfer(preview);
+    } catch (error) {
+      notify('error', '无法预览配置', settingsError(error));
+    }
+  }
+  async function confirmTransfer(options: TransferOptions) {
+    if (!transfer || !desktop) return;
+    try {
+      if (transfer === 'export') {
+        if (await desktop.exportConfig(options)) {
+          setTransfer(undefined);
+          notify('success', '配置已导出');
+        }
+        return;
+      }
+      const data = await desktop.importConfig(transfer.token, options);
+      setTransfer(undefined);
       if (data) {
         setDb(data);
         setBuildDrafts(new Map());
@@ -670,8 +735,23 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
         setJarSelection(undefined);
         setLocalInfo(null);
         setInfoRefresh((n) => n + 1);
+        setPreflight(null);
+        setReleaseDraft((draft) => draft.filter((row) =>
+          JSON.stringify(db.services.find((s) => s.id === row.serviceId)) === JSON.stringify(data.services.find((s) => s.id === row.serviceId)) &&
+          row.targetIds.every((id) => {
+            const target = data.targets.find((t) => t.id === id);
+            return target && JSON.stringify(target) === JSON.stringify(db.targets.find((t) => t.id === id)) &&
+              JSON.stringify(data.servers.find((s) => s.id === target.serverId)) === JSON.stringify(db.servers.find((s) => s.id === target.serverId));
+          })));
+        setSaved([]);
+        const refresh = await Promise.allSettled([desktop.savedCredentialIds().then(setSaved), refreshSchedules(),
+          desktop.releaseState().then(setReleaseRun)]);
+        if (refresh.some((item) => item.status === 'rejected')) notify('warning', '配置已导入，部分状态未刷新，请重新打开应用');
+        else notify('success', '配置已导入');
       }
-    });
+    } catch (error) {
+      notify('error', transfer === 'export' ? '导出失败' : '导入失败', settingsError(error));
+    }
   }
   function selectService(id: string) {
     const s = db.services.find((s) => s.id === id);
@@ -1861,6 +1941,9 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
               desktop={desktop}
               db={db}
               setDb={setDb}
+              canLaunchAtLogin={boot?.canLaunchAtLogin}
+              onHistoryDirty={setHistoryDirty}
+              onArtifactDirty={setArtifactDirty}
               section={settingsSection}
               onSection={setSettingsSection}
               density={density}
@@ -1878,8 +1961,8 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
               }}
               onExport={() => {
                 const api = desktop;
-                if (api) void nativeAction(async () => { await api.save(db); await api.exportConfig(); });
-                else if (fixture) download('deploy-center-config-v3.json', safeConfigJson(db), 'application/json');
+                if (api) setTransfer('export');
+                else if (fixture) download('deploy-center-config-v3.json', JSON.stringify(exportData(db)), 'application/json');
               }}
             />
           )}
@@ -2461,6 +2544,9 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
           )}
         </Modal>
       )}
+      {transfer && <ConfigTransferDialog db={db} preview={transfer === 'export' ? undefined : transfer}
+        onClose={() => setTransfer(undefined)} onConfirm={confirmTransfer} />}
+      {retentionDiscard.confirmation}
       {imageBuildDiscard.confirmation}
       {trust && <TrustDialog key={trust.id} request={trust} onClose={() => setTrust(undefined)} />}
       {toast && <GlobalToast key={toast.id} notice={toast} onDismiss={dismissToast} />}

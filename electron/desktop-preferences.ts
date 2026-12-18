@@ -7,6 +7,12 @@ import { plainPath } from './managed-path';
 
 export const preferencesSchema = z.object({
   zoom: z.union([z.literal(90), z.literal(100), z.literal(110), z.literal(125)]),
+  density: z.enum(['compact', 'comfortable']).optional(),
+  theme: z.enum(['system', 'light', 'dark']).optional(),
+  notifications: z.boolean().optional(),
+  notificationSound: z.boolean().optional(),
+  lowSpaceAlert: z.boolean().optional(),
+  lowSpaceGB: z.number().int().min(1).max(1024).optional(),
   rememberWindow: z.boolean(),
   followLogs: z.boolean(),
   wrapLogs: z.boolean(),
@@ -34,16 +40,20 @@ type SavedWindow = z.infer<typeof windowSchema>;
 export class DesktopPreferenceStore {
   preferences: DesktopPreferences = { ...desktopPreferenceDefaults };
   window?: SavedWindow;
+  private unreadable = false;
   private readonly file: string;
 
   constructor(directory: string) {
     this.file = path.join(directory, 'desktop-preferences.json');
     try {
       const saved = JSON.parse(readFileSync(plainPath(this.file), 'utf8'));
-      this.preferences = { ...desktopPreferenceDefaults, ...preferencesSchema.partial().parse(saved.preferences) };
+      for (const [key, schema] of Object.entries(preferencesSchema.shape)) {
+        const value = schema.safeParse(saved?.preferences?.[key]);
+        if (value.success && value.data !== undefined) Object.assign(this.preferences, { [key]: value.data });
+      }
       this.window = windowSchema.safeParse(saved.window).data;
-    } catch {
-      // 无有效偏好时使用默认值，配置导入与 SQLite 不接触此文件。
+    } catch (error) {
+      this.unreadable = (error as NodeJS.ErrnoException).code !== 'ENOENT';
     }
   }
 
@@ -55,6 +65,11 @@ export class DesktopPreferenceStore {
       preferences,
       window: preferences.rememberWindow ? window : undefined,
     }), { mode: 0o600 });
+    if (this.unreadable) {
+      // 首次写回前保留损坏的原文件，避免窗口位置自动保存覆盖恢复线索。
+      renameSync(destination, plainPath(destination + '.invalid-' + Date.now()));
+      this.unreadable = false;
+    }
     renameSync(temporary, destination);
     this.preferences = preferences;
     this.window = preferences.rememberWindow ? window : undefined;

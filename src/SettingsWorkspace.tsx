@@ -1,5 +1,7 @@
 import { Button } from './design/ui/button';
-import { useEffect, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react';
+import { ToastContext } from './Toast';
+import { settingsError } from './settings-validation';
+import { useContext, useEffect, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react';
 import { BookOpen, Code2, Download, GraduationCap, History, Info, Upload } from 'lucide-react';
 import { AppUpdateSettings } from './AppUpdateSettings';
 import { ChangelogDialog } from './ChangelogDialog';
@@ -43,6 +45,7 @@ export function SettingsWorkspace({
   updateAvailable,
   preferences,
   onPreferences,
+  canLaunchAtLogin, onHistoryDirty, onArtifactDirty,
   showDemo,
   onImport,
   onExport,
@@ -61,6 +64,9 @@ export function SettingsWorkspace({
   updateAvailable?: boolean;
   preferences: DesktopPreferences;
   onPreferences: (preferences: DesktopPreferences) => void;
+  canLaunchAtLogin?: boolean;
+  onHistoryDirty?: (dirty: boolean) => void;
+  onArtifactDirty?: (dirty: boolean) => void;
   showDemo?: boolean;
   onImport: () => void;
   onExport: () => void;
@@ -69,7 +75,10 @@ export function SettingsWorkspace({
   const rememberWindowRef = useRef<HTMLInputElement>(null);
   const [canResetWindowSize, setCanResetWindowSize] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [preferenceError, setPreferenceError] = useState('');
+  const notify = useContext(ToastContext);
+  const [spaceDraft, setSpaceDraft] = useState<string>();
+  const threshold = Number(spaceDraft ?? preferences.lowSpaceGB ?? 5);
+  const validThreshold = Number.isInteger(threshold) && threshold >= 1 && threshold <= 1024;
   const [changelogOpen, setChangelogOpen] = useState(false);
   const [lockMinutesDraft, setLockMinutesDraft] = useState<string>();
   const [visited, setVisited] = useState(() => new Set<SettingsSection>([section]));
@@ -112,29 +121,25 @@ export function SettingsWorkspace({
   async function changePreferences(changes: Partial<DesktopPreferences>) {
     if (!desktop || saving) return;
     setSaving(true);
-    setPreferenceError('');
     try {
       onPreferences(await desktop.saveDesktopPreferences(changes));
     } catch (error) {
-      setPreferenceError(String(error instanceof Error ? error.message : error)
-        .replace(/^Error invoking remote method '[^']+': (?:Error: )?/, ''));
+      notify('error', '设置保存失败', settingsError(error));
     } finally {
       setSaving(false);
     }
   }
   async function resetWindowSize() {
     if (!desktop) return;
-    setPreferenceError('');
     rememberWindowRef.current?.focus();
     try {
       await desktop.resetWindowSize();
     } catch (error) {
-      setPreferenceError(String(error instanceof Error ? error.message : error)
-        .replace(/^Error invoking remote method '[^']+': (?:Error: )?/, ''));
+      notify('error', '设置保存失败', settingsError(error));
     }
   }
   const historyFields = (
-    <HistoryRetention api={desktop} db={db} disabled={busy}
+    <HistoryRetention onDirty={onHistoryDirty} api={desktop} db={db} disabled={busy}
       onApplied={() => setRetentionRevision((revision) => revision + 1)} onApplyLocal={(policy) => {
       const cutoff = policy.historyDays ? Date.now() - policy.historyDays * 86400000 : -Infinity;
       setDb((old) => pruneHistory({
@@ -164,8 +169,8 @@ export function SettingsWorkspace({
           <SettingsGroup title="外观" panelClassName="appearance-preferences">
             <PreferenceChoice
               label="界面主题"
-              value={db.settings.theme}
-              onValueChange={(theme) => setDb((old) => ({ ...old, settings: { ...old.settings, theme } }))}
+              value={preferences.theme ?? db.settings.theme}
+              onValueChange={(theme) => desktop ? void changePreferences({ theme }) : setDb((old) => ({ ...old, settings: { ...old.settings, theme } }))}
               items={[
                 { value: 'system', label: '跟随系统' },
                 { value: 'light', label: '浅色' },
@@ -174,8 +179,8 @@ export function SettingsWorkspace({
             />
             <PreferenceChoice
               label="界面密度"
-              value={density}
-              onValueChange={onDensity}
+              value={preferences.density ?? density}
+              onValueChange={(density) => desktop ? void changePreferences({ density }) : onDensity(density)}
               items={[
                 { value: 'compact', label: '紧凑' },
                 { value: 'comfortable', label: '舒适' },
@@ -185,6 +190,7 @@ export function SettingsWorkspace({
               <PreferenceChoice
                 label="界面缩放"
                 value={preferences.zoom}
+                reset={preferences.zoom !== 100 ? () => void changePreferences({ zoom: 100 }) : undefined}
                 disabled={saving}
                 onValueChange={(zoom) => void changePreferences({ zoom })}
                 items={zoomOptions.map((zoom) => ({ value: zoom, label: zoom + '%' }))}
@@ -202,8 +208,8 @@ export function SettingsWorkspace({
                   <option value="deploy">部署</option>
                   <option value="last">上次停留</option>
                   <option value="services">服务列表</option>
-                  <option value="schedules">发布计划</option>
-                  <option value="release-manifest">发布清单</option>
+                  <option value="schedules" disabled={!preferences.showReleaseSchedules}>发布计划{!preferences.showReleaseSchedules && "（已隐藏）"}</option>
+                  <option value="release-manifest" disabled={!preferences.showReleaseManifest}>发布清单{!preferences.showReleaseManifest && "（已隐藏）"}</option>
                 </select>
               </Field>
               <Switch label="记住窗口大小和位置" checked={preferences.rememberWindow} disabled={saving}
@@ -213,7 +219,7 @@ export function SettingsWorkspace({
                     disabled={saving} onClick={() => void resetWindowSize()}>恢复默认大小</Button>
                 )}
                 onChange={(rememberWindow) => void changePreferences({ rememberWindow })} />
-              <Switch label="开机启动" checked={preferences.launchAtLogin} disabled={saving}
+              <Switch label="开机启动" help="仅正式 Windows 安装版支持开机启动。" checked={preferences.launchAtLogin} disabled={saving || !canLaunchAtLogin}
                 onChange={(launchAtLogin) => void changePreferences({ launchAtLogin })} />
               <Switch label="关闭时最小化到托盘" help="关闭窗口后，应用留在托盘，部署和发布计划继续运行。"
                 checked={preferences.closeToTray} disabled={saving}
@@ -250,8 +256,8 @@ export function SettingsWorkspace({
                 onChange={(wrapLogs) => void changePreferences({ wrapLogs })} />
               <Switch
                 label="Windows 系统通知"
-                checked={db.settings.notifications !== false}
-                onChange={(notifications) =>
+                checked={preferences.notifications ?? db.settings.notifications !== false}
+                onChange={(notifications) => desktop ? void changePreferences({ notifications }) :
                   setDb((old) => ({
                     ...old,
                     settings: { ...old.settings, notifications },
@@ -261,8 +267,8 @@ export function SettingsWorkspace({
               />
               <Switch
                 label="通知提示音"
-                checked={db.settings.notificationSound !== false}
-                onChange={(notificationSound) =>
+                checked={preferences.notificationSound ?? db.settings.notificationSound !== false}
+                onChange={(notificationSound) => desktop ? void changePreferences({ notificationSound }) :
                   setDb((old) => ({
                     ...old,
                     settings: { ...old.settings, notificationSound },
@@ -271,7 +277,6 @@ export function SettingsWorkspace({
               />
             </SettingsGroup>
           )}
-          {preferenceError && <p className="notice warning" role="alert">{preferenceError}</p>}
           {showDemo && (
             <Demo>
               <Switch
@@ -290,7 +295,6 @@ export function SettingsWorkspace({
     {
       id: 'deploy',
       label: settingsLabels.deploy,
-      description: '这里设置全局默认值，部署页仍可单次覆盖。',
       content: (
         <div className="settings-sections">
           <SettingsGroup title="部署默认行为">
@@ -305,7 +309,11 @@ export function SettingsWorkspace({
                   { value: 'continue', label: '继续其他目标' },
                 ]}
               />
-              <Field label="陈旧锁阈值" error={validLockMinutes ? undefined : lockMinutesHint}>
+              <Field label="陈旧锁阈值" labelAction={lockMinutesValue !== '120' &&
+                <Button variant="link" size="compact" onClick={() => {
+                  setLockMinutesDraft(undefined);
+                  setDb((old) => ({ ...old, settings: { ...old.settings, staleLockMinutes: 120 } }));
+                }}>恢复默认</Button>} error={validLockMinutes ? undefined : lockMinutesHint}>
                 <InputWithEnd aria-label="陈旧锁阈值（分钟）" end={<span className="target-time-unit" aria-hidden="true">分钟</span>}
                   type="number"
                   min={min}
@@ -331,7 +339,7 @@ export function SettingsWorkspace({
           <SettingsGroup title="构建兼容性">
             <Switch
               label="兼容 Maven 异常非零退出码"
-              help="仅当日志包含 BUILD SUCCESS，且产物有效、修改时间晚于本次构建开始时间时，允许非零退出码。"
+              help="仅当日志包含 BUILD SUCCESS、JAR 文件非空且修改时间晚于本次构建开始时才继续，日志会记录警告。后续仍须通过产物校验。"
               checked={db.settings.allowMavenNonzero}
               onChange={(v) =>
                 setDb((old) => ({
@@ -347,7 +355,6 @@ export function SettingsWorkspace({
     {
       id: 'data',
       label: settingsLabels.data,
-      description: '查看占用、管理数据位置及保留规则。清理与迁移均需明确确认。',
       content: desktop ? (section === 'data' || visited.has('data')) && (
         <div className="settings-sections">
           <DataSettings
@@ -363,6 +370,21 @@ export function SettingsWorkspace({
               }))
             }
           />
+          <SettingsGroup title="磁盘提醒">
+            <Switch label="数据目录所在磁盘空间不足时提醒" disabled={saving} checked={!!preferences.lowSpaceAlert}
+              onChange={(lowSpaceAlert) => void changePreferences({ lowSpaceAlert })} />
+            {preferences.lowSpaceAlert && <Field label="剩余空间低于" error={validThreshold ? undefined : '请输入 1–1024 之间的整数'}>
+              <InputWithEnd aria-label="剩余空间阈值（GB）" type="number" min={1} max={1024} end={<span>GB</span>}
+                value={spaceDraft ?? preferences.lowSpaceGB ?? 5}
+                onChange={(e) => setSpaceDraft(e.target.value)}
+                onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
+                onBlur={() => {
+                  if (!validThreshold || spaceDraft === undefined) return;
+                  setSpaceDraft(undefined);
+                  void changePreferences({ lowSpaceGB: threshold });
+                }} />
+            </Field>}
+          </SettingsGroup>
           <DirectorySettings
             api={desktop}
             beforeMigrate={() => desktop.save(db)}
@@ -373,6 +395,7 @@ export function SettingsWorkspace({
           />
           <DataSettings
             section="retention"
+            onDirty={onArtifactDirty}
             retentionRevision={retentionRevision}
             disabled={busy}
             historyFields={historyFields}

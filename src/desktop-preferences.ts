@@ -8,6 +8,12 @@ export type StartupPage = (typeof startupPages)[number];
 export type RememberedWorkspacePage = (typeof rememberedWorkspacePages)[number];
 export type DesktopPreferences = {
   zoom: (typeof zoomOptions)[number];
+  density?: 'compact' | 'comfortable';
+  theme?: 'system' | 'light' | 'dark';
+  notifications?: boolean;
+  notificationSound?: boolean;
+  lowSpaceAlert?: boolean;
+  lowSpaceGB?: number;
   rememberWindow: boolean;
   followLogs: boolean;
   wrapLogs: boolean;

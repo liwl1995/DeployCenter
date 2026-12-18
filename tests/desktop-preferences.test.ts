@@ -20,6 +20,13 @@ it('本机偏好按数据目录保存，关闭记忆后不再恢复旧窗口', (
   mkdirSync(base, { recursive: true });
   const dir = mkdtempSync(path.join(base, 'desktop-preferences-'));
   try {
+    writeFileSync(path.join(dir, 'desktop-preferences.json'), JSON.stringify({ preferences: {
+      zoom: 999, notificationSound: false, density: 'comfortable', launchAtLogin: 'invalid',
+    } }));
+    expect(new DesktopPreferenceStore(dir).preferences).toMatchObject({
+      zoom: 100, notificationSound: false, density: 'comfortable', launchAtLogin: false,
+    });
+    writeFileSync(path.join(dir, 'desktop-preferences.json'), '{broken');
     const first = new DesktopPreferenceStore(dir);
     expect(first.preferences).toEqual(desktopPreferenceDefaults);
     const window = { x: -987, y: 60, width: 1000, height: 620, maximized: true };

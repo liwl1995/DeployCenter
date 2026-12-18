@@ -1,5 +1,7 @@
 import { Button } from './design/ui/button';
-import { useCallback, useEffect, useId, useRef, useState, type ReactNode, type Ref } from 'react';
+import { ToastContext } from './Toast';
+import { settingsError, validCapacity } from './settings-validation';
+import { useContext, useMemo, useCallback, useEffect, useId, useRef, useState, type ReactNode, type Ref } from 'react';
 import type { ArtifactPolicy } from './model';
 import type { ArtifactRetentionApplied, CleanupKind, CleanupPlan, DataUsage } from './features';
 import type { DesktopAPI } from './platform';
@@ -45,7 +47,7 @@ export function DataSettings({
   api,
   section = 'all',
   historyFields,
-  usageRef,
+  usageRef, onDirty,
   policy,
   onPolicy,
   onUsage,
@@ -55,6 +57,7 @@ export function DataSettings({
   api: DesktopAPI;
   section?: 'all' | 'usage' | 'retention';
   historyFields?: ReactNode;
+  onDirty?: (dirty: boolean) => void;
   usageRef?: Ref<HTMLDivElement>;
   policy?: ArtifactPolicy;
   onPolicy: (policy: ArtifactPolicy) => void;
@@ -72,37 +75,53 @@ export function DataSettings({
   const artifactGroup = useId();
   const policyPreviewButton = useRef<HTMLButtonElement>(null);
   const cleanupChoice = useRef<HTMLInputElement>(null);
-  const previewSummary = useRef<HTMLParagraphElement>(null);
+  const previewSummary = useRef<HTMLDivElement>(null);
   const [busy, setBusy] = useState(false);
   const [loadingUsage, setLoadingUsage] = useState(false);
   const [loadingCleanup, setLoadingCleanup] = useState(false);
   const [cleanupEstimates, setCleanupEstimates] = useState<DataUsage['cleanupEstimates']>();
   const [error, setError] = useState('');
-  const [result, setResult] = useState('');
+  const notify = useContext(ToastContext);
+  const usageRequest = useRef(0);
+  const [details, setDetails] = useState<string[]>([]);
   const currentPolicy = { ...defaults, ...policy };
-  const dirtyPolicy = value.mode !== currentPolicy.mode || value.failedDays !== currentPolicy.failedDays ||
-    value.maxCount !== currentPolicy.maxCount || value.maxGB !== currentPolicy.maxGB;
-  const validPolicy = Number.isInteger(value.failedDays) && value.failedDays >= 1 && value.failedDays <= 3650 &&
-    Number.isInteger(value.maxCount) && value.maxCount >= 1 && value.maxCount <= 10000 && value.maxGB > 0 && value.maxGB <= 1024;
-  const estimatePolicy = useCallback(() => api.estimateArtifactRetention(value), [api, value, retentionRevision]);
+  // 无效的非活动草稿只留在编辑区，不能阻止其他策略应用。
+  const draft = useMemo(() => ({
+    ...value,
+    maxCount: value.mode === 'count' || (Number.isInteger(value.maxCount) && value.maxCount >= 1 && value.maxCount <= 10000)
+      ? value.maxCount : policy?.maxCount ?? defaults.maxCount,
+    maxGB: value.mode === 'size' || validCapacity(value.maxGB)
+      ? value.maxGB : validCapacity(policy?.maxGB ?? 0) ? policy!.maxGB : defaults.maxGB,
+  }), [value, policy]);
+  const dirtyPolicy = draft.mode !== currentPolicy.mode || draft.failedDays !== currentPolicy.failedDays ||
+    draft.maxCount !== currentPolicy.maxCount || draft.maxGB !== currentPolicy.maxGB;
+  useEffect(() => { onDirty?.(dirtyPolicy); }, [onDirty, dirtyPolicy]);
+  const validPolicy = Number.isInteger(draft.failedDays) && draft.failedDays >= 1 && draft.failedDays <= 3650 &&
+    Number.isInteger(draft.maxCount) && draft.maxCount >= 1 && draft.maxCount <= 10000 && validCapacity(draft.maxGB);
+  const estimatePolicy = useCallback(() => api.estimateArtifactRetention(draft), [api, draft, retentionRevision]);
   const artifactEstimate = useRetentionEstimate(section !== 'usage' && validPolicy && !disabled
     ? estimatePolicy : undefined);
   const snapshotEstimate = artifactEstimate?.value;
   const snapshotProtection = snapshotEstimate?.protected ? `（其中 ${snapshotEstimate.protected} 份受保护）` : '';
   const refresh = async (force = false) => {
+    const request = ++usageRequest.current;
     setLoadingUsage(true);
     try {
       const value = await api.dataUsage({ refresh: force });
+      if (request !== usageRequest.current) return;
       setUsage(value);
       onUsage?.(value);
+    } catch (error) {
+      if (request === usageRequest.current) notify('error', '统计失败', settingsError(error));
     } finally {
-      setLoadingUsage(false);
+      if (request === usageRequest.current) setLoadingUsage(false);
     }
   };
   useEffect(() => {
-    if (section !== 'retention') void refresh().catch((e) => setError(String(e)));
+    if (section !== 'retention') void refresh();
+    return () => { usageRequest.current++; };
   }, [api, section, retentionRevision]);
-  useEffect(() => setValue({ ...defaults, ...policy }), [policy]);
+  useEffect(() => setValue({ ...defaults, ...policy }), [policy?.mode, policy?.maxCount, policy?.maxGB, policy?.failedDays]);
   useEffect(() => {
     if (section === 'usage') return;
     let current = true;
@@ -131,7 +150,7 @@ export function DataSettings({
       const value = await api.dataUsage({ includeCleanup: true });
       setCleanupEstimates(value.cleanupEstimates);
     } catch (e) {
-      setError(String(e));
+      setError(settingsError(e));
     } finally {
       setLoadingCleanup(false);
     }
@@ -139,11 +158,12 @@ export function DataSettings({
   const preview = async (kind: CleanupKind) => {
     setBusy(true);
     setError('');
-    setResult('');
+    setDetails([]);
     try {
-      setPlan(await api.previewCleanup(kind, kind === 'policy' ? value : undefined));
+      setPlan(await api.previewCleanup(kind, kind === 'policy' ? draft : undefined));
     } catch (e) {
-      setError(String(e));
+      if (kind === 'policy') notify('error', '无法预览保留规则', settingsError(e));
+      else setError(settingsError(e));
     } finally {
       setBusy(false);
     }
@@ -155,22 +175,19 @@ export function DataSettings({
     try {
       const r = await api.applyCleanup(plan.token, true);
       if (r.policy) {
+        setValue(r.policy);
         if (r.appliedAt !== undefined) setArtifactApplied({ policy: r.policy, appliedAt: r.appliedAt, files: r.files, bytes: r.bytes });
         onPolicy(r.policy);
       }
       closeCleanup();
-      setResult(r.policy && !r.warnings.length ? '' :
-        '已清理 ' +
-          r.files +
-          ' 个文件' +
-          (r.directories ? '和 ' + r.directories + ' 个目录' : '') +
-          '，释放 ' +
-          storageSize(r.bytes) +
-          (r.warnings.length ? '。部分文件已保留：' + r.warnings.join('；') : '。'),
-      );
+      const summary = '已删除 ' + r.files + ' 个文件、' + (r.directories ?? 0) + ' 个目录，释放 ' + storageSize(r.bytes) +
+        '，受保护 ' + (r.protected ?? plan.protected) + '，跳过 ' + (r.skipped ?? 0) + '，失败 ' + (r.failed ?? r.warnings.length);
+      notify(r.warnings.length ? 'warning' : 'success',
+        (r.policy ? '规则已应用，' : '') + (r.warnings.length ? '部分内容已保留' : r.files || r.directories ? '清理完成' : '无需清理'), summary);
+      if (r.warnings.length) setDetails([summary, ...r.warnings.map(settingsError)]);
       if (section !== 'retention') await refresh();
     } catch (e) {
-      setError(String(e));
+      setError(settingsError(e));
     } finally {
       setBusy(false);
     }
@@ -214,7 +231,7 @@ export function DataSettings({
             disabled={busy || loadingUsage}
             onClick={() => {
               setError('');
-              void refresh(true).catch((e) => setError(String(e)));
+              void refresh(true);
             }}
           >
             刷新
@@ -310,16 +327,22 @@ export function DataSettings({
                     {mode === 'count' && <span className="retention-unit">
                       <input type="number" aria-label="保留不同 JAR 的数量" min="1" max="10000"
                         value={value.maxCount || ''} readOnly={busy}
-                        onChange={(e) => setValue({ ...value, maxCount: Number(e.target.value) })} />
+                        onChange={(e) => setValue({ ...value, mode: 'count', maxCount: Number(e.target.value) })} />
                       <span>个不同内容的 JAR</span>
+                      {value.maxCount !== defaults.maxCount && <Button variant="link" size="compact" disabled={busy}
+                        onClick={() => setValue({ ...value, maxCount: defaults.maxCount })}>恢复默认</Button>}
                     </span>}
                     {mode === 'size' && <span className="retention-unit">
-                      <input type="number" aria-label="产物占用上限（GB）" min="0.01" max="1024" step="0.1"
+                      <input type="number" aria-label="产物占用上限（GB）" min="0.01" max="1024" step="0.01"
                         value={value.maxGB || ''} readOnly={busy}
-                        onChange={(e) => setValue({ ...value, maxGB: Number(e.target.value) })} />
+                        onChange={(e) => setValue({ ...value, mode: 'size', maxGB: Number(e.target.value) })} />
                       <span>GB</span>
+                      {value.maxGB !== defaults.maxGB && <Button variant="link" size="compact" disabled={busy}
+                        onClick={() => setValue({ ...value, maxGB: defaults.maxGB })}>恢复默认</Button>}
                     </span>}
                   </div>
+                  {mode === 'size' && value.mode === mode && !validCapacity(value.maxGB) &&
+                    <p role="alert" className="warning">请输入 0.01–1024 GB，最多两位小数。</p>}
                   <p className="note retention-option-detail">{detail}</p>
                 </div>
               </div>;
@@ -332,6 +355,8 @@ export function DataSettings({
                 aria-describedby={`${artifactGroup}-failed-hint`} readOnly={busy}
                 onChange={(e) => setValue({ ...value, failedDays: Number(e.target.value) })} />
               <span>天后清理</span>
+              {value.failedDays !== defaults.failedDays && <Button variant="link" size="compact" disabled={busy}
+                onClick={() => setValue({ ...value, failedDays: defaults.failedDays })}>恢复默认</Button>}
             </span>
             <p id={`${artifactGroup}-failed-hint`} className="note">
               三种方式都适用。应用时清理一次，任务结束或启动时按规则清理。中断待核实的快照始终保留。
@@ -366,11 +391,9 @@ export function DataSettings({
           {error}
         </p>
       )}
-      {result && (
-        <p className="note" role="status">
-          {result}
-        </p>
-      )}
+      {!!details.length && <details><summary>查看清理结果</summary>
+        {details.map((item, i) => <p key={i} className="note">{item}</p>)}
+      </details>}
       {(choosingCleanup || plan) && (
         <Modal
           title={!plan ? '选择清理类型' : plan.kind === 'policy' ? '确认应用产物保留策略' : '确认清理本机文件'}
@@ -401,12 +424,14 @@ export function DataSettings({
           </>}
         >
           {plan ? <>
-          <p ref={previewSummary} tabIndex={-1}>
+          <div ref={previewSummary} tabIndex={-1}>
+            {plan?.policy && <p>应用后执行一次清理。{plan.policy.mode === 'count' ? '保留最近 ' + plan.policy.maxCount + ' 份' :
+              plan.policy.mode === 'size' ? '总占用不超过 ' + plan.policy.maxGB + ' GB' : '任务成功后删除本机副本'}，失败或中断保留 {plan.policy.failedDays} 天。</p>}
             {selectedCleanup && <><strong>{selectedCleanup.label}</strong><br /></>}
             将删除 {plan.files} 个文件{!!plan.directories && `和 ${plan.directories} 个目录`}，预计释放 <strong>{storageSize(plan.bytes)}</strong>。
             {plan.protected > 0 &&
               '有 ' + plan.protected + ' 项正在受任务或保留期限保护，不会删除。'}
-          </p>
+          </div>
           {!!plan.tasks.length && (
             <>
               <p className="warning">
@@ -507,7 +532,7 @@ export function LegacyArtifactReview({
                   onClose();
                 }
               } catch (e) {
-                setError(String(e));
+                setError(settingsError(e));
               } finally {
                 setBusy(false);
               }

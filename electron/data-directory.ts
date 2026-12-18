@@ -1,3 +1,4 @@
+import { settingsError } from '../src/settings-validation';
 import type { Stats } from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
@@ -252,7 +253,7 @@ export class DataDirectory {
       try {
         await this.cleanCopied(journal);
       } catch (error) {
-        notice += '目标目录的残留已保留，请人工核对：' + journal.target + '；' + String(error);
+        notice += '目标目录的残留已保留，请人工核对：' + journal.target + '；' + settingsError(error);
       }
       atomic(this.journalFile, { ...journal, stage: 'cancelled' });
       notice += '上次迁移被中断，继续使用原目录；未启用半迁移数据。';
@@ -298,7 +299,7 @@ export class DataDirectory {
       } catch (error) {
         throw new Error(
           '待切换的数据目录无法读取：' +
-            String(error) +
+            settingsError(error) +
             '。原目录仍保留在 ' +
             this.pointer.active +
             '，请选择处理方式。',
@@ -414,7 +415,7 @@ export class DataDirectory {
       if (available < required)
         errors.push('剩余空间不足，需要 ' + required + ' 字节，可用 ' + available + ' 字节。');
     } catch (error) {
-      errors.push(error instanceof Error ? error.message : String(error));
+      errors.push(settingsError(error));
     }
     return {
       path: target,
@@ -557,7 +558,7 @@ export class DataDirectory {
       this.progress = reporter.update(
         {
           state: signal.aborted ? 'cancelled' : 'failed',
-          message: String(error) + '；继续使用原目录。',
+          message: settingsError(error) + '；继续使用原目录。',
         },
         true,
       );
@@ -691,14 +692,14 @@ export class DataDirectory {
         try {
           await this.cleanCopied(journal);
         } catch (e) {
-          cleanup = '；复制残留已保留，请检查 ' + target + '：' + String(e);
+          cleanup = '；复制残留已保留，请检查 ' + target + '：' + settingsError(e);
         }
       journal.stage = signal.aborted ? 'cancelled' : 'failed';
-      journal.error = String(error) + cleanup;
+      journal.error = settingsError(error) + cleanup;
       atomic(this.journalFile, journal);
       update({
         state: signal.aborted ? 'cancelled' : 'failed',
-        message: String(error) + cleanup + '；继续使用原目录。',
+        message: settingsError(error) + cleanup + '；继续使用原目录。',
       });
       throw new Error(this.progress.message);
     } finally {
@@ -752,9 +753,12 @@ export class DataDirectory {
       (file) => ![ownerFile, markerFile].includes(file),
     );
     if (remaining.length) throw new Error('目标仍有未识别的残留，已保留目录与标记');
+    const ignoreMissing = (error: unknown) => {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    };
     for (const file of [ownerFile, markerFile])
-      await fsp.unlink(path.join(target, file)).catch(() => {});
-    if (journal.createdTarget) await fsp.rmdir(target).catch(() => {});
+      await fsp.unlink(path.join(target, file)).catch(ignoreMissing);
+    if (journal.createdTarget) await fsp.rmdir(target).catch(ignoreMissing);
   }
   /** 只有新目录已激活且旧副本未被改动时才允许清理；调用方必须再次核对完整路径。 */
   async removePrevious(confirmedPath: string) {

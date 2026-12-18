@@ -12,6 +12,7 @@ import {
   type Task,
 } from '../src/model';
 import { recordTask, pruneHistory } from '../src/records';
+import { historyKey, serverIdentity } from '../src/config-transfer';
 import { mavenPathKey, normalizeMavenConfiguration } from '../src/maven';
 import type { ReleaseSchedule } from '../src/schedules';
 import type { ReleaseRun } from '../src/serial-release';
@@ -252,8 +253,8 @@ export class Storage {
     return (this.sql.prepare('SELECT json FROM docker_jobs ORDER BY seq DESC LIMIT ?')
       .all(dockerJobLimit) as { json: string }[]).map(({ json }) => JSON.parse(json) as DockerJob);
   }
-  private writeState(state = this.state) {
-    if (!this.recovery)
+  private writeState(state = this.state, restoring = false) {
+    if (!this.recovery || restoring)
       this.sql
         .prepare('INSERT INTO config VALUES (1,?) ON CONFLICT(id) DO UPDATE SET json=excluded.json')
         .run(safeConfigJson(state));
@@ -277,9 +278,7 @@ export class Storage {
     next.targets = reconcileTargets(this.state, next);
     // 预检和部署前仍等待保存，只有与已落库状态相同的请求跳过写入。
     if (!isDeepStrictEqual(next, this.state)) {
-      this.dropChangedCredentials(next.servers);
-      this.writeState(next);
-      this.state = next;
+      this.commitConfig(next);
       this.scheduleMaintenance();
     }
     for (const id of this.credentialIds())
@@ -305,17 +304,27 @@ export class Storage {
     const mavens = new Map([...(this.state.mavens ?? []), ...(state.mavens ?? [])]
       .map((maven) => [mavenPathKey(maven.path), maven]));
     state.mavens = [...mavens.values()];
-    if (!includeHistory) {
-      state.history = this.state.history;
-      state.taskHistory = this.state.taskHistory;
-    }
-    this.dropChangedCredentials(state.servers);
-    state.settings.artifactPolicy = this.state.settings.artifactPolicy;
-    state.settings.historyLimit = this.state.settings.historyLimit;
-    state.settings.historyDays = this.state.settings.historyDays;
-    this.state = pruneHistory(state);
+    // 摘要只能补充缺失记录，不能覆盖本机日志或触发保留规则清理。
+    const existing = new Set(this.state.history.map(historyKey));
+    const ids = new Set(this.state.history.map((h) => h.id));
+    const extra = includeHistory ? state.history.filter((h) => {
+      const key = historyKey(h);
+      if (existing.has(key) || ids.has(h.id)) return false;
+      existing.add(key);
+      ids.add(h.id);
+      return true;
+    }) : [];
+    state.history = [...this.state.history, ...extra];
+    state.taskHistory = { ...Object.fromEntries(extra.map((h) => [h.taskId, state.taskHistory[h.taskId]])),
+      ...this.state.taskHistory };
+    state.settings = this.state.settings;
+    state.presets = this.state.presets;
+    state.lastTargets = this.state.lastTargets;
+    state.lastService = this.state.lastService || state.services[0]?.id || '';
+    state.targets = reconcileTargets(this.state, state);
+    if (!validDatabase(state)) throw new Error('合并后的配置无效，已保留原配置');
+    this.commitConfig(state, true);
     this.recovery = undefined;
-    this.writeState();
   }
   backup() {
     this.sql.exec('PRAGMA wal_checkpoint(FULL)');
@@ -463,8 +472,18 @@ export class Storage {
       this.saveTask(task);
       if (!task.dryRun && !task.preparation)
         this.state = recordTask(this.state, task, updateTargets, this.canMaintainHistory());
-      for (const h of this.state.history) h.logs = [];
-      for (const r of Object.values(this.state.taskHistory)) r.buildLogs = [];
+      // 仅当前任务有独立日志时去重，其他快照可能只有内嵌日志。
+      const persisted = (lines: string[], target?: string) => {
+        if (!lines.length) return false;
+        try {
+          const bytes = fs.statSync(this.logPath(task.id, target)).size;
+          return bytes > 0 && bytes >= lines.reduce((sum, line) => sum + Buffer.byteLength(line), 0);
+        } catch { return false; }
+      };
+      for (const h of this.state.history)
+        if (h.taskId === task.id && persisted(h.logs, h.target.id)) h.logs = [];
+      const record = this.state.taskHistory[task.id];
+      if (record && persisted(record.buildLogs)) record.buildLogs = [];
       this.writeState();
     })();
     this.maintainHistory();
@@ -511,15 +530,20 @@ export class Storage {
       }
     })();
   }
-  private dropChangedCredentials(servers: Database['servers']) {
-    const identity = (s: Database['servers'][number]) =>
-      JSON.stringify([s.auth, s.host, s.port, s.user, s.alias, s.keyPath, s.sshConfigFile]);
-    for (const id of this.credentialIds()) {
-      const old = this.state.servers.find((s) => s.id === id),
-        next = servers.find((s) => s.id === id);
-      if (!next || next.credentialMode !== 'windows' || (old && identity(old) !== identity(next)))
-        this.deleteCredential(id);
-    }
+  private commitConfig(state: Database, restoring = false) {
+    const changed = this.state.servers.filter((old) => {
+      const next = state.servers.find((s) => s.id === old.id);
+      return !next || serverIdentity(old) !== serverIdentity(next) || old.credentialMode !== next.credentialMode;
+    }).map((s) => s.id);
+    const invalid = new Set([...changed, ...this.credentialIds().filter((id) =>
+      !this.state.servers.some((s) => s.id === id) || !state.servers.some((s) => s.id === id && s.credentialMode === 'windows'))]);
+    this.sql.transaction(() => {
+      const remove = this.sql.prepare('DELETE FROM secrets WHERE id=?');
+      for (const id of invalid) remove.run(id);
+      this.writeState(state, restoring);
+    })();
+    this.state = state;
+    this.invalidateCredentials([...invalid]);
   }
   private currentHistoryRetention(): HistoryRetentionPolicy {
     return { historyLimit: this.state.settings.historyLimit, historyDays: this.state.settings.historyDays ?? 0 };
@@ -624,8 +648,9 @@ export class Storage {
     const { selection, files, signature } = this.retentionPlan(plan.policy);
     if (signature !== plan.signature)
       throw new Error('历史清理范围已变化，请重新预览');
+    const outcome = { failed: 0 };
     const result = { appliedAt: Date.now(), policy: plan.policy, records: selection.records.length,
-      tasks: selection.tasks.length, logBytes: this.applyRetention(selection, files) };
+      tasks: selection.tasks.length, logBytes: this.applyRetention(selection, files, outcome), failed: outcome.failed };
     this.saveRetentionApplication('history', result);
     this.scheduleMaintenance();
     return result;
@@ -633,6 +658,7 @@ export class Storage {
   private applyRetention(
     selection: ReturnType<Storage['retentionSelection']>,
     files = selection.tasks.flatMap((task) => this.retentionLogs(task)),
+    outcome = { failed: 0 },
   ) {
     const previous = this.state;
     try {
@@ -653,7 +679,8 @@ export class Storage {
       try {
         fs.unlinkSync(plainPath(file));
         removedBytes += bytes;
-      } catch {
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') outcome.failed++;
         /* 文件被占用时保留，不能让历史清理打断已完成任务。 */
       }
     }
@@ -816,11 +843,14 @@ export class Storage {
   private removeCredentials(ids: string[]) {
     const remove = this.sql.prepare('DELETE FROM secrets WHERE id=?');
     const removed = this.sql.transaction(() => ids.reduce((total, id) => total + remove.run(id).changes, 0))();
+    this.invalidateCredentials(ids);
+    return removed;
+  }
+  private invalidateCredentials(ids: string[]) {
     for (const id of ids) {
       this.credentialRevisions.set(id, (this.credentialRevisions.get(id) ?? 0) + 1);
       this.onSshContextChange?.({ serverId: id });
     }
-    return removed;
   }
   logPath(taskId: string, targetId?: string) {
     if (!/^DC-[a-zA-Z0-9-]+$/.test(taskId) || (targetId && !/^[a-zA-Z0-9_-]+$/.test(targetId)))

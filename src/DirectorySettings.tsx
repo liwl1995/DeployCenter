@@ -1,3 +1,4 @@
+import { settingsError } from './settings-validation';
 import { useEffect, useId, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 import type { DesktopAPI } from './platform';
@@ -64,7 +65,7 @@ export function DirectorySettings({ api, blocked, beforeMigrate, usage, currentC
     setProgress(state);
   };
   useEffect(() => {
-    void refresh().catch((reason) => setError(String(reason)));
+    void refresh().catch((reason) => setError(settingsError(reason)));
     return api.onEvent((event) => {
       if (event.kind === 'migration') setProgress(event.progress);
     });
@@ -98,7 +99,7 @@ export function DirectorySettings({ api, blocked, beforeMigrate, usage, currentC
     try {
       await fn();
     } catch (reason) {
-      setError(String(reason));
+      setError(settingsError(reason));
     } finally {
       setBusy(false);
     }
@@ -162,7 +163,7 @@ export function DirectorySettings({ api, blocked, beforeMigrate, usage, currentC
     cancelRequested.current = true;
     setCancelling(true);
     void api.cancelMigration().catch((reason) => {
-      setError(String(reason));
+      setError(settingsError(reason));
       setCancelling(false);
     });
   };

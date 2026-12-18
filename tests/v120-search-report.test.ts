@@ -3,6 +3,7 @@ import { afterEach, expect, it } from 'vitest';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { Storage } from '../electron/storage';
+import { defaultTransfer, exportData } from '../src/config-transfer';
 import { scanHistory } from '../electron/history-search';
 import { deploymentReport } from '../src/report';
 import { MemoryCredentials } from '../electron/native-capabilities';
@@ -143,7 +144,22 @@ it('按范围搜索导入的历史快照和快照内日志', async () => {
   const target = imported.targets[0];
   target.status = 'success';
   target.logs = ['旧版快照\x1b[32m独有内容\x1b[0m'];
-  store.importDatabase(recordTask(store.database(), imported, false), true);
+  imported.buildLogs = ['构建内容只存在于快照'];
+  const snapshot = recordTask(store.database(), imported, false);
+  const summary = exportData(snapshot, { ...defaultTransfer(snapshot), history: true });
+  expect(summary.history).toHaveLength(1);
+  expect(summary.history[0].logs).toEqual([]);
+  expect(summary.taskHistory[imported.id].buildLogs).toEqual([]);
+  expect(JSON.stringify(summary)).not.toMatch(/旧版快照|构建内容只存在于快照/);
+  store.importDatabase(snapshot, true);
+  const empty = store.database();
+  empty.history = [];
+  empty.taskHistory = {};
+  store.importDatabase(empty, true);
+  store.importDatabase(snapshot, true);
+  store.complete(task);
+  expect(store.database().history.filter((h) => h.taskId === imported.id)).toHaveLength(1);
+  expect(store.database().taskHistory[imported.id].buildLogs).toEqual(imported.buildLogs);
   const scoped = await scanHistory(dir, '旧版快照独有内容', {
     taskIds: [imported.id], serverId: target.server.id, environment: target.target.name,
   });

@@ -134,3 +134,17 @@ it('旧版首次提示默认保留，必须先预览、再明确确认才能清�
   await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
   expect(client.applyCleanup).toHaveBeenCalledWith('fixture', true);
 });
+it('清空数量后改容量，自动选择容量并忽略无效数量，限制两位小数', async () => {
+  const client = api(), user = userEvent.setup();
+  render(<DataSettings api={client} onPolicy={vi.fn()} />);
+  const size = screen.getByLabelText('产物占用上限（GB）');
+  await user.clear(screen.getByLabelText('保留不同 JAR 的数量'));
+  await user.clear(size);
+  await user.type(size, '1.123');
+  expect((screen.getByRole('radio', { name: '总占用不超过' }) as HTMLInputElement).checked).toBe(true);
+  expect(screen.getByRole('button', { name: '预览并应用' }).getAttribute('aria-disabled')).toBe('true');
+  await user.clear(size);
+  await user.type(size, '1.25');
+  await user.click(screen.getByRole('button', { name: '预览并应用' }));
+  expect(client.previewCleanup).toHaveBeenCalledWith('policy', { mode: 'size', maxCount: 5, maxGB: 1.25, failedDays: 7 });
+});

@@ -139,9 +139,10 @@ const topics: Lesson[] = [
   },
 ];
 
-const sections: SegmentedItem<'basics' | 'features'>[] = [
+const sections: SegmentedItem<'basics' | 'features' | 'shortcuts'>[] = [
   { value: 'basics', label: '基础部署' },
   { value: 'features', label: '功能指南' },
+  { value: 'shortcuts', label: '快捷键' },
 ];
 const topicItems = topics.map(({ title }, index) => ({ value: index, label: title }));
 
@@ -152,7 +153,7 @@ export function TutorialGuide({
   onNavigate: (page: WorkspacePage) => void;
   isPageVisible: (page: WorkspacePage) => boolean;
 }) {
-  const [section, setSection] = useState<'basics' | 'features'>('basics');
+  const [section, setSection] = useState<'basics' | 'features' | 'shortcuts'>('basics');
   const [index, setIndex] = useState(0);
   const [topic, setTopic] = useState(0);
   const basic = section === 'basics';
@@ -180,18 +181,29 @@ export function TutorialGuide({
         </div>
       </div> : <div className="tutorial-feature-actions">
         <Button variant="neutral" onClick={onClose}>关闭</Button>
-        <Button onClick={() => onNavigate(currentVisible ? current.page : 'settings')}>
+        {section === 'features' && <Button onClick={() => onNavigate(currentVisible ? current.page : 'settings')}>
           {currentVisible ? current.action : '去通用设置'}<ArrowRight size={16} />
-        </Button>
+        </Button>}
       </div>
     }>
       <div className="tutorial-body" data-section={section} ref={body}>
         <div className="tutorial-toolbar">
           <SegmentedControl aria-label="教程分类" size="sm" items={sections} value={section} onValueChange={setSection} />
-          {basic ? <p className="muted">第 {index + 1} 步 / 共 {lessons.length} 步</p> : (
+          {section === 'shortcuts' ? null : basic ? <p className="muted">第 {index + 1} 步 / 共 {lessons.length} 步</p> : (
             <SegmentedControl aria-label="功能主题" size="sm" items={topicItems} value={topic} onValueChange={setTopic} />
           )}
         </div>
+        {section === 'shortcuts' ? <div className="tutorial-pages">
+          <section className="tutorial-lesson">
+            <h3>全局操作</h3>
+            <p><kbd>Ctrl + K</kbd>　打开全局搜索。弹窗打开时不可用。</p>
+            <h3>发布清单</h3>
+            <p><kbd>Alt + ↑</kbd> / <kbd>Alt + ↓</kbd>　聚焦排序手柄后，上移或下移服务。</p>
+            <h3>设置 · 部署与构建</h3>
+            <p><kbd>Enter</kbd>　保存陈旧锁阈值。</p>
+            <p><kbd>Esc</kbd>　恢复该输入框原值。</p>
+          </section>
+        </div> : <>
         <p className="compact-visually-hidden" aria-live="polite">
           {basic && `第 ${index + 1} 步：`}{current.title}
         </p>
@@ -216,6 +228,7 @@ export function TutorialGuide({
             );
           })}
         </div>
+        </>}
       </div>
     </Modal>
   );

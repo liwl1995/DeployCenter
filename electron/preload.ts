@@ -1,6 +1,22 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type { DesktopAPI, DesktopEvent } from '../src/platform';
 const invoke = (name: string, ...args: unknown[]) => ipcRenderer.invoke('deploy:' + name, ...args);
+// 关闭窗口前等待已经发送的配置写入。失败时留在当前窗口，让用户看到保存错误。
+const writes = new Set<Promise<unknown>>();
+function persist(name: string, value: unknown) {
+  const request = invoke(name, value).finally(() => writes.delete(request));
+  writes.add(request);
+  return request;
+}
+let waitingForSave = false;
+window.addEventListener('beforeunload', (event) => {
+  if (!writes.size) return;
+  event.preventDefault();
+  event.returnValue = false;
+  if (waitingForSave) return;
+  waitingForSave = true;
+  void Promise.all(writes).then(() => window.close(), () => {}).finally(() => { waitingForSave = false; });
+});
 const api: DesktopAPI = {
   releaseState: () => invoke('release-state'),
   importLegacyRelease: (raw) => invoke('release-import-legacy', raw),
@@ -37,7 +53,7 @@ const api: DesktopAPI = {
   dockerJobs: () => invoke('docker-jobs'),
   dockerCancel: (id) => invoke('docker-cancel', id),
   desktopPreferences: () => invoke('desktop-preferences'),
-  saveDesktopPreferences: (value) => invoke('save-desktop-preferences', value),
+  saveDesktopPreferences: (value) => persist('save-desktop-preferences', value),
   canResetWindowSize: () => invoke('can-reset-window-size'),
   resetWindowSize: () => invoke('reset-window-size'),
   listSchedules: () => invoke('list-schedules'),
@@ -52,7 +68,7 @@ const api: DesktopAPI = {
   cancelUpdate: () => invoke('cancel-update'),
   installUpdate: () => invoke('install-update'),
   load: () => invoke('load'),
-  save: (db) => invoke('save', db),
+  save: (db) => persist('save', db),
   confirmRecovery: () => invoke('confirm-recovery'),
   prepare: (value) => invoke('prepare', value),
   start: (token, values, approval) => invoke('start', token, values, approval),
@@ -87,8 +103,9 @@ const api: DesktopAPI = {
   deleteCredential: (id) => invoke('delete-credential', id),
   savedCredentialIds: () => invoke('saved-credential-ids'),
   clearSavedCredentials: (ids) => invoke('clear-saved-credentials', ids),
-  exportConfig: () => invoke('export-config'),
-  importConfig: () => invoke('import-config'),
+  exportConfig: (options) => invoke('export-config', options),
+  previewImport: () => invoke('preview-import'),
+  importConfig: (token, options) => invoke('import-config', token, options),
   readLogs: (id, target, before) => invoke('read-logs', id, target, before),
   exportLogs: (id, target) => invoke('export-logs', id, target),
   followLogs: (id, value) => invoke('follow-logs', id, value),
@@ -112,6 +129,7 @@ const api: DesktopAPI = {
   listTasks: () => invoke('list-tasks'),
   readTask: (id) => invoke('read-task', id),
   openDataDir: () => invoke('open-data-dir'),
+  diskFree: () => invoke('disk-free'),
   dataUsage: (options) => invoke('data-usage', options),
   previewCleanup: (kind, policy) => invoke('preview-cleanup', kind, policy),
   applyCleanup: (token, confirmed) => invoke('apply-cleanup', token, confirmed),

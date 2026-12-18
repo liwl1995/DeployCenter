@@ -179,6 +179,9 @@ test('功能指南可按主题阅读并跳转，隐藏菜单通过通用设置�
       if (theme === 'dark') await expect(page.locator('html')).toHaveClass(/dark/);
       else await expect(page.locator('html')).not.toHaveClass(/dark/);
       const basicLayout = await readLayout();
+      await categories.getByRole('button', { name: '快捷键' }).click();
+      await expect(guide.getByText('Ctrl + K')).toBeVisible();
+      await expect.poll(readLayout).toEqual(basicLayout);
       await featureGuide.press('Enter');
       await expect(featureGuide).toHaveAttribute('aria-pressed', 'true');
       await expect.poll(readLayout).toEqual(basicLayout);
