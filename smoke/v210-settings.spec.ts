@@ -110,6 +110,30 @@ for (const scale of [1, 1.25, 1.5]) {
           if (name === '通用') await expect(content.getByRole('combobox', { name: '启动页' })).toHaveValue('deploy');
           expect(await page.locator('main').evaluate((main) => main.scrollWidth - main.clientWidth)).toBeLessThanOrEqual(1);
           if (name === '数据与备份') {
+            const alert = content.getByRole('switch', { name: '数据目录所在磁盘空间不足时提醒' });
+            if (!await alert.isChecked()) await alert.click();
+            const threshold = content.getByLabel('剩余空间阈值（GB）');
+            await expect(threshold).toBeVisible();
+            expect(await threshold.evaluate((field) => {
+              const input = field.getBoundingClientRect();
+              const unit = field.nextElementSibling!.getBoundingClientRect();
+              return unit.top >= input.top && unit.bottom <= input.bottom && unit.right <= input.right;
+            })).toBe(true);
+            await alert.click();
+            await content.getByRole('button', { name: '导出配置' }).click();
+            const dialog = page.getByRole('dialog', { name: '导出配置' });
+            const layout = () => dialog.evaluate((el) => {
+              const box = el.getBoundingClientRect();
+              return [box.height, el.querySelector('footer')!.getBoundingClientRect().top, el.scrollWidth - el.clientWidth];
+            });
+            await expect(dialog).toBeVisible();
+            await page.waitForTimeout(200);
+            const initial = await layout();
+            expect(initial[2]).toBe(0);
+            const clear = dialog.getByRole('button', { name: '取消全选' });
+            if (await clear.count()) await clear.click();
+            expect(await layout()).toEqual(initial);
+            await dialog.getByRole('button', { name: '取消', exact: true }).click();
             const directory = content.getByRole('textbox', { name: '当前目录', exact: true });
             expect(await directory.evaluate((input) => {
               const panel = input.closest('.settings-panel')!.getBoundingClientRect();

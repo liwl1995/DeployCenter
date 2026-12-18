@@ -74,6 +74,12 @@ test('首次启动居中显示空工作台，添加和导入走原有接口，�
   await expect(preview).toContainText('导入前会备份');
   await expect(preview).not.toContainText('DO-NOT-PREVIEW');
   await expect(preview).not.toContainText(dir);
+  const confirm = preview.getByRole('button', { name: '确认导入' });
+  await page.waitForTimeout(200);
+  const bounds = await confirm.boundingBox();
+  await preview.locator('summary').first().click();
+  await expect(preview.locator('.transfer-detail').first()).toBeVisible();
+  expect(await confirm.boundingBox()).toEqual(bounds);
   await preview.getByRole('button', { name: '取消', exact: true }).click();
   expect((await page.evaluate(() => window.deployCenter!.load())).database.services).toHaveLength(0);
   await empty.getByRole('button', { name: '导入配置' }).click();

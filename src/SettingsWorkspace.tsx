@@ -374,7 +374,7 @@ export function SettingsWorkspace({
             <Switch label="数据目录所在磁盘空间不足时提醒" disabled={saving} checked={!!preferences.lowSpaceAlert}
               onChange={(lowSpaceAlert) => void changePreferences({ lowSpaceAlert })} />
             {preferences.lowSpaceAlert && <Field label="剩余空间低于" error={validThreshold ? undefined : '请输入 1–1024 之间的整数'}>
-              <InputWithEnd aria-label="剩余空间阈值（GB）" type="number" min={1} max={1024} end={<span>GB</span>}
+              <InputWithEnd aria-label="剩余空间阈值（GB）" type="number" min={1} max={1024} end={<span className="target-time-unit">GB</span>}
                 value={spaceDraft ?? preferences.lowSpaceGB ?? 5}
                 onChange={(e) => setSpaceDraft(e.target.value)}
                 onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}

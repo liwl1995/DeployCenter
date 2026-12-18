@@ -850,3 +850,96 @@
 .icon-picker .muted {
   color: var(--text-3);
 }
+
+/* 配置交换的两列独立滚动，选择范围变化时固定操作栏位置。 */
+.modal:has(.config-transfer) { width: min(100%, 752px); }
+.modal-content:has(> .config-transfer) { display: flex; overflow: hidden; }
+.config-transfer,
+.transfer-selection,
+.transfer-preview {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.config-transfer { flex: 1; gap: var(--space-3); }
+.transfer-columns {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(166px, 36%) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  gap: var(--space-3);
+}
+.transfer-columns > section {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  overflow: hidden;
+  background: var(--bg-subtle);
+}
+.transfer-columns header,
+.transfer-file,
+.transfer-columns label,
+.transfer-columns summary,
+.transfer-detail {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.transfer-columns header {
+  padding: 0 var(--space-3);
+  min-height: 38px;
+  border-bottom: 1px solid var(--line);
+}
+.transfer-columns header button,
+.transfer-file strong,
+.transfer-groups summary small { margin-left: auto; }
+.transfer-services,
+.transfer-groups {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: var(--space-1);
+  scrollbar-gutter: stable;
+}
+.transfer-columns label,
+.transfer-columns summary {
+  cursor: pointer;
+  padding: 0 var(--space-2);
+  min-height: 30px;
+  border-radius: var(--radius-control);
+}
+.transfer-columns label:hover,
+.transfer-columns summary:hover,
+.transfer-columns details[open] summary { background: var(--bg-selected); }
+.transfer-columns svg,
+.transfer-file svg,
+.transfer-columns input,
+.transfer-file strong { flex-shrink: 0; }
+.transfer-columns label span,
+.transfer-file span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.transfer-options {
+  border-top: 1px solid var(--line);
+  padding: var(--space-2) var(--space-1);
+  max-height: 46%;
+  overflow: auto;
+}
+.transfer-options > strong { display: block; padding: 0 var(--space-2) var(--space-1); }
+.transfer-file,
+.transfer-summary,
+.transfer-note,
+.transfer-columns small,
+.transfer-stats,
+.transfer-detail { color: var(--text-2); font-size: var(--fs-caption); }
+.transfer-summary { padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--line); }
+.transfer-summary b { color: var(--text-1); font-size: var(--fs-page); }
+.transfer-groups summary { min-height: 36px; flex-wrap: wrap; gap: var(--space-1) var(--space-2); }
+.transfer-groups summary::-webkit-details-marker { display: none; }
+.transfer-groups details[open] summary > svg:first-child { transform: rotate(90deg); }
+.transfer-stats { display: flex; gap: var(--space-2); flex-wrap: wrap; padding-left: 22px; flex-basis: 100%; padding-bottom: var(--space-1); }
+.transfer-detail { padding: var(--space-1) var(--space-2) var(--space-1) 30px; flex-wrap: wrap; overflow-wrap: anywhere; }
+.transfer-detail small { margin-left: auto; }
+.transfer-detail div { flex-basis: 100%; }
+.transfer-file strong,
+.transfer-detail div,
+.transfer-columns [data-conflict="true"] { color: var(--warning-text); }
