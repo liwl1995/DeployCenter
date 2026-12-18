@@ -318,6 +318,10 @@ export function SettingsWorkspace({
                   { value: 'continue', label: '继续其他目标' },
                 ]}
               />
+              <PreferenceChoice label="清单中某个服务失败后"
+                value={db.settings.releaseFailurePolicy ?? 'stop'}
+                onValueChange={(releaseFailurePolicy) => setDb((old) => ({ ...old, settings: { ...old.settings, releaseFailurePolicy } }))}
+                items={[{ value: 'stop', label: '停止后续服务' }, { value: 'continue', label: '继续其他服务' }]} />
               <Field label="陈旧锁阈值" labelAction={lockMinutesValue !== '120' &&
                 <Button variant="link" size="compact" onClick={() => {
                   setLockMinutesDraft(undefined);

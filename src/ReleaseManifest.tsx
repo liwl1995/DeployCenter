@@ -1,5 +1,5 @@
-import { ArrowLeft, ChevronRight, GripVertical, ListOrdered, Plus, Rocket, X } from 'lucide-react';
-import { useRef, useState, type RefObject } from 'react';
+import { ArrowLeft, Check, ChevronDown, ChevronRight, CircleHelp, Clock, GripVertical, ListOrdered, LoaderCircle, Plus, Rocket, Square, TriangleAlert, X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { BuildModeChoice } from './BuildArtifactChoice';
 import { ConfirmTargets } from './ConfirmTargets';
 import { ConfirmWarning, confirmationWarnings } from './ConfirmWarning';
@@ -17,14 +17,25 @@ import { EntityIcon } from './entity-icons';
 import { deploymentStage, deploymentStages } from './step-names';
 import { useTaskClock } from './task-clock';
 import type { DesktopAPI } from './platform';
-import type { ReleaseRequest, ReleaseReview, ReleaseRow, ReleaseRun } from './serial-release';
+import { nextReleaseDraft, releaseNoteLimit, reusableComposition, selectedOverrides, type ReleaseComposition, type ReleaseDraft, type ReleaseJar, type ReleaseProblem, type ReleaseRequest, type ReleaseReview, type ReleaseRow, type ReleaseRun } from './serial-release';
 import { Badge, Card, Field, Modal, WorkflowSteps } from './ui';
 
-export type ReleaseDraft = Omit<ReleaseRequest, 'failurePolicy'>[];
+import { Input } from './design/ui/input';
+import { MoreMenu } from './EntityActions';
+import { CompactStatus, shortReason, type CompactTone } from './compact-list';
+import { DangerConfirm } from './UnsavedChanges';
+import { ReleaseHistoryList, ReleaseTemplates } from './ReleaseAssets';
+import { mavenPathKey } from './maven';
 const labels: Record<ReleaseRow['state'], string> = {
   queued: '等待', starting: '正在启动', running: '执行中', success: '成功', partial: '部分成功',
   failed: '失败', cancelled: '已取消', unknown: '待核实', skipped: '未执行',
 };
+
+const runStatus = {
+  queued: ['neutral', Clock], starting: ['progress', LoaderCircle], running: ['progress', LoaderCircle],
+  success: ['good', Check], partial: ['warn', TriangleAlert], failed: ['bad', X],
+  cancelled: ['neutral', Square], unknown: ['warn', CircleHelp], skipped: ['neutral', Square],
+} as const satisfies Record<ReleaseRow['state'], [CompactTone, typeof Clock]>;
 
 function LivePhase({ snapshot }: { snapshot: Task }) {
   const task = useTaskClock(snapshot);
@@ -36,8 +47,11 @@ function LivePhase({ snapshot }: { snapshot: Task }) {
   return <p className="release-live-phase">{phase}{step ? ' · ' + target.target.name : ''} · {seconds(task.elapsed)}</p>;
 }
 
-export function ReleaseManifest({ api, db, run, liveTask, showRun, setShowRun, draft, setDraft, saved, blocked, onTask, onHistory, onCopy, board, policy, onPolicy, onEditTarget }: {
+export function ReleaseManifest({ api, db, run, liveTask, showRun, setShowRun, draft, setDraft, saved, blocked, onTask, onHistory, onCopy, board, policy, onPolicy, onEditTarget, restoreDraft, onRestore, onNotify }: {
   api: DesktopAPI;
+  restoreDraft?: ReleaseComposition;
+  onRestore?: (restore: boolean) => void;
+  onNotify: import('./Toast').Notify;
   db: Database;
   run: ReleaseRun | null;
   liveTask: Task | null;
@@ -55,6 +69,17 @@ export function ReleaseManifest({ api, db, run, liveTask, showRun, setShowRun, d
   policy: Database['settings']['failurePolicy'] | null;
   onPolicy: (value: Database['settings']['failurePolicy'] | null) => void;
 }) {
+  const [assets, setAssets] = useState<'templates' | 'history' | 'clear'>();
+  const [restoreDeferred, setRestoreDeferred] = useState(false);
+  const [problems, setProblems] = useState<ReleaseProblem[]>([]);
+  const [checkedCount, setCheckedCount] = useState(0);
+  const [progress, setProgress] = useState<{ processed: number; total: number }>();
+  const [choosing, setChoosing] = useState<string>();
+  const [reauthorized, setReauthorized] = useState<string[]>([]);
+  const [collapsed, setCollapsed] = useState<string[]>([]);
+  const [pickQuery, setPickQuery] = useState('');
+  const [touched, setTouched] = useState<Record<string, boolean>>({});
+  const [now, setNow] = useState(Date.now);
   const [confirmation, setConfirmation] = useState<ReleaseReview>();
   const review = confirmation?.previews ?? [];
   const [resume, setResume] = useState(false);
@@ -75,16 +100,32 @@ export function ReleaseManifest({ api, db, run, liveTask, showRun, setShowRun, d
   const unverifiedTargets = run?.rows.reduce((sum, row) => sum + (row.unverifiedTargets ?? 0), 0) ?? 0;
   const step = review.length ? 1 : run && (showRun || active || run.state === 'paused') ? 2 : 0;
   const defaults = db.settings.failurePolicy;
+  const manifestDefault = db.settings.releaseFailurePolicy ?? 'stop';
+  const expired = !!confirmation?.expiresAt && now >= confirmation.expiresAt;
   const selectedTargets = draft.flatMap((row) => row.targetIds);
   const pending = run?.rows.filter((row) => row.state === 'queued') ?? [];
   const unresolved = run?.rows.some((row) => row.state === 'starting' || row.state === 'running' || row.state === 'unknown');
-  const available = db.services.filter((item) => !draft.some((row) => row.serviceId === item.id));
-  const target = (id: string) => db.targets.find((item) => item.id === id);
-  const valid = draft.length >= 2 && draft.every((row) => db.services.some((item) => item.id === row.serviceId) &&
+  const entities = useMemo(() => {
+    const targets = new Map<string, Target[]>();
+    for (const item of db.targets) {
+      const group = targets.get(item.serviceId);
+      if (group) group.push(item); else targets.set(item.serviceId, [item]);
+    }
+    return { targets, targetById: new Map(db.targets.map((item) => [item.id, item] as const)),
+      services: new Map(db.services.map((item) => [item.id, item] as const)),
+      servers: new Map(db.servers.map((item) => [item.id, item] as const)) };
+  }, [db.targets, db.services, db.servers]);
+  const inDraft = new Set(draft.map((row) => row.serviceId));
+  const available = db.services.filter((item) => !inDraft.has(item.id));
+  const target = (id: string) => entities.targetById.get(id);
+  const pickMatches = available.filter((item) => [item.name, item.id, item.description].join(' ').toLocaleLowerCase()
+    .includes(pickQuery.trim().toLocaleLowerCase()));
+  const valid = draft.length >= 2 && draft.every((row) => entities.services.has(row.serviceId) && (!row.jar || row.jarPath || row.build === 'rebuild') &&
     row.targetIds.length && row.targetIds.every((id) => target(id)?.serviceId === row.serviceId));
 
   function patch(serviceId: string, change: (row: ReleaseDraft[number]) => ReleaseDraft[number]) {
     setDraft((old) => old.map((row) => row.serviceId === serviceId ? change(row) : row));
+    setProblems((old) => old.filter((problem) => problem.serviceId !== serviceId));
   }
   function move(serviceId: string, destination: string) {
     if (serviceId === destination) return;
@@ -101,33 +142,91 @@ export function ReleaseManifest({ api, db, run, liveTask, showRun, setShowRun, d
     setNames({});
     setCredentials({});
     setAllowWeak(false);
+    setTouched({});
   }
+  useEffect(() => api.onEvent((event) => {
+    if (event.kind === 'release-preview-progress') setProgress(event);
+  }), [api]);
+  useEffect(() => {
+    if (!confirmation?.expiresAt) return;
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [confirmation?.expiresAt]);
+  useEffect(() => {
+    if (expired) clearApproval();
+  }, [expired]);
+
+  const focusCard = (serviceId: string) => requestAnimationFrame(() => {
+    const card = Array.from(board.current?.querySelectorAll<HTMLElement>('[data-release-service]') ?? [])
+      .find((item) => item.dataset.releaseService === serviceId);
+    card?.scrollIntoView({ block: 'nearest' });
+    card?.focus({ preventScroll: true });
+  });
   async function action(callback: () => Promise<void>) {
     setError('');
     setBusy(true);
     try { await callback(); }
-    catch (error) { setError(error instanceof Error ? error.message : String(error)); }
-    finally { setBusy(false); }
+    catch (error) {
+      const message = shortReason(String(error));
+      if (step === 1) setError(message);
+      else onNotify('error', '发布清单操作失败', message);
+    }
+    finally { setBusy(false); setProgress(undefined); }
   }
   function prepare(restarting = false) {
+    setProblems([]);
+    setCheckedCount(0);
     void action(async () => {
       await api.save(db);
-      const requests = restarting ? pending.map((item) => item.request) :
-        draft.map((row) => ({ ...row, failurePolicy: defaults }));
-      const next = await api.previewRelease(requests);
+      const requests: ReleaseRequest[] = restarting ? pending.map((item) => item.request) :
+        draft.map((row) => ({
+          serviceId: row.serviceId, targetIds: row.targetIds, build: row.build,
+          jarPath: row.build === 'existing' ? row.jarPath : undefined,
+          note: row.note, failurePolicy: row.targetPolicy ?? defaults,
+          overrides: selectedOverrides(row.targetIds, row.overrides),
+          observationOverrides: selectedOverrides(row.targetIds, row.observationOverrides),
+        }));
+      const next = await api.previewRelease(requests, restarting);
       clearApproval();
       setResume(restarting);
-      setConfirmation(next);
-      board.current?.scrollTo(0, 0);
+      if (next.problems?.length) {
+        setConfirmation(undefined);
+        setProblems(next.problems);
+        setCheckedCount(next.previews.length);
+        onNotify('warning', '清单预检未通过', '请处理标出的服务后重新预检。');
+        const invalidIds = new Set(next.problems.map((problem) => problem.serviceId));
+        setCollapsed((old) => old.filter((id) => !invalidIds.has(id)));
+        focusCard(next.problems[0].serviceId);
+      } else {
+        setNow(Date.now());
+        setConfirmation(next);
+        board.current?.scrollTo(0, 0);
+      }
     });
   }
-  async function chooseJar(serviceId: string) {
-    await action(async () => {
+  async function chooseJar(serviceId: string, resumed?: ReleaseRow) {
+    if (choosing) return;
+    setChoosing(serviceId);
+    try {
       const path = await api.choose('jar');
       if (!path) return;
-      await api.inspectJar(path);
-      patch(serviceId, (row) => ({ ...row, jarPath: path }));
-    });
+      const info = await api.inspectJar(path);
+      const expected: ReleaseJar | undefined = resumed ? resumed.jar : draft.find((row) => row.serviceId === serviceId)?.jar;
+      if (resumed && (!expected || mavenPathKey(path) !== mavenPathKey(resumed.request.jarPath!) ||
+          expected.size !== info.size || expected.sha256 && expected.sha256 !== info.sha256))
+        throw new Error('所选 JAR 与原记录不一致，请重新选择原文件；若要更换产物，请结束本轮后重新确认');
+      if (resumed) {
+        setReauthorized((old) => [...new Set([...old, serviceId])]);
+        setProblems((old) => old.filter((problem) => problem.serviceId !== serviceId));
+        onNotify('success', '已授权原清单 JAR');
+      } else {
+        patch(serviceId, (row) => ({ ...row, jarPath: path, jar: { path, size: info.size, sha256: info.sha256 } }));
+        if (expected && (expected.sha256 !== info.sha256 || mavenPathKey(expected.path) !== mavenPathKey(path)))
+          onNotify('warning', '已选择新的 JAR，请在确认页核对内容');
+      }
+    } catch (failure) {
+      onNotify('error', '无法选择发布产物', shortReason(String(failure)));
+    } finally { setChoosing(undefined); }
   }
 
   const servers = credentialServers(review.flatMap(({ task }) => task.targets.map((item) => item.server)));
@@ -136,11 +235,45 @@ export function ReleaseManifest({ api, db, run, liveTask, showRun, setShowRun, d
   const missingPassword = servers.some((item) => item.auth === 'password' &&
     !(item.credentialMode === 'windows' && saved.includes(item.id)) && !credentials[item.id]);
   const approved = review.every(({ task }) => confirmProduction(task, names)) && (!weak || allowWeak) && !missingPassword;
-  const confirmedPolicy = resume ? run?.failurePolicy ?? defaults : policy ?? defaults;
+  const confirmedPolicy = resume ? run?.failurePolicy ?? manifestDefault : policy ?? manifestDefault;
+  const missing = [
+    ...production.filter(({ id, name }) => names[id] !== name).map(({ id }) => 'target:' + id),
+    ...servers.filter((server) => server.auth === 'password' && !(server.credentialMode === 'windows' && saved.includes(server.id)) &&
+      !credentials[server.id]).map((server) => 'server:' + server.id),
+    ...(weak && !allowWeak ? ['weak'] : []),
+  ];
+  const locateApproval = () => {
+    const field = Array.from(board.current?.querySelectorAll<HTMLInputElement>('[data-release-confirm]') ?? [])
+      .find((item) => item.dataset.releaseConfirm === missing[0]);
+    field?.scrollIntoView({ block: 'center' });
+    field?.focus({ preventScroll: true });
+  };
+  const resetRound = () => {
+    setDraft((old) => nextReleaseDraft(old, db));
+    onPolicy(null);
+    setExpanded([]);
+    setCollapsed([]);
+    setProblems([]);
+    clearApproval();
+  };
   const policyText = confirmedPolicy === 'stop' ? '失败后停止后续服务' : '失败后继续其他服务';
   const previewTargets = review.flatMap(({ task }) => task.targets);
   const warnings = review.flatMap(({ task }) => confirmationWarnings(task, true));
   const stage = (task: Task) => task.targets.map((item) => item.target.name).join('、');
+  const pendingJars = pending.filter((row) => row.request.jarPath);
+  const missingJarAuthorization = pendingJars.some((row) => !reauthorized.includes(row.request.serviceId));
+  const problemsByService = new Map(problems.map((problem) => [problem.serviceId, problem.reason]));
+  const allCollapsed = draft.length > 0 && draft.every((row) => collapsed.includes(row.serviceId));
+  const setNotice = (key: string) => setTouched((old) => ({ ...old, [key]: true }));
+  const firstFailure = run?.rows.find((row) => row.taskId && ['failed', 'partial', 'unknown'].includes(row.state));
+  const replaceComposition = (value: ReleaseComposition) => {
+    const safe = reusableComposition(value, db, true);
+    setDraft(safe.rows);
+    onPolicy(safe.policy);
+    setCollapsed([]);
+    setExpanded([]);
+    setProblems([]);
+  };
 
   return (
     <section className="release-manifest" aria-label="发布清单">
@@ -150,18 +283,40 @@ export function ReleaseManifest({ api, db, run, liveTask, showRun, setShowRun, d
         {step === 0 && <>
           <div className="release-heading">
             <div><h2>执行顺序</h2><p className="note">按清单顺序逐个发布服务。</p></div>
-            <Button size="compact" disabled={busy || !available.length} onClick={() => { setPicks([]); setModal('add'); }}>
-              <Plus size={15} />添加服务
-            </Button>
+            <div className="row wrap">
+              {restoreDraft && restoreDeferred && <Button size="compact" variant="neutral" onClick={() => setRestoreDeferred(false)}>处理上次草稿</Button>}
+              {!!draft.length && <Button size="compact" variant="neutral" disabled={busy}
+                onClick={() => setCollapsed(allCollapsed ? [] : draft.map((row) => row.serviceId))}>
+                {allCollapsed ? '全部展开' : '全部收起'}
+              </Button>}
+              <Button size="compact" disabled={busy || !!restoreDraft || !available.length} onClick={() => { setPicks([]); setPickQuery(''); setModal('add'); }}>
+                <Plus size={15} />添加服务
+              </Button>
+              <MoreMenu label="清单操作" iconOnly actions={[
+                { label: '发布清单模板', onClick: () => setAssets('templates'), disabled: busy || !!restoreDraft },
+                { label: '清单历史', onClick: () => setAssets('history') },
+                { label: '清空清单', onClick: () => setAssets('clear'), destructive: true, disabled: busy || !draft.length },
+              ]} />
+            </div>
           </div>
           {!draft.length && <div className="empty service-empty">
             <ListOrdered size={24} /><strong>清单里还没有服务</strong>
             <span>添加至少两个服务，再选择各自的部署目标。</span>
           </div>}
+          {!!problems.length && <div className="release-check-feedback" role="alert">
+            <TriangleAlert size={16} />
+            <span>本机预检通过 {checkedCount} 个服务，{problems.length} 项待处理</span>
+            <Button variant="link" size="compact" onClick={() => focusCard(problems[0].serviceId)}>定位第一项</Button>
+          </div>}
           {draft.map((row, index) => {
-            const service = db.services.find((item) => item.id === row.serviceId);
-            const targets = db.targets.filter((item) => item.serviceId === row.serviceId);
-            return <Card key={row.serviceId} className={'release-service' + (drop === row.serviceId ? ' release-drop' : '')}>
+            const service = entities.services.get(row.serviceId);
+            const targets = entities.targets.get(row.serviceId) ?? [];
+            const closed = collapsed.includes(row.serviceId);
+            const selected = new Set(row.targetIds);
+            const missingTargets = row.targetIds.filter((id) => target(id)?.serviceId !== row.serviceId);
+            const problem = problemsByService.get(row.serviceId);
+            return <section key={row.serviceId} data-release-service={row.serviceId} tabIndex={-1}
+              className={'card release-service' + (drop === row.serviceId ? ' release-drop' : '')}>
               <div className="release-heading" onDragOver={(event) => {
                 if (!dragging.current) return;
                 event.preventDefault();
@@ -187,28 +342,48 @@ export function ReleaseManifest({ api, db, run, liveTask, showRun, setShowRun, d
                       const destination = draft[index + (event.key === 'ArrowUp' ? -1 : 1)];
                       if (destination) { event.preventDefault(); move(row.serviceId, destination.serviceId); }
                     }}><GripVertical size={16} /></Button>
+                  <Button variant="ghost" size="icon-compact" aria-label={(closed ? '展开 ' : '收起 ') + (service?.name ?? row.serviceId)}
+                    aria-expanded={!closed} onClick={() => setCollapsed((old) => closed ? old.filter((id) => id !== row.serviceId) : [...old, row.serviceId])}>
+                    {closed ? <ChevronRight size={15} /> : <ChevronDown size={15} />}
+                  </Button>
                   <small className="release-order">{index + 1}</small><h3 className="release-service-name"><EntityIcon kind="service" icon={service?.icon} size={17} strokeWidth={1.75} />{service?.name ?? '服务已删除'}</h3>
                 </div>
                 <div className="row wrap">
-                  {!busy && <BuildModeChoice mode={row.build}
-                    onMode={(build) => patch(row.serviceId, (current) => ({ ...current, build }))} />}
+                  {closed ? <small className="note">{selected.size} 个目标 · {row.build === 'existing' ? '使用现有 JAR' : '重新构建'}</small>
+                    : <BuildModeChoice mode={row.build} disabled={busy || choosing === row.serviceId}
+                      onMode={(build) => patch(row.serviceId, (current) => ({ ...current, build }))} />}
                   <Button variant="ghost" size="icon-compact" disabled={busy}
                     aria-label={'移除 ' + (service?.name ?? row.serviceId)}
-                    onClick={() => setDraft((old) => old.filter((item) => item.serviceId !== row.serviceId))}>
+                    onClick={() => {
+                      setProblems((old) => old.filter((item) => item.serviceId !== row.serviceId));
+                      setDraft((old) => old.filter((item) => item.serviceId !== row.serviceId));
+                    }}>
                     <X size={15} />
                   </Button>
                 </div>
               </div>
+              {problem && <p className="warning release-service-problem">{problem}</p>}
+              {!service && <p className="warning release-service-problem">此服务（{row.serviceId}）已删除，请从清单中移除。</p>}
+              {missingTargets.map((id) => <div className="row wrap warning release-service-problem" key={id}>
+                <span>部署目标（{id}）已删除或不再属于此服务。</span>
+                <Button variant="neutral" size="compact" disabled={busy} onClick={() => patch(row.serviceId, (current) => {
+                  const targetIds = current.targetIds.filter((item) => item !== id);
+                  return { ...current, targetIds, overrides: selectedOverrides(targetIds, current.overrides) ?? {},
+                    observationOverrides: selectedOverrides(targetIds, current.observationOverrides) };
+                })}>移除失效目标</Button>
+              </div>)}
+              {!closed && service && <>
               {row.build === 'existing' && <div className="row wrap release-jar">
-                <small className="path">{row.jarPath || '使用服务配置的 JAR 路径'}</small>
-                <Button size="compact" variant="neutral" disabled={busy} onClick={() => void chooseJar(row.serviceId)}>选择本地 JAR</Button>
-                {row.jarPath && <Button size="compact" variant="link" disabled={busy}
-                  onClick={() => patch(row.serviceId, (current) => ({ ...current, jarPath: undefined }))}>使用默认路径</Button>}
+                <small className="path">{row.jarPath ?? (row.jar ? '待重新授权 · ' + row.jar.path : '使用服务配置的 JAR 路径')}</small>
+                <Button size="compact" variant="neutral" busy={choosing === row.serviceId} disabled={busy || !!choosing}
+                  onClick={() => void chooseJar(row.serviceId)}>{row.jar && !row.jarPath ? '重新授权本地 JAR' : '选择本地 JAR'}</Button>
+                {(row.jarPath || row.jar) && <Button size="compact" variant="link" disabled={busy || !!choosing}
+                  onClick={() => patch(row.serviceId, (current) => ({ ...current, jarPath: undefined, jar: undefined }))}>使用默认路径</Button>}
               </div>}
               <fieldset className="deployment-targets release-targets" aria-label={(service?.name ?? row.serviceId) + ' 部署目标'} disabled={busy}>
                 {targets.map((item) => (
-                  <DeploymentTargetRow key={item.id} target={item} server={db.servers.find((s) => s.id === item.serverId)}
-                    checked={row.targetIds.includes(item.id)}
+                  <DeploymentTargetRow key={item.id} target={item} server={entities.servers.get(item.serverId)}
+                    checked={selected.has(item.id)}
                     onChecked={() => patch(row.serviceId, (current) => ({
                       ...current, targetIds: current.targetIds.includes(item.id)
                         ? current.targetIds.filter((id) => id !== item.id) : [...current.targetIds, item.id],
@@ -237,12 +412,21 @@ export function ReleaseManifest({ api, db, run, liveTask, showRun, setShowRun, d
               </fieldset>
               {!targets.length && <p className="note">这个服务还没有部署目标，请先到「部署目标」配置。</p>}
               {!!targets.length && !row.targetIds.length && <p className="note">请选择这个服务的部署目标。</p>}
+              <div className="row wrap release-target-policy">
+                <span className="note">该服务的目标失败策略</span>
+                <DeployFailurePolicy value={row.targetPolicy ?? null} fallback={defaults} disabled={busy}
+                  onChange={(value) => patch(row.serviceId, (current) => ({ ...current, targetPolicy: value ?? undefined }))} />
+              </div>
               <details className="workspace-disclosure release-note">
                 <summary>本次备注{row.note && ' · 已填写'}</summary>
-                <Field label="备注"><input value={row.note ?? ''} disabled={busy}
-                  onChange={(event) => patch(row.serviceId, (current) => ({ ...current, note: event.target.value }))} /></Field>
+                <Field label="本次备注" hint={(row.note?.length ?? 0) + ' / ' + releaseNoteLimit}
+                  error={(row.note?.length ?? 0) > releaseNoteLimit ? '备注不能超过 ' + releaseNoteLimit + ' 字符。' : undefined}>
+                  <textarea value={row.note ?? ''} disabled={busy} maxLength={releaseNoteLimit} rows={2}
+                    onChange={(event) => patch(row.serviceId, (current) => ({ ...current, note: event.target.value }))} />
+                </Field>
               </details>
-            </Card>;
+              </>}
+            </section>;
           })}
         </>}
         {step === 1 && <>
@@ -251,6 +435,8 @@ export function ReleaseManifest({ api, db, run, liveTask, showRun, setShowRun, d
             <span className="note">{review.length} 个服务 · {previewTargets.length} 个目标 · {policyText}</span>
             {production.length > 0 && <Badge kind="warn">{production.length} 个正式目标</Badge>}
             <ConfirmWarning warnings={warnings} />
+            {expired ? <p role="alert" className="warning">本次确认已过期，请重新预检和填写确认信息。</p>
+              : confirmation?.expiresAt && <small className="note">确认剩余 {seconds(Math.max(1, Math.ceil((confirmation.expiresAt - now) / 1000)))}</small>}
           </div>
           {review.map(({ task }, index) => (
             <Card className="release-review" key={task.service.id}>
@@ -261,11 +447,13 @@ export function ReleaseManifest({ api, db, run, liveTask, showRun, setShowRun, d
               </div>
               <p className="confirm-brief">{stage(task)} · {task.failurePolicy === 'stop' ? '失败后停止后续目标' : '失败后继续其他目标'}</p>
               {task.note && <p className="note">本次内容：{task.note}</p>}
-              <ConfirmTargets task={task} />
+              <ConfirmTargets task={task} showObservation />
               {productionNames(task).length > 0 && <div className="production-confirm">
                 <strong>正式环境确认</strong>
-                {productionNames(task).map(({ id, name }) => <Field key={id} label={'输入环境名称：' + name}>
-                  <input value={names[id] ?? ''} placeholder={name} autoComplete="off"
+                {productionNames(task).map(({ id, name }) => <Field key={id} label={'输入环境名称：' + name}
+                  error={touched['target:' + id] && names[id] !== name ? '请输入完整的正式环境名称。' : undefined}>
+                  <input value={names[id] ?? ''} placeholder={name} autoComplete="off" disabled={expired || busy}
+                    data-release-confirm={'target:' + id} onBlur={() => setNotice('target:' + id)}
                     onChange={(event) => setNames((old) => ({ ...old, [id]: event.target.value }))} />
                 </Field>)}
               </div>}
@@ -281,15 +469,17 @@ export function ReleaseManifest({ api, db, run, liveTask, showRun, setShowRun, d
               </details>
             </Card>
           ))}
-          {weak && <label className="check-row warning"><input type="checkbox" checked={allowWeak}
+          {weak && <label className="check-row warning"><input type="checkbox" checked={allowWeak} disabled={expired || busy} data-release-confirm="weak"
             onChange={(event) => setAllowWeak(event.target.checked)} />确认允许目标在缺少 SHA-256 工具时仅校验字节数</label>}
           {!!servers.length && <Card title="本次认证" className="release-review">
             {servers.map((server) => <Field key={server.id} label={server.name + ' · ' +
               (server.auth === 'password' ? '登录密码' : '私钥口令（未加密可留空）')}
+              error={touched['server:' + server.id] && missing.includes('server:' + server.id) ? '请输入服务器登录密码。' : undefined}
               hint={server.credentialMode === 'windows'
                 ? saved.includes(server.id) ? '留空复用已保存的凭据，输入新值将更新。' : '输入后使用当前 Windows 用户加密保存。'
                 : '仅用于本次发布，清单暂停或结束后清除。'}>
-              <input type="password" autoComplete="off" value={credentials[server.id] ?? ''}
+              <input type="password" autoComplete="off" value={credentials[server.id] ?? ''} disabled={expired || busy}
+                data-release-confirm={'server:' + server.id} onBlur={() => setNotice('server:' + server.id)}
                 onChange={(event) => setCredentials((old) => ({ ...old, [server.id]: event.target.value }))} />
             </Field>)}
           </Card>}
@@ -310,24 +500,41 @@ export function ReleaseManifest({ api, db, run, liveTask, showRun, setShowRun, d
                 return (count > 0 || state === 'success') && <span key={state}>{labels[state]} {count} 个服务</span>;
               })}
             </div>}
+            {run.state === 'done' && <div className="row wrap">
+              {run.startedAt && run.finishedAt && <span className="note">总耗时 {seconds((run.finishedAt - run.startedAt) / 1000)}</span>}
+              {firstFailure?.taskId && <Button size="compact" variant="link" onClick={() => onTask(firstFailure.taskId!)}>查看首个异常日志</Button>}
+            </div>}
             {unverifiedTargets > 0 && <p className="note">{unverifiedTargets} 个目标健康未验证</p>}
           </div>
+          {run.state === 'paused' && pendingJars.length > 0 && <div className="stack release-review">
+            <strong>重新授权未执行服务的本地 JAR</strong>
+            {pendingJars.map((row) => <div className="row wrap" key={row.request.serviceId}>
+              <span className="note grow">{row.name} · {row.request.jarPath}</span>
+              <Button variant="neutral" size="compact" disabled={busy || !!choosing} busy={choosing === row.request.serviceId}
+                onClick={() => void chooseJar(row.request.serviceId, row)}>
+                {reauthorized.includes(row.request.serviceId) ? '已授权 · 重新选择' : '重新授权本地 JAR'}</Button>
+            </div>)}
+          </div>}
+          {run.state === 'paused' && problems.map((problem) => <p key={problem.serviceId} role="alert" className="warning">
+            {run.rows.find((row) => row.request.serviceId === problem.serviceId)?.name ?? problem.serviceId} · {problem.reason}
+          </p>)}
           <div className="release-run-list">
             {run.rows.map((row, index) => {
-              const service = db.services.find((item) => item.id === row.request.serviceId);
+              const service = entities.services.get(row.request.serviceId);
+              const [tone, icon] = runStatus[row.state];
               const Row = row.taskId ? 'button' : 'div';
               return <Row className={'release-run-row release-' + row.state} key={row.request.serviceId}
                 type={row.taskId ? 'button' : undefined} onClick={row.taskId ? () => onTask(row.taskId!) : undefined}
                 aria-label={row.taskId ? '查看 ' + row.name + ' 执行日志' : undefined}>
                 <small className="release-order">{index + 1}</small>
                 <div className="grow"><div className="row wrap"><strong className="release-run-name"><EntityIcon kind="service" icon={service?.icon} size={16} strokeWidth={1.75} />{row.name}</strong>
-                  <Badge kind={row.state === 'success' ? 'good' : row.state === 'failed' || row.state === 'partial' ? 'danger' : row.state === 'unknown' ? 'warn' : ''}>{labels[row.state]}</Badge>
+                  <CompactStatus tone={tone} icon={icon} label={labels[row.state]} />
                   {row.elapsed !== undefined && <small>{seconds(row.elapsed)}</small>}</div>
                   <small>{row.targets.join('、')}</small>
                   {active && row === current && liveTask?.id === row.taskId && liveTask &&
                     <LivePhase key={liveTask.id} snapshot={liveTask} />}
                   {!!row.unverifiedTargets && <p className="note">{row.unverifiedTargets} 个目标健康未验证</p>}
-                  {row.detail && <p className="note">{row.detail}</p>}
+                  {row.detail && <p className="note">{row.failureTarget && row.failureTarget + ' · '}{row.detail}</p>}
                 </div>
                 {row.taskId && <span className="row release-log-link">执行日志<ChevronRight size={14} /></span>}
               </Row>;
@@ -344,55 +551,86 @@ export function ReleaseManifest({ api, db, run, liveTask, showRun, setShowRun, d
             : step === 1 ? '确认后按顺序执行' : '从服务行进入完整执行日志'}</small>
         </div>
         {step === 0 && <>
-          <DeployFailurePolicy manifest value={policy} fallback={defaults} onChange={onPolicy} />
-          <Button disabled={!valid || busy || blocked} onClick={() => prepare()}>下一步：确认</Button>
+          <DeployFailurePolicy manifest value={policy} fallback={manifestDefault} disabled={busy || !!restoreDraft} onChange={onPolicy} />
+          {progress && <span role="status" className="note">已检查 {progress.processed} / {progress.total} 个服务</span>}
+          <Button disabled={!valid || busy || !!choosing || blocked} busy={busy} onClick={() => prepare()}>下一步：确认</Button>
         </>}
         {step === 1 && <>
-          <Button variant="neutral" onClick={() => { setConfirmation(undefined); clearApproval(); setError(''); board.current?.scrollTo(0, 0); }}>
+          <Button variant="neutral" disabled={busy} onClick={() => { setConfirmation(undefined); clearApproval(); setError(''); board.current?.scrollTo(0, 0); }}>
             <ArrowLeft size={15} />{resume ? '返回清单' : '返回修改'}
           </Button>
-          <Button disabled={!approved || busy || blocked} onClick={() => void action(async () => {
+          {!expired && !!missing.length && <Button size="compact" variant="link" onClick={locateApproval}>还有 {missing.length} 项待确认</Button>}
+          {expired ? <Button disabled={busy || blocked} onClick={() => prepare(resume)}>重新预检</Button>
+          : <Button disabled={!approved || busy || blocked} onClick={() => void action(async () => {
             if (!confirmation) return;
             await api.startRelease(confirmation.token, credentials, { productionWord: '', productionNames: names, allowWeak, protectCurrent: true }, confirmedPolicy, resume);
             clearApproval();
+            if (!resume) resetRound();
             setConfirmation(undefined);
             setShowRun(true);
             board.current?.scrollTo(0, 0);
-          })}><Rocket size={15} />开始发布</Button>
+          })}><Rocket size={15} />开始发布</Button>}
         </>}
         {step === 2 && active && <Button variant="danger" busy={run?.state === 'cancelling'} onClick={() => setModal('cancel')}>取消清单</Button>}
         {step === 2 && run?.state === 'paused' && <>
           <Button variant="danger" disabled={busy} onClick={() => setModal('end')}>结束清单</Button>
           {unresolved ? <Button disabled={busy} onClick={() => void action(() => api.checkRelease())}>刷新核实结果</Button>
-            : <Button disabled={!pending.length || busy || blocked} onClick={() => prepare(true)}>复核未执行服务</Button>}
+            : <Button disabled={!pending.length || busy || missingJarAuthorization || !!choosing || blocked} onClick={() => prepare(true)}>复核未执行服务</Button>}
         </>}
         {step === 2 && run?.state === 'done' && run.id && run.rows.some((row) => row.taskId) &&
           <Button variant="neutral" onClick={() => onHistory(run.id!)}>查看清单历史</Button>}
         {step === 2 && run?.state === 'done' && <Button onClick={() => {
-          setDraft((old) => old.map((row) => ({
-            ...row,
-            // 开始新一轮清单前，正式目标需要重新选择。
-            targetIds: row.targetIds.filter((id) => target(id)?.production === false),
-          })));
+          setReauthorized([]);
+          resetRound();
           setShowRun(false);
           setError('');
           board.current?.scrollTo(0, 0);
         }}>返回清单配置</Button>}
       </div>
-      {modal === 'add' && <Modal title="添加服务" onClose={() => setModal(undefined)} footer={<>
+      {modal === 'add' && <Modal title="添加服务" size="picker" onClose={() => setModal(undefined)} footer={<>
         <Button variant="neutral" onClick={() => setModal(undefined)}>取消</Button>
         <Button disabled={!picks.length} onClick={() => {
           setDraft((old) => [...old, ...picks.map((serviceId): ReleaseDraft[number] => ({ serviceId, targetIds: [], build: 'rebuild', overrides: {} }))]);
           setModal(undefined);
         }}>加入清单</Button>
       </>}>
-        <div className="release-add">{available.map((item) => (
+        <div className="release-picker">
+        <div className="row wrap release-pick-toolbar">
+          <Input className="grow" aria-label="搜索待添加服务" placeholder="搜索服务" value={pickQuery}
+            onChange={(event) => setPickQuery(event.target.value)} />
+          <Button variant="neutral" size="compact" disabled={!pickMatches.length} onClick={() => {
+            const visible = new Set(pickMatches.map((item) => item.id));
+            setPicks((old) => pickMatches.every((item) => old.includes(item.id))
+              ? old.filter((id) => !visible.has(id)) : [...new Set([...old, ...visible])]);
+          }}>{pickMatches.length > 0 && pickMatches.every((item) => picks.includes(item.id)) ? '取消选中当前结果' : '选中当前结果'}</Button>
+        </div>
+        <div className="release-add">{pickMatches.map((item) => (
           <label className="row" key={item.id}><Checkbox checked={picks.includes(item.id)} aria-label={item.name}
             onCheckedChange={(checked) => setPicks((old) => checked ? [...old, item.id] : old.filter((id) => id !== item.id))} />
             <EntityIcon kind="service" icon={item.icon} size={16} strokeWidth={1.75} />
-            <strong>{item.name}</strong>{item.description && <small>{item.description}</small>}</label>
-        ))}</div>
+            <strong>{item.name}</strong>{item.description && <small>{item.description}</small>}
+            {!entities.targets.has(item.id) && <small>无部署目标</small>}</label>
+        ))}
+          {!pickMatches.length && <p className="empty">没有匹配的服务。</p>}
+        </div>
+        </div>
       </Modal>}
+      {step === 0 && restoreDraft && onRestore && !restoreDeferred && <Modal title="恢复上次发布清单？" size="compact"
+        onClose={() => setRestoreDeferred(true)} footer={<>
+          <Button variant="neutral" onClick={() => onRestore(false)}>放弃草稿</Button>
+          <Button onClick={() => onRestore(true)}>恢复草稿</Button>
+        </>}>
+        <p>上次编排包含 {restoreDraft.rows.length} 个服务。正式目标需重新选择，自选 JAR 需重新授权。</p>
+      </Modal>}
+      {assets === 'templates' && <ReleaseTemplates api={api} composition={{ rows: draft, policy }}
+        onLoad={replaceComposition} onClose={() => setAssets(undefined)} />}
+      {assets === 'history' && <ReleaseHistoryList api={api} labels={labels} onTask={onTask} onHistory={onHistory}
+        onClose={() => setAssets(undefined)} />}
+      {assets === 'clear' && <DangerConfirm title="清空发布清单？" action="清空清单"
+        onClose={() => setAssets(undefined)} onConfirm={() => {
+          replaceComposition({ rows: [], policy: null });
+          setAssets(undefined);
+        }}><p>将删除当前编排和自动保存的草稿。已执行的任务、清单历史和已保存的模板会保留。</p></DangerConfirm>}
       {modal && modal !== 'add' && <Modal title={modal === 'cancel' ? '取消发布清单？' : '结束发布清单？'}
         onClose={() => setModal(undefined)} footer={<>
           <Button variant="neutral" onClick={() => setModal(undefined)}>返回</Button>

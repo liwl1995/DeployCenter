@@ -4,6 +4,7 @@ import { useState } from 'react';
 import type { Database, Preset } from './model';
 import { Card, Field, Modal } from './ui';
 import { MoreMenu } from './EntityActions';
+import { selectedOverrides } from './serial-release';
 import { presetReason } from './workspace-model';
 
 export function EmptyServiceWorkspace({ onAdd, onImport }: { onAdd: () => void; onImport: () => void }) {
@@ -34,8 +35,10 @@ export function PresetShelf({
   disabled?: boolean;
   pinnedOnly?: boolean;
 }) {
-  const [editing, setEditing] = useState<{ id?: string; name: string; pinned: boolean }>(),
+  const [editing, setEditing] = useState<Preset>(),
     [removing, setRemoving] = useState<Preset>();
+  const editingTargets = db.targets.filter((target) => target.serviceId === editing?.serviceId);
+  const canSave = !!editing?.serviceId && editing.targetIds.some((id) => editingTargets.some((target) => target.id === id));
   const presets = db.presets || [],
     visible = pinnedOnly ? presets.filter((p) => p.pinned) : presets;
   return (
@@ -46,7 +49,7 @@ export function PresetShelf({
           <Button
             variant="link" size="compact"
             disabled={disabled || !choice.targetIds.length}
-            onClick={() => setEditing({ name: '', pinned: true })}
+            onClick={() => setEditing({ ...structuredClone(choice), id: '', name: '', pinned: true })}
           >
             保存当前选择
           </Button>
@@ -55,8 +58,9 @@ export function PresetShelf({
     >
       <p className="note">载入后重新检查并进入确认页，正式环境仍需逐项确认名称。</p>
       <div className="preset-list">
-        {visible.map((p) => (
-          <div className="list-row" key={p.id}>
+        {visible.map((p) => {
+          const reason = presetReason(db, p);
+          return <div className="list-row" key={p.id}>
             <div className="grow">
               <strong>{p.name}</strong>
               <p className="muted">
@@ -66,11 +70,12 @@ export function PresetShelf({
                   .join('、')}{' '}
                 · {p.build === 'rebuild' ? '重新构建' : '使用现有 JAR'}
               </p>
+              {reason && <p className="warning">{reason}</p>}
             </div>
-            <span title={presetReason(db, p)}>
+            <span>
               <Button
                 variant="neutral" size="compact"
-                disabled={disabled || !!presetReason(db, p)}
+                disabled={disabled || !!reason}
                 onClick={() => onLoad(p)}
               >
                 载入
@@ -85,14 +90,14 @@ export function PresetShelf({
                     onChange(presets.map((v) => (v.id === p.id ? { ...v, pinned: !v.pinned } : v))),
                 },
                 {
-                  label: '重命名',
-                  onClick: () => setEditing({ id: p.id, name: p.name, pinned: p.pinned }),
+                  label: '编辑预设',
+                  onClick: () => setEditing(structuredClone(p)),
                 },
                 { label: '删除预设', destructive: true, onClick: () => setRemoving(p) },
               ]}
             />
-          </div>
-        ))}
+          </div>;
+        })}
       </div>
       {!visible.length && (
         <p className="empty">
@@ -103,26 +108,18 @@ export function PresetShelf({
       )}
       {editing && (
         <Modal
-          title={editing.id ? '重命名预设' : '保存部署预设'}
+          title={editing.id ? '编辑部署预设' : '保存部署预设'}
           onClose={() => setEditing(undefined)}
         >
           <form
             onSubmit={(e) => {
               e.preventDefault();
               const name = editing.name.trim();
-              if (!name || presets.some((p) => p.id !== editing.id && p.name === name)) return;
-              if (editing.id)
-                onChange(presets.map((p) => (p.id === editing.id ? { ...p, name } : p)));
-              else if (choice)
-                onChange([
-                  ...presets,
-                  {
-                    ...structuredClone(choice),
-                    id: crypto.randomUUID(),
-                    name,
-                    pinned: editing.pinned,
-                  },
-                ]);
+              if (!canSave || !name || presets.some((p) => p.id !== editing.id && p.name === name)) return;
+              const targetIds = editing.targetIds.filter((id) => editingTargets.some((target) => target.id === id));
+              const next = { ...editing, id: editing.id || crypto.randomUUID(), name, targetIds,
+                overrides: selectedOverrides(targetIds, editing.overrides) };
+              onChange(editing.id ? presets.map((p) => p.id === editing.id ? next : p) : [...presets, next]);
               setEditing(undefined);
             }}
           >
@@ -138,14 +135,34 @@ export function PresetShelf({
             {presets.some((p) => p.id !== editing.id && p.name === editing.name.trim()) && (
               <p className="warning">名称已存在。</p>
             )}
-            <p className="note">
-              仅保存服务、目标、构建方式、备份选择和失败策略，不保存认证口令或本地快照。
-            </p>
+            {editing.id && <>
+              <Field label="服务">
+                <select value={db.services.some((service) => service.id === editing.serviceId) ? editing.serviceId : ''}
+                  onChange={(event) => setEditing({ ...editing, serviceId: event.target.value, targetIds: [], overrides: {} })}>
+                  <option value="" disabled>请选择服务</option>
+                  {db.services.map((service) => <option key={service.id} value={service.id}>{service.name}</option>)}
+                </select>
+              </Field>
+              <Field label="构建方式">
+                <select value={editing.build} onChange={(event) => setEditing({ ...editing, build: event.target.value === 'existing' ? 'existing' : 'rebuild' })}>
+                  <option value="rebuild">重新构建</option>
+                  <option value="existing">使用现有 JAR</option>
+                </select>
+              </Field>
+              <div className="stack" role="group" aria-label="部署目标">
+                {editingTargets.map((target) => <label className="check-row" key={target.id}>
+                  <input type="checkbox" checked={editing.targetIds.includes(target.id)} onChange={(event) => setEditing({
+                    ...editing, targetIds: event.target.checked ? [...editing.targetIds, target.id] : editing.targetIds.filter((id) => id !== target.id),
+                  })} />{target.name}{target.production && ' · 正式'}
+                </label>)}
+              </div>
+            </>}
+            <p className="note">载入预设后会重新预检并要求确认当前配置。</p>
             <div className="modal-actions">
               <Button variant="neutral" size="compact" type="button" onClick={() => setEditing(undefined)}>
                 取消
               </Button>
-              <Button variant="default" size="compact" type="submit">
+              <Button variant="default" size="compact" type="submit" disabled={!canSave}>
                 保存预设
               </Button>
             </div>

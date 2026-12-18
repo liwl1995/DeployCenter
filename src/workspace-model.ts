@@ -15,13 +15,15 @@ export const workspacePages = [
 ] as const;
 export type WorkspacePage = (typeof workspacePages)[number]['page'];
 export function presetReason(db: Database, p: Preset) {
-  if (!db.services.some((s) => s.id === p.serviceId))
-    return '预设引用的服务已删除，请重新保存预设。';
-  if (
-    !p.targetIds.length ||
-    p.targetIds.some((id) => !db.targets.some((t) => t.id === id && t.serviceId === p.serviceId))
-  )
-    return '预设中的目标已变化，请检查并重新保存。';
+  const service = db.services.find((item) => item.id === p.serviceId);
+  if (!service) return '预设引用的服务已删除（' + p.serviceId + '），请编辑预设并重新选择。';
+  const invalid = p.targetIds.filter((id) => !db.targets.some((t) => t.id === id && t.serviceId === p.serviceId));
+  if (invalid.length) return '部署目标已删除或归属已变化（' + invalid.join('、') + '），请编辑预设。';
+  if (!p.targetIds.length) return '尚未选择部署目标，请编辑预设。';
+  if (!service.root.trim()) return '请先填写服务的项目根目录。';
+  if (!service.jarDir.trim() || !service.jarName.trim()) return '请先配置服务的产物目录和本地 JAR 文件名。';
+  if (p.build === 'rebuild' && service.jdk && !db.jdks.some((item) => item.name === service.jdk))
+    return '构建 JDK 已删除，请先更新服务的构建配置。';
   return '';
 }
 /** 预设只带选择，仍进入既有 prepare / 确认 / start 安全边界。 */

@@ -15,7 +15,7 @@ import { recordTask, pruneHistory } from '../src/records';
 import { historyKey, serverIdentity } from '../src/config-transfer';
 import { mavenPathKey, normalizeMavenConfiguration } from '../src/maven';
 import { pendingSchedule, scheduleWindow, type ReleaseSchedule, type ScheduleCleanupPreview } from '../src/schedules';
-import type { ReleaseRun } from '../src/serial-release';
+import type { ReleaseComposition, ReleaseHistorySummary, ReleaseRun, ReleaseTemplate, ReleaseWorkspace } from '../src/serial-release';
 import type { Pin } from './contracts';
 import type { TaskSummary } from '../src/platform';
 import { summarizeTask, importedSummaries, unreadableTaskService, unreadableTaskNote, backupCleanupService } from '../src/history-model';
@@ -152,6 +152,7 @@ export class Storage {
           this.sql.pragma('user_version = ' + databaseVersion);
         })();
       }
+      this.sql.exec('CREATE TABLE IF NOT EXISTS release_history (id TEXT PRIMARY KEY, finished INTEGER NOT NULL, json TEXT NOT NULL); CREATE INDEX IF NOT EXISTS release_history_finished ON release_history(finished DESC);');
       // 附加历史表独立于现有记录结构，旧版程序仍可读取原有配置与历史。
       this.sql.exec('CREATE INDEX IF NOT EXISTS tasks_updated ON tasks(updated DESC);');
       this.sql.exec(`CREATE INDEX IF NOT EXISTS schedules_dispatch ON release_schedules(
@@ -369,9 +370,43 @@ export class Storage {
     return row ? JSON.parse(row.value) as ReleaseRun : undefined;
   }
   saveReleaseRun(run: ReleaseRun) {
-    this.sql.prepare(
-      "INSERT INTO app_meta VALUES ('serial-release',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-    ).run(JSON.stringify(run));
+    this.sql.transaction(() => {
+      this.sql.prepare(
+        "INSERT INTO app_meta VALUES ('serial-release',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+      ).run(JSON.stringify(run));
+      if (run.state !== 'done' || !run.id) return;
+      const summary: ReleaseHistorySummary = {
+        id: run.id, startedAt: run.startedAt, finishedAt: run.finishedAt ?? Date.now(),
+        failurePolicy: run.failurePolicy, message: run.message, pauses: run.pauses,
+        rows: run.rows.map(({ name, targets, state, taskId, elapsed, detail, unverifiedTargets, failureTarget }) =>
+          ({ name, targets, state, taskId, elapsed, detail, unverifiedTargets, failureTarget })),
+      };
+      this.sql.prepare('INSERT INTO release_history VALUES (?,?,?) ON CONFLICT(id) DO NOTHING')
+        .run(summary.id, summary.finishedAt, JSON.stringify(summary));
+    })();
+  }
+  releaseHistory(offset = 0): ReleaseHistorySummary[] {
+    return (this.sql.prepare('SELECT json FROM release_history ORDER BY finished DESC,id LIMIT 50 OFFSET ?')
+      .all(offset) as { json: string }[]).map((row) => JSON.parse(row.json));
+  }
+  releaseWorkspace(): ReleaseWorkspace {
+    const read = (key: string) => {
+      const record = this.sql.prepare('SELECT value FROM app_meta WHERE key=?').pluck().get(key);
+      return typeof record === 'string' ? JSON.parse(record) : undefined;
+    };
+    return { templates: read('release-templates') ?? [], draft: read('release-draft') };
+  }
+  saveReleaseDraft(draft?: ReleaseComposition) {
+    if (!draft?.rows.length) {
+      this.sql.prepare("DELETE FROM app_meta WHERE key='release-draft'").run();
+      return;
+    }
+    this.sql.prepare("INSERT INTO app_meta VALUES ('release-draft',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value WHERE value<>excluded.value")
+      .run(JSON.stringify(draft));
+  }
+  saveReleaseTemplates(templates: ReleaseTemplate[]) {
+    this.sql.prepare("INSERT INTO app_meta VALUES ('release-templates',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
+      .run(JSON.stringify(templates));
   }
   schedules(): ReleaseSchedule[] {
     if (!this.sql.open) return structuredClone(this.scheduleCache);
@@ -641,7 +676,7 @@ export class Storage {
     const policy = this.currentHistoryRetention();
     if (!policy.historyLimit && !policy.historyDays) return;
     const selection = this.retentionSelection(policy);
-    if (selection.records.length || selection.tasks.length) this.applyRetention(selection);
+    if (selection.records.length || selection.tasks.length || selection.releaseIds.length) this.applyRetention(selection);
   }
   private retentionSelection(policy: HistoryRetentionPolicy) {
     const cutoff = policy.historyDays
@@ -683,7 +718,13 @@ export class Storage {
         // 无法核对来源的任务不参与清理。
       }
     });
-    return { next, records, tasks };
+    const releaseIds = (policy.historyLimit || policy.historyDays)
+      ? (this.sql.prepare('SELECT id,finished FROM release_history ORDER BY finished DESC,id')
+        .all() as { id: string; finished: number }[])
+        .filter((row, index) => row.finished < cutoff || policy.historyLimit > 0 && index >= policy.historyLimit)
+        .map((row) => row.id)
+      : [];
+    return { next, records, tasks, releaseIds };
   }
   private retentionLogs(task: Task) {
     const files: { file: string; bytes: number }[] = [];
@@ -708,7 +749,7 @@ export class Storage {
     return {
       selection,
       files,
-      signature: JSON.stringify([selection.records, selection.tasks.map((task) => task.id), files]),
+      signature: JSON.stringify([selection.records, selection.tasks.map((task) => task.id), selection.releaseIds, files]),
       logBytes,
     };
   }
@@ -717,12 +758,14 @@ export class Storage {
     const { selection, signature, logBytes } = this.retentionPlan(policy);
     const token = randomUUID();
     this.retentionPreview = { token, policy: { ...policy }, signature, expiresAt: Date.now() + 5 * 60_000 };
-    return { token, records: selection.records.length, tasks: selection.tasks.length, logBytes };
+    return { token, records: selection.records.length, tasks: selection.tasks.length, logBytes,
+      ...(selection.releaseIds.length ? { releases: selection.releaseIds.length } : {}) };
   }
   estimateHistoryRetention(policy: HistoryRetentionPolicy): Omit<HistoryRetentionPreview, 'token'> {
     if (this.recovery) throw new Error('请先处理配置恢复');
     const { selection, logBytes } = this.retentionPlan(policy);
-    return { records: selection.records.length, tasks: selection.tasks.length, logBytes };
+    return { records: selection.records.length, tasks: selection.tasks.length, logBytes,
+      ...(selection.releaseIds.length ? { releases: selection.releaseIds.length } : {}) };
   }
   applyHistoryRetention(token: string, confirmed: boolean) {
     const plan = this.retentionPreview;
@@ -734,7 +777,8 @@ export class Storage {
       throw new Error('历史清理范围已变化，请重新预览');
     const outcome = { failed: 0 };
     const result = { appliedAt: Date.now(), policy: plan.policy, records: selection.records.length,
-      tasks: selection.tasks.length, logBytes: this.applyRetention(selection, files, outcome), failed: outcome.failed };
+      tasks: selection.tasks.length, ...(selection.releaseIds.length ? { releases: selection.releaseIds.length } : {}),
+      logBytes: this.applyRetention(selection, files, outcome), failed: outcome.failed };
     this.saveRetentionApplication('history', result);
     this.scheduleMaintenance();
     return result;
@@ -748,6 +792,8 @@ export class Storage {
     try {
       this.sql.transaction(() => {
         this.state = selection.next;
+        const removeRelease = this.sql.prepare('DELETE FROM release_history WHERE id=?');
+        for (const id of selection.releaseIds) removeRelease.run(id);
         for (const task of selection.tasks) {
           this.artifacts.forget(task.id);
           this.sql.prepare('DELETE FROM tasks WHERE id=?').run(task.id);

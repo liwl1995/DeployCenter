@@ -176,6 +176,20 @@ test.beforeEach(async ({}, info) => {
     store.saveTask(noisy);
     store.appendLog(noisy.id, '跨服务检索词 高频片段\n'.repeat(220));
   }
+  if (info.title.startsWith('串行发布清单恢复草稿')) {
+    const [example] = db.targets;
+    const rows = Array.from({ length: 60 }, (_, index) => {
+      const serviceId = 'fixture-release-' + index;
+      const targetId = 'fixture-target-' + index;
+      db.services.push({ ...service, id: serviceId, name: '清单样例 ' + index });
+      db.targets.push({ ...example, id: targetId, serviceId, name: '目标 ' + index, production: index === 0 });
+      return { serviceId, targetIds: [targetId], build: 'existing' as const, overrides: {}, note: '上次编排' };
+    });
+    store.saveConfig(db);
+    store.saveReleaseDraft({ rows: rows.map((row, index) => index === 0 ? { ...row, targetIds: [] } : row), policy: 'continue' });
+    store.saveReleaseTemplates([{ id: 'fixture-template', name: '常用版本',
+      composition: { rows: rows.map(({ note: _note, ...row }, index) => index === 0 ? { ...row, targetIds: [] } : row), policy: 'continue' } }]);
+  }
   store.close();
   app = await electron.launch({
     executablePath:
@@ -1057,9 +1071,18 @@ test('串行发布清单复用部署控件，确认后串行执行并进入完�
   await size(900, 600);
   await manifest.getByRole('button', { name: '添加服务', exact: true }).click();
   const add = page.getByRole('dialog', { name: '添加服务' });
-  await add.getByRole('checkbox', { name: db.services[0].name, exact: true }).check();
+  const pickSearch = add.getByRole('textbox', { name: '搜索待添加服务' });
+  await pickSearch.fill(db.services[0].name);
+  await add.getByRole('button', { name: '选中当前结果', exact: true }).click();
+  await pickSearch.fill(db.services[1].name);
   await add.getByRole('checkbox', { name: db.services[1].name, exact: true }).check();
+  await pickSearch.clear();
+  await expect(add.getByRole('checkbox', { name: db.services[0].name, exact: true })).toBeChecked();
   await add.getByRole('button', { name: '加入清单' }).click();
+  await manifest.getByRole('button', { name: '全部收起', exact: true }).click();
+  await expect(manifest.getByRole('group', { name: '构建方式' })).toHaveCount(0);
+  await manifest.getByRole('button', { name: '全部展开', exact: true }).click();
+  await expect(manifest.getByRole('group', { name: '构建方式' })).toHaveCount(2);
   const production = manifest.getByRole('checkbox', { name: '选择' + db.targets[1].name });
   await expect(production).not.toBeChecked();
   await manifest.getByRole('checkbox', { name: '选择' + db.targets[0].name }).check();
@@ -1106,6 +1129,8 @@ test('串行发布清单复用部署控件，确认后串行执行并进入完�
   await footer.getByRole('button', { name: '下一步：确认' }).click();
   const start = footer.getByRole('button', { name: '开始发布' });
   await expect(start).toBeDisabled();
+  await footer.getByRole('button', { name: '还有 1 项待确认' }).click();
+  await expect(manifest.getByPlaceholder(db.targets[1].name, { exact: true })).toBeFocused();
   await expect(manifest.locator('.confirm-target').first()).toContainText('远程文件');
   await expect(manifest.locator('.confirm-target-details[open], .release-review details[open]')).toHaveCount(0);
   await expect(manifest.getByRole('checkbox', { name: /已核对/ })).toHaveCount(0);
@@ -1138,6 +1163,12 @@ test('串行发布清单复用部署控件，确认后串行执行并进入完�
   await boundaries();
   await footer.getByRole('button', { name: '返回清单配置' }).click();
   await expect(production).not.toBeChecked();
+  await manifest.getByRole('button', { name: '清单操作' }).click();
+  await page.getByRole('menuitem', { name: '清单历史' }).click();
+  const archive = page.getByRole('dialog', { name: '清单历史' });
+  await expect(archive.getByText(/全部成功 · 2 个服务/)).toBeVisible();
+  await expect(archive.getByText(/旧清单结果/)).toBeVisible();
+  await archive.getByRole('button', { name: '关闭', exact: true }).click();
   await page.reload();
   await nav.getByRole('button', { name: '发布清单', exact: true }).click();
   await expect(manifest.getByRole('status').getByText('全部成功')).toBeVisible();
@@ -1154,6 +1185,33 @@ test('串行发布清单复用部署控件，确认后串行执行并进入完�
   await tasks.filter({ hasText: '批量部署' }).first().getByRole('button', { name: /更多任务/ }).click();
   await page.getByRole('menuitem', { name: '筛选同清单' }).click();
   await expect(tasks).toHaveCount(2);
+});
+
+test('串行发布清单恢复草稿，长清单折叠和清空时保留模板', async () => {
+  const page = await app.firstWindow();
+  await size(900, 600);
+  await page.getByRole('navigation', { name: '主导航' }).getByRole('button', { name: '发布清单', exact: true }).click();
+  const manifest = page.getByRole('region', { name: '发布清单', exact: true });
+  const restore = page.getByRole('dialog', { name: '恢复上次发布清单？' });
+  await restore.getByRole('button', { name: '关闭弹窗' }).click();
+  await expect(manifest.getByRole('button', { name: '添加服务' })).toBeDisabled();
+  await manifest.getByRole('button', { name: '处理上次草稿' }).click();
+  await restore.getByRole('button', { name: '恢复草稿' }).click();
+  await expect(manifest.locator('.release-service')).toHaveCount(60);
+  await expect(manifest.getByRole('checkbox', { name: '选择目标 0', exact: true })).not.toBeChecked();
+  await expect(manifest.getByRole('checkbox', { name: '选择目标 1', exact: true })).toBeChecked();
+  const collapseAt = performance.now();
+  await manifest.getByRole('button', { name: '全部收起', exact: true }).click();
+  await expect(manifest.locator('.release-targets')).toHaveCount(0);
+  console.log('60 项清单全部收起（含操作等待）', Math.round(performance.now() - collapseAt), 'ms');
+  await manifest.getByRole('button', { name: '清单操作' }).click();
+  await page.getByRole('menuitem', { name: '清空清单' }).click();
+  await page.getByRole('dialog', { name: '清空发布清单？' }).getByRole('button', { name: '清空清单' }).click();
+  await expect(manifest.getByText('清单里还没有服务')).toBeVisible();
+  await expect.poll(() => page.evaluate(async () => {
+    const state = await window.deployCenter!.releaseWorkspace();
+    return [state.draft?.rows.length ?? 0, state.templates[0].name, state.templates[0].composition.rows.length];
+  })).toEqual([0, '常用版本', 60]);
 });
 
 test('历史快照进入全页详情，保留日志并可切换目标', async () => {

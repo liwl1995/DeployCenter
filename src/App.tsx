@@ -11,8 +11,8 @@ import { ReleaseSchedules, type ScheduleViewState } from './ReleaseSchedules';
 import { settingsError } from './settings-validation';
 import { ConfigTransferDialog } from './ConfigTransferDialog';
 import { exportData, type ImportPreview, type TransferOptions } from './config-transfer';
-import { ReleaseManifest, type ReleaseDraft } from './ReleaseManifest';
-import type { ReleaseRun } from './serial-release';
+import { ReleaseManifest } from './ReleaseManifest';
+import { reusableComposition, type ReleaseComposition, type ReleaseDraft, type ReleaseRun } from './serial-release';
 import type { ReleaseSchedule, ReleaseScheduleView } from './schedules';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -337,6 +337,8 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
   const [releaseRun, setReleaseRun] = useState<ReleaseRun | null>(boot?.releaseRun ?? null);
   const [releaseShowRun, setReleaseShowRun] = useState(!!boot?.releaseRun);
   const [releaseDraft, setReleaseDraft] = useState<ReleaseDraft>([]);
+  const [releaseRestore, setReleaseRestore] = useState<ReleaseComposition>();
+  const [releaseWorkspaceLoaded, setReleaseWorkspaceLoaded] = useState(false);
   const [releasePolicy, setReleasePolicy] = useState<Database['settings']['failurePolicy'] | null>(null);
   const releasing = releaseRun?.state === 'running' || releaseRun?.state === 'cancelling';
   const [busy, setBusy] = useState(false);
@@ -415,6 +417,23 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
     if (boot?.directorySwitchError) notify('error', '数据目录切换失败', boot.directorySwitchError);
     else if (boot?.directoryActivated) notify('success', '已启用新数据目录', undefined, 4000);
   }, [boot?.directoryActivated, boot?.directorySwitchError, notify]);
+  useEffect(() => {
+    if (!desktop?.releaseWorkspace) return;
+    let active = true;
+    void desktop.releaseWorkspace().then(({ draft }) => {
+      if (!active) return;
+      setReleaseRestore(draft?.rows.length ? draft : undefined);
+      setReleaseWorkspaceLoaded(true);
+    }).catch((failure) => {
+      if (active) notify('error', '无法读取发布清单草稿', String(failure));
+    });
+    return () => { active = false; };
+  }, [desktop, notify]);
+  useEffect(() => {
+    if (!desktop || !releaseWorkspaceLoaded || releaseRestore) return;
+    void desktop.saveReleaseDraft({ rows: releaseDraft, policy: releasePolicy })
+      .catch((failure) => notify('error', '无法保存发布清单草稿', String(failure)));
+  }, [desktop, releaseWorkspaceLoaded, releaseRestore, releaseDraft, releasePolicy, notify]);
   const spaceWarned = useRef(false);
   useEffect(() => {
     if (!desktop || !desktopPreferences.lowSpaceAlert) { spaceWarned.current = false; return; }
@@ -450,6 +469,7 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
     if (desktop) {
       // 设置项在交互时立即提交，主进程同步写入；其余编辑仍合并频繁变更。
       if (savedSettings.current.failurePolicy !== db.settings.failurePolicy ||
+        savedSettings.current.releaseFailurePolicy !== db.settings.releaseFailurePolicy ||
         savedSettings.current.staleLockMinutes !== db.settings.staleLockMinutes ||
         savedSettings.current.allowMavenNonzero !== db.settings.allowMavenNonzero) {
         const settings = db.settings;
@@ -458,7 +478,8 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
           setStorageError('');
         }).catch((error) => {
           setDb((old) => old.settings === settings ? { ...old, settings: { ...settings,
-            failurePolicy: savedSettings.current.failurePolicy, staleLockMinutes: savedSettings.current.staleLockMinutes,
+            failurePolicy: savedSettings.current.failurePolicy,
+            releaseFailurePolicy: savedSettings.current.releaseFailurePolicy, staleLockMinutes: savedSettings.current.staleLockMinutes,
             allowMavenNonzero: savedSettings.current.allowMavenNonzero } } : old);
           notify('error', '设置保存失败', settingsError(error));
         });
@@ -1029,9 +1050,6 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
       services,
       targets: db.targets.filter((t) => !removed.has(t.id)),
       servers: entity === 'server' ? db.servers.filter((s) => s.id !== id) : db.servers,
-      presets: (db.presets || [])
-        .filter((p) => entity !== 'service' || p.serviceId !== id)
-        .map((p) => ({ ...p, targetIds: p.targetIds.filter((tid) => !removed.has(tid)) })),
       lastService: current?.id || '',
       lastTargets: db.lastTargets.filter((tid) => !removed.has(tid)),
     };
@@ -1922,7 +1940,15 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
           {page === 'release-manifest' && desktop && (
             <ReleaseManifest api={desktop} db={db} run={releaseRun} liveTask={currentTask} showRun={releaseShowRun} setShowRun={setReleaseShowRun}
               draft={releaseDraft} setDraft={setReleaseDraft} saved={saved} board={serviceScrollRef}
-              policy={releasePolicy} onPolicy={setReleasePolicy}
+              policy={releasePolicy} onPolicy={setReleasePolicy} onNotify={notify}
+              restoreDraft={releaseRestore} onRestore={(restore) => {
+                if (restore && releaseRestore) {
+                  const value = reusableComposition(releaseRestore, db);
+                  setReleaseDraft(value.rows);
+                  setReleasePolicy(value.policy);
+                }
+                setReleaseRestore(undefined);
+              }}
               blocked={busy || taskRunning || !!recovery || unfinished.length > 0}
               onCopy={(value) => void copy(value)}
               onHistory={(releaseId) => {

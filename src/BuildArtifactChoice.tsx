@@ -3,12 +3,13 @@ import { Button } from './design/ui/button';
 import { SegmentedControl } from './design/ui/segmented-control';
 import type { Task } from './model';
 
-export function BuildModeChoice({ mode, onMode }: {
+export function BuildModeChoice({ mode, onMode, disabled }: {
   mode: Task['build'];
+  disabled?: boolean;
   onMode: (mode: Task['build']) => void;
 }) {
   return <SegmentedControl aria-label="构建方式" size="sm" className="build-mode-choice" value={mode} onValueChange={onMode}
-    items={[{ value: 'rebuild', label: '重新构建' }, { value: 'existing', label: '使用现有 JAR' }]} />;
+    items={[{ value: 'rebuild', label: '重新构建', disabled }, { value: 'existing', label: '使用现有 JAR', disabled }]} />;
 }
 
 export function BuildArtifactChoice({

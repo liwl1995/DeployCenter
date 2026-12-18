@@ -100,6 +100,7 @@ export type Target = {
 };
 export type Settings = {
   failurePolicy: 'stop' | 'continue';
+  releaseFailurePolicy?: 'stop' | 'continue';
   theme: 'system' | 'light' | 'dark';
   allowMavenNonzero: boolean;
   historyLimit: number; // 0 表示无上限
@@ -646,6 +647,7 @@ export function validDatabase(data: unknown): data is Database {
     ) &&
     object(d.settings) &&
     ['stop', 'continue'].includes(d.settings.failurePolicy) &&
+    (d.settings.releaseFailurePolicy === undefined || ['stop', 'continue'].includes(d.settings.releaseFailurePolicy)) &&
     ['system', 'light', 'dark'].includes(d.settings.theme) &&
     typeof d.settings.allowMavenNonzero === 'boolean' &&
     Number.isInteger(d.settings.historyLimit) &&

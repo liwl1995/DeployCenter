@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { z } from 'zod';
 import { validDatabase, type Database, type Server } from '../src/model';
+import { releaseNoteLimit, selectedOverrides } from '../src/serial-release';
 import { isMavenExecutable, mavenPathKey } from '../src/maven';
 import { emptyDatabase, staleLockMinutesRange } from '../src/defaults';
 import type { Approval, PrepareRequest } from '../src/platform';
@@ -28,7 +29,7 @@ export const prepareSchema = z.object({
   historyId: z.string().max(150).optional(),
   dryRun: z.boolean().optional(),
   retryOf: id.optional(),
-  note: z.string().max(2000).optional(),
+  note: z.string().max(releaseNoteLimit, '备注最多 2000 个字符').optional(),
   observationOverrides: z
     .record(
       z.string(),
@@ -43,7 +44,14 @@ export const approvalSchema = z.object({
   protectCurrent: z.boolean(),
 });
 export const credentialsSchema = z.record(z.string(), z.string().max(8192));
-export const parsePrepare = (v: unknown): PrepareRequest => prepareSchema.parse(v);
+export function filterPreparedOverrides(value: unknown) {
+  if (!value || typeof value !== 'object') return value;
+  const request = value as PrepareRequest;
+  if (!Array.isArray(request.targetIds) || !request.targetIds.every((id) => typeof id === 'string')) return value;
+  return { ...request, overrides: selectedOverrides(request.targetIds, request.overrides),
+    observationOverrides: request.observationOverrides && selectedOverrides(request.targetIds, request.observationOverrides) };
+}
+export const parsePrepare = (v: unknown): PrepareRequest => prepareSchema.parse(filterPreparedOverrides(v));
 export const parseApproval = (v: unknown): Approval => approvalSchema.parse(v);
 const clean = (s: string, label: string) => {
   if (/[\r\n\0]/.test(s)) throw new Error(label + '不能包含控制字符');

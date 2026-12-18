@@ -109,7 +109,7 @@ export class Controller {
     const reason = this.options.operationBlock?.(task);
     if (reason) throw new Error(reason);
   }
-  async prepare(value: unknown, owned = false) {
+  async prepare(value: unknown, owned = false, javaChecks?: Map<string, Promise<string>>) {
     this.assertRelease(owned);
     if (this.storage.recovery) throw new Error('请先确认配置恢复，禁止覆盖原始数据');
     if (this.storage.hasUnreadableTasks())
@@ -174,6 +174,7 @@ export class Controller {
         service,
         db.jdks,
         path.join(this.storage.dataDir, 'tmp'),
+        {}, undefined, javaChecks,
       );
       const file = localJar(service);
       const info = await stat(file).catch(() => undefined);
@@ -282,7 +283,7 @@ export class Controller {
     });
     for (const [key, value] of this.prepared)
       if (value.until < Date.now()) this.prepared.delete(key);
-    return { task, token };
+    return { task, token, allowMavenNonzero: resolved ? db.settings.allowMavenNonzero : undefined };
   }
   private async credentials(task: Task, values: unknown) {
     const provided = credentialsSchema.parse(values);

@@ -883,6 +883,27 @@ hr {
   min-width: 0;
   overflow-wrap: anywhere;
 }
+.modal-content:has(> .release-picker) { display: flex; overflow: hidden; }
+.release-picker { display: flex; flex-direction: column; width: 100%; min-height: 0; }
+.release-pick-toolbar { margin-bottom: var(--space-3); flex: none; }
+.release-add { overflow: auto; align-content: start; }
+.release-pick-toolbar input { min-width: 8rem; }
+.release-add > label {
+  min-height: var(--control-sm);
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-control);
+}
+.release-add > label:hover { background: var(--bg-subtle); }
+.release-service-problem { margin: 0; }
+.release-target-policy { justify-content: space-between; }
+.release-check-feedback {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--warning-text);
+}
+.release-run-row .compact-status.progress { color: var(--action-text); }
 .release-add,
 .release-run-list {
   display: grid;

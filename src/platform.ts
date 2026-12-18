@@ -121,6 +121,7 @@ export type DesktopEvent =
   | { kind: 'open-service'; serviceId: string }
   | { kind: 'open-schedules'; planId?: string }
   | { kind: 'schedules'; schedules: import('./schedules').ReleaseScheduleView[] }
+  | { kind: 'release-preview-progress'; processed: number; total: number }
   | { kind: 'release-run'; run: ReleaseRun }
   | {
       kind: 'log';
@@ -160,7 +161,12 @@ export type DesktopEvent =
 export interface DesktopAPI {
   releaseState(): Promise<ReleaseRun | null>;
   importLegacyRelease(raw: string): Promise<void>;
-  previewRelease(requests: ReleaseRequest[]): Promise<ReleaseReview>;
+  releaseHistory(offset: number): Promise<import('./serial-release').ReleaseHistorySummary[]>;
+  releaseWorkspace(): Promise<import('./serial-release').ReleaseWorkspace>;
+  saveReleaseDraft(draft?: import('./serial-release').ReleaseComposition): Promise<void>;
+  saveReleaseTemplate(draft: import('./serial-release').ReleaseComposition, name: string, id?: string): Promise<import('./serial-release').ReleaseTemplate[]>;
+  removeReleaseTemplate(id: string): Promise<import('./serial-release').ReleaseTemplate[]>;
+  previewRelease(requests: ReleaseRequest[], resume?: boolean): Promise<ReleaseReview>;
   startRelease(token: string, credentials: Record<string, string>, approval: Approval,
     policy: PrepareRequest['failurePolicy'], resume: boolean): Promise<void>;
   checkRelease(): Promise<void>;

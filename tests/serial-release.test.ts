@@ -7,6 +7,8 @@ import { seed, type Task } from '../src/model';
 import type { Approval, DesktopAPI, PrepareRequest } from '../src/platform';
 import { SerialRelease } from '../electron/serial-release';
 import { Storage } from '../electron/storage';
+import { saveReleaseComposition, saveReleaseTemplate } from '../electron/release-composition';
+import { nextReleaseDraft, type ReleaseComposition } from '../src/serial-release';
 import { DataDirectory, migrationDestination } from '../electron/data-directory';
 import { Controller } from '../electron/controller';
 import { ReleaseScheduler, scheduleConfiguration, schedulePins } from '../electron/scheduler';
@@ -92,6 +94,98 @@ function fixture() {
 }
 
 describe('串行发布清单', () => {
+  it('汇总所有服务的预检错误，忽略未选择目标的覆盖且不给发布令牌', async () => {
+    const f = fixture();
+    const requests = f.requests.map((row) => ({ ...row,
+      observationOverrides: { ignored: { seconds: -1 } },
+    }));
+    f.prepare.mockRejectedValueOnce(new Error('ENOENT: no such file or directory'))
+      .mockRejectedValueOnce(new Error('未配置构建 JDK'));
+    const progress = vi.fn();
+    const blocked = await f.release.preview(requests, false, progress);
+    expect(blocked).toMatchObject({ token: '', previews: [], problems: [
+      { serviceId: requests[0].serviceId, reason: expect.stringContaining('路径不存在') },
+      { serviceId: requests[1].serviceId, reason: '未配置构建 JDK' },
+    ] });
+    expect(progress.mock.calls).toEqual([[1, 2], [2, 2]]);
+    expect(f.prepare.mock.calls.every(([request]) =>
+      Object.keys(request.observationOverrides ?? {}).length === 0)).toBe(true);
+    expect(() => f.release.begin(blocked.token, {}, approval, 'stop', false)).toThrow('确认已过期');
+    const review = await f.release.preview(requests);
+    const now = vi.spyOn(Date, 'now').mockReturnValue(review.expiresAt! + 1);
+    try { expect(() => f.release.begin(review.token, {}, approval, 'stop', false)).toThrow('确认已过期'); }
+    finally { now.mockRestore(); }
+  });
+
+  it('草稿仅保留待授权文件引用，模板和下一轮移除单次覆盖', async () => {
+    const f = fixture();
+    const database = seed();
+    const target = database.targets[0];
+    const formal = { ...target, id: 'formal-target', production: true };
+    database.targets = [{ ...target, production: false }, formal];
+    f.store.saveConfig(database);
+    const jar = { path: 'demo.jar', size: 100, sha256: 'a'.repeat(64) };
+    const value: ReleaseComposition = {
+      policy: 'continue', rows: [{
+        serviceId: target.serviceId, targetIds: [target.id, formal.id], build: 'existing',
+        overrides: { [target.id]: target.backup }, targetPolicy: 'continue',
+        jarPath: jar.path, jar, note: '本次备注',
+      }],
+    };
+    saveReleaseComposition(f.store, value);
+    const draft = f.store.releaseWorkspace().draft!;
+    expect(draft.rows[0]).toMatchObject({ targetIds: [target.id], jar, note: '本次备注' });
+    expect(draft.rows[0].jarPath).toBeUndefined();
+    const [template] = saveReleaseTemplate(f.store, value, '常用清单');
+    expect(template.composition).toMatchObject({ policy: 'continue', rows: [{
+      build: 'existing', targetIds: [target.id], targetPolicy: 'continue', overrides: {},
+    }] });
+    expect(template.composition.rows[0].jar).toBeUndefined();
+    expect(template.composition.rows[0].note).toBeUndefined();
+    expect(nextReleaseDraft(value.rows, database)[0]).toEqual({
+      serviceId: target.serviceId, build: 'existing', targetIds: [target.id], overrides: {},
+    });
+    saveReleaseComposition(f.store, { rows: [], policy: null });
+    expect(f.store.releaseWorkspace()).toEqual({ templates: [template] });
+  });
+
+  it('恢复执行时拒绝原自选 JAR 的同路径同大小替换', async () => {
+    const f = fixture();
+    const request = { ...f.requests[0], build: 'existing' as const, jarPath: path.resolve(f.dir, 'demo.jar') };
+    const jar = { path: request.jarPath, size: 100, sha256: 'a'.repeat(64) };
+    f.store.saveReleaseRun({ id: 'RL-resume', state: 'paused', failurePolicy: 'stop', message: '等待复核',
+      rows: [{ request, jar, name: f.services[0].name, targets: ['验收目标'], state: 'queued' }] });
+    const resumed = f.make();
+    const prepare = f.prepare.getMockImplementation()!;
+    f.prepare.mockImplementation(async (value) => {
+      const result = await prepare(value);
+      result.task.artifact = { ...result.task.artifact, ...jar, sha256: 'b'.repeat(64) };
+      return result;
+    });
+    const blocked = await resumed.preview([request], true);
+    expect(blocked.problems?.[0].reason).toContain('无法确认所选 JAR 与原文件一致');
+    const normalPreview = await resumed.preview([request]);
+    expect(() => resumed.begin(normalPreview.token, {}, approval, 'stop', true))
+      .toThrow('无法确认所选 JAR 与原文件一致');
+    expect(f.start).not.toHaveBeenCalled();
+  });
+
+  it('清单摘要独立保留，清理预览与实际删除一致', () => {
+    const f = fixture();
+    const finished = Date.now();
+    for (const [index, request] of f.requests.entries()) {
+      const row = { name: f.services[index].name, targets: ['验收目标'], state: 'success' as const, request };
+      f.store.saveReleaseRun({ id: 'RL-fixture-' + index, state: 'done', failurePolicy: 'stop',
+        message: '全部成功', rows: [row], startedAt: finished - 1000, finishedAt: finished + index });
+    }
+    expect(f.store.releaseHistory().map(({ id }) => id)).toEqual(['RL-fixture-1', 'RL-fixture-0']);
+    expect(f.store.releaseHistory()[0].rows[0]).not.toHaveProperty('request');
+    const preview = f.store.previewHistoryRetention({ historyLimit: 1, historyDays: 0 });
+    expect(preview.releases).toBe(1);
+    expect(f.store.applyHistoryRetention(preview.token, true).releases).toBe(1);
+    expect(f.store.releaseHistory().map(({ id }) => id)).toEqual(['RL-fixture-1']);
+  });
+
   it('主进程在提交派发前拒绝启动时，保留可重新确认的服务且不自动继续', async () => {
     const f = fixture();
     f.start.mockRejectedValueOnce(new Error('无法解密保存的凭据'));
@@ -232,7 +326,11 @@ describe('串行发布清单', () => {
       expect(f.store.schedules()[0].state).toBe('waiting');
       expect(workers).toHaveLength(1);
     } finally { unblock(); }
-    await vi.waitFor(() => expect(workers).toHaveLength(2));
+    // 第二项启动前还会重跑 Git 和本机检查，繁忙环境下可能超过默认等待时间。
+    await vi.waitFor(() => {
+      expect(release.get()?.state, release.get()?.message).toBe('running');
+      expect(workers).toHaveLength(2);
+    }, { timeout: 8000 });
     workers[0].exit();
     expect(controller.active()).toBe(true);
     complete(1);

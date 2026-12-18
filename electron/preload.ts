@@ -20,7 +20,12 @@ window.addEventListener('beforeunload', (event) => {
 const api: DesktopAPI = {
   releaseState: () => invoke('release-state'),
   importLegacyRelease: (raw) => invoke('release-import-legacy', raw),
-  previewRelease: (requests) => invoke('release-preview', requests),
+  releaseHistory: (offset) => invoke('release-history', offset),
+  releaseWorkspace: () => invoke('release-workspace'),
+  saveReleaseDraft: (value) => invoke('release-draft', value),
+  saveReleaseTemplate: (value, name, id) => invoke('release-template-save', value, name, id),
+  removeReleaseTemplate: (id) => invoke('release-template-remove', id),
+  previewRelease: (requests, resume) => invoke('release-preview', requests, resume),
   startRelease: (token, credentials, approval, policy, resume) =>
     invoke('release-start', token, credentials, approval, policy, resume),
   checkRelease: () => invoke('release-check'),

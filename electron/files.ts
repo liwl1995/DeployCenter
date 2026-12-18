@@ -226,6 +226,7 @@ export async function resolveBuild(
   options: ProcessOptions = {},
   // 单独记录已通过的环节，避免 Wrapper 缺失时误报 JDK 或工作目录失败。
   probe?: { full: boolean; onJava: (version: string) => void; onDirectory: (cwd: string) => void },
+  javaChecks?: Map<string, Promise<string>>,
 ) {
   const root = path.resolve(s.root),
     cwd = resolveLocal(root, s.workDir);
@@ -236,7 +237,14 @@ export async function resolveBuild(
     ...process.env, JAVA_HOME: path.resolve(jdk.path),
     PATH: path.join(jdk.path, 'bin') + path.delimiter + (process.env.PATH || process.env.Path || ''),
   };
-  const version = await checkJdk(jdk.path, { ...options, env }, !!probe?.full);
+  // 缓存由一轮清单预览独占。构建目录、工具路径和实际派发仍逐项检查。
+  const javaKey = path.resolve(jdk.path);
+  let check = javaChecks?.get(javaKey);
+  if (!check) {
+    check = checkJdk(jdk.path, { ...options, env }, !!probe?.full);
+    javaChecks?.set(javaKey, check);
+  }
+  const version = await check;
   probe?.onJava(version);
   if (!(await stat(cwd).catch(() => undefined))?.isDirectory()) throw new Error('构建工作目录不存在：' + cwd);
   probe?.onDirectory(cwd);

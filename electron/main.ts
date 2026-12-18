@@ -41,6 +41,7 @@ import { WorkbenchRecovery } from './workbench-recovery';
 import { workbenchHeader, workbenchPath, workbenchScope } from './workbench';
 import { ReleaseScheduler } from './scheduler';
 import { checkScheduleReadiness, reschedulePlan, scheduleViews } from './schedule-adjustment';
+import { saveReleaseComposition, saveReleaseTemplate } from './release-composition';
 import { SerialRelease } from './serial-release';
 import { pendingSchedule } from '../src/schedules';
 import { ServiceOperations } from './service-operations';
@@ -575,7 +576,7 @@ async function boot() {
     const assertNoRelease = () => {
       if (releaseBusy()) throw new Error('串行发布清单正在执行，请等待或取消清单');
     };
-    const prepareDeployment = (value: unknown, owned = false) => {
+    const prepareDeployment = (value: unknown, owned = false, javaChecks?: Map<string, Promise<string>>) => {
       const request = z.object({ jarPath: z.string().optional() }).passthrough().parse(value);
       if (
         request.jarPath &&
@@ -586,7 +587,7 @@ async function boot() {
         !storage.artifacts.sources().some((s) => s.path === request.jarPath)
       )
         throw new Error('请通过系统对话框选择 JAR，或使用服务配置的产物');
-      return controller.prepare(value, owned);
+      return controller.prepare(value, owned, javaChecks);
     };
     release = new SerialRelease({
       prepare: prepareDeployment,
@@ -1020,8 +1021,20 @@ async function boot() {
     handle('confirm-recovery', () => storage.confirmRecovery());
     handle('prepare', (value) => prepareDeployment(value));
     handle('release-state', () => release.get());
+    handle('release-history', (offset) => storage.releaseHistory(z.number().int().min(0).max(100000).parse(offset)));
+    handle('release-workspace', () => storage.releaseWorkspace());
+    handle('release-draft', (value) => saveReleaseComposition(storage, value));
+    handle('release-template-save', (value, name, key) => saveReleaseTemplate(storage, value, name,
+      key === undefined ? undefined : id(key)));
+    handle('release-template-remove', (key) => {
+      const templateId = id(key);
+      const templates = storage.releaseWorkspace().templates.filter((item) => item.id !== templateId);
+      storage.saveReleaseTemplates(templates);
+      return templates;
+    });
     handle('release-import-legacy', (value) => release.importLegacy(text(value, 5 * 1024 * 1024)));
-    handle('release-preview', (requests) => release.preview(requests));
+    handle('release-preview', (requests, resume) => release.preview(requests, resume === true,
+      (processed, total) => emit({ kind: 'release-preview-progress', processed, total })));
     handle('release-start', (token, credentials, approval, policy, resume) =>
       release.begin(text(token, 100), credentials, approval, policy, z.boolean().parse(resume)));
     handle('release-check', () => release.check());

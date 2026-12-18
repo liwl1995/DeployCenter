@@ -125,6 +125,7 @@ export type HistoryRetentionPreview = {
   token: string;
   records: number;
   tasks: number;
+  releases?: number;
   logBytes: number;
 };
 export type HistoryRetentionApplied = Omit<HistoryRetentionPreview, 'token'> & {
