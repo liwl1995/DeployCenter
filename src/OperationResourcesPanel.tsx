@@ -1,4 +1,7 @@
-import { useEffect, useEffectEvent, useId, useRef, useState, type RefObject } from 'react';
+import { Copy } from 'lucide-react';
+import { copyText } from './clipboard';
+import { ToastContext } from './Toast';
+import { useContext, useEffect, useEffectEvent, useId, useRef, useState, type RefObject } from 'react';
 import { ChevronDown, Coffee, Gauge, RefreshCw } from 'lucide-react';
 import { Button } from './design/ui/button';
 import { CredentialPrompt } from './DesktopViews';
@@ -168,7 +171,11 @@ function HostFacts({ sample, lastAvailable }: { sample: ServerResources; lastAva
 
 function JavaFacts({ sample }: { sample: JavaResources }) {
   const container = sample.source === 'container';
-  const fact = (label: string, value: string | number | undefined) => <div><dt>{label}</dt><dd>{value ?? '无法读取'}</dd></div>;
+  const notify = useContext(ToastContext);
+  const fact = (label: string, value: string | number | undefined, copyable = false) => <div><dt>{label}</dt><dd>{value ?? '无法读取'}
+    {copyable && value !== undefined && <Button type="button" size="icon-compact" variant="ghost" aria-label={'复制' + label}
+      onClick={() => void copyText(String(value)).then(() => notify('info', '已复制'), (error) => notify('error', '复制失败', String(error)))}>
+      <Copy size={14} /></Button>}</dd></div>;
   return <>
     {sample.state !== 'matched' && <p className="note" role="status">
       {sample.state === 'stopped' ? '容器已停止。' : sample.state === 'ambiguous'
@@ -176,13 +183,13 @@ function JavaFacts({ sample }: { sample: JavaResources }) {
     </p>}
     {(sample.state === 'matched' || !!sample.mappings?.length) && <dl className="operation-facts">
       {sample.state === 'matched' && <>
-        {fact(container ? '容器内 PID' : '宿主机 PID', sample.pid)}
+        {fact(container ? '容器内 PID' : '宿主机 PID', sample.pid, true)}
         {fact('进程运行时长', duration(sample.uptime))}
         {fact('Java 版本', sample.version)}
         {fact('进程 CPU（运行期间平均）', sample.cpu === undefined ? undefined : sample.cpu.toFixed(1) + '%')}
         {fact('进程常驻内存（RSS）', sample.rss === undefined ? undefined : resourceBytes(sample.rss))}
         {sample.maxHeap !== undefined && fact('启动参数中的 JVM 最大堆', resourceBytes(sample.maxHeap))}
-        {fact(container ? '容器内监听端口' : '宿主机监听端口', sample.ports?.join('、') || '未读取到，可能受权限或工具限制')}
+        {fact(container ? '容器内监听端口' : '宿主机监听端口', sample.ports?.join('、') || '未读取到，可能受权限或工具限制', !!sample.ports?.length)}
       </>}
       {container && fact('宿主机端口 → 容器端口', sample.mappings?.join('、') || '未配置端口映射')}
     </dl>}

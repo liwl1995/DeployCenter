@@ -1,5 +1,5 @@
 import { ConfirmTargets } from './ConfirmTargets';
-import { GitBranch, Loader2, Rocket } from 'lucide-react';
+import { GitBranch, Rocket } from 'lucide-react';
 import { useState } from 'react';
 import { ArtifactInfo } from './ArtifactInfo';
 import { ConfirmWarning, confirmationWarnings } from './ConfirmWarning';
@@ -89,7 +89,7 @@ export function Confirm({
         <Button
           data-confirm
           variant="default" size="compact"
-          aria-busy={starting}
+          busy={starting}
           disabled={
             starting ||
             (production && (fixture ? word !== 'DEPLOY' : !confirmProduction(initial, names))) ||
@@ -134,7 +134,7 @@ export function Confirm({
             }
           }}
         >
-          {starting ? <Loader2 className="spin" size={17} /> : <Rocket size={17} />}
+          <Rocket size={17} />
           {schedule
             ? changingTime ? '确认改期' : '确认计划'
             : initial.dryRun

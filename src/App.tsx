@@ -49,7 +49,7 @@ import { copyText } from './clipboard';
 import { createTask, startTask, tick, cancelTask, requestFailure } from './engine';
 import { recordTask, pruneHistory, canRollback as rollbackAllowed, historyLogs } from './records';
 import { CredentialSession } from './credentials';
-import { Badge, Card, Field, Modal, PathInput, download, hasOpenModal } from './ui';
+import { Badge, Card, Field, Modal, download, hasOpenModal } from './ui';
 import { ServiceForm, ServerForm, TargetForm } from './forms';
 import { DraftModal, useDiscardChanges } from './UnsavedChanges';
 import { IconPicker } from './IconPicker';
@@ -116,7 +116,7 @@ import {
 } from './DesktopViews';
 import { OnlineLogsWorkspace } from './OnlineLogsWorkspace';
 import { OperationsWorkspace } from './OperationsWorkspace';
-import { GlobalToast, ToastContext, type Notify, type ToastNotice } from './Toast';
+import { enqueueToast, GlobalToast, ToastContext, type Notify, type ToastNotice } from './Toast';
 import { shortReason } from './compact-list';
 import type { OperationStatus } from './operations';
 
@@ -130,8 +130,7 @@ type Dialog =
   | { kind: 'confirm'; task: Task; token?: string; returnFocus?: HTMLElement; schedule?: boolean; plan?: ReleaseSchedule; reschedule?: boolean }
   | { kind: 'cancel' }
   | { kind: 'history'; value: History }
-  | { kind: 'delete'; entity: 'service' | 'target' | 'server' | 'jdk'; id: string }
-  | { kind: 'jdk' }
+  | { kind: 'delete'; entity: 'service' | 'target' | 'server'; id: string }
   | null;
 const uid = () => Math.random().toString(36).slice(2, 10);
 const isActive = (t: Task | null) => !!t && ['running', 'cancelling'].includes(t.status);
@@ -303,7 +302,6 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
     document.addEventListener('keydown', search);
     return () => document.removeEventListener('keydown', search);
   }, []);
-  const [jdkPath, setJdkPath] = useState('');
   const [iconPicker, setIconPicker] = useState<{ kind: EntityIconKind; id: string } | null>(null);
   const iconPickerEntity = iconPicker
     ? iconPicker.kind === 'service'
@@ -371,7 +369,8 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
   );
   const [inspected, setInspected] = useState(-1);
   const viewedTarget = Math.max(0, Math.min(inspected < 0 ? task?.active ?? 0 : inspected, (task?.targets.length || 1) - 1));
-  const [toast, setToast] = useState<ToastNotice>();
+  const [toasts, setToasts] = useState<ToastNotice[]>([]);
+  const toast = toasts[0];
   const toastId = useRef(0);
   const [storageError, setStorageError] = useState('');
   const [historyFilter, setHistoryFilter] = useState('all');
@@ -397,8 +396,9 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
   const effective = (t: Target) => overrides[t.id] || t.backup;
   const notify = useCallback<Notify>((kind, title, description, duration) => {
     const safe = description ? shortReason(credentials.current.redact(description).trim()) : undefined;
-    setToast({ id: ++toastId.current, kind, title: credentials.current.redact(title),
-      description: safe && safe.length > 280 ? safe.slice(0, 280) + '…' : safe, duration });
+    const notice = { id: ++toastId.current, kind, title: credentials.current.redact(title),
+      description: safe && safe.length > 280 ? safe.slice(0, 280) + '…' : safe, duration };
+    setToasts((old) => enqueueToast(old, notice));
   }, []);
   useEffect(() => {
     if (boot?.directorySwitchError) notify('error', '数据目录切换失败', boot.directorySwitchError);
@@ -419,7 +419,7 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
     const timer = setInterval(check, 5 * 60_000);
     return () => { active = false; clearInterval(timer); };
   }, [desktopPreferences.lowSpaceAlert, desktopPreferences.lowSpaceGB, notify]);
-  const dismissToast = useCallback((id: number) => setToast((old) => old?.id === id ? undefined : old), []);
+  const dismissToast = useCallback((id: number) => setToasts((old) => old.filter((item) => item.id !== id)), []);
   async function saveSidebarOrder(sidebarServiceOrder: string[]) {
     if (savingSidebarOrder) return;
     const changes = { sidebarServiceOrder, sortSidebarByDeployment: false };
@@ -977,23 +977,21 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
       hasOldJar: false,
     };
   }
-  function entityRemovalReason(entity: 'service' | 'target' | 'server' | 'jdk', id: string) {
+  function entityRemovalReason(entity: 'service' | 'target' | 'server', id: string) {
     if (taskRunning) return '任务执行或取消中，不能删除配置。';
     if (
       unfinished.some((t) =>
         entity === 'service'
           ? t.service.id === id
-          : entity === 'jdk'
-            ? t.service.jdk === id
-            : t.targets.some((r) =>
+          : t.targets.some((r) =>
                 entity === 'target' ? r.target.id === id : r.server.id === id,
               ),
       )
     )
       return '有未处理的中断任务引用此配置，请先核实结果。';
-    return entity === 'server' || entity === 'jdk' ? deletionReason(db, entity, id) : '';
+    return entity === 'server' ? deletionReason(db, entity, id) : '';
   }
-  async function removeEntity(entity: 'service' | 'target' | 'server' | 'jdk', id: string) {
+  async function removeEntity(entity: 'service' | 'target' | 'server', id: string) {
     const reason = entityRemovalReason(entity, id);
     if (reason) throw new Error(reason);
     const removed = new Set(
@@ -1010,7 +1008,6 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
       services,
       targets: db.targets.filter((t) => !removed.has(t.id)),
       servers: entity === 'server' ? db.servers.filter((s) => s.id !== id) : db.servers,
-      jdks: entity === 'jdk' ? db.jdks.filter((j) => j.name !== id) : db.jdks,
       presets: (db.presets || [])
         .filter((p) => entity !== 'service' || p.serviceId !== id)
         .map((p) => ({ ...p, targetIds: p.targetIds.filter((tid) => !removed.has(tid)) })),
@@ -1225,6 +1222,10 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
       <MoreMenu
         label={'更多服务器' + s.name + '操作'}
         actions={[
+          {
+            label: s.auth === 'alias' ? '复制 SSH 别名' : '复制服务器地址',
+            onClick: () => void copy(s.auth === 'alias' ? s.alias : s.host),
+          },
           {
             label: '复制新增',
             onClick: () => setDialog({ kind: 'server', value: cloneServer(s), copying: true }),
@@ -1882,32 +1883,10 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
               api={desktop}
               db={db}
               checks={buildEnvironmentChecks}
-              onChangeMaven={setDb}
+              onChange={setDb}
               onNotify={notify}
               onCopy={(value) => void copy(value)}
-              onAdd={() => { setJdkPath(''); setDialog({ kind: 'jdk' }); }}
-              onDelete={(name) => setDialog({ kind: 'delete', entity: 'jdk', id: name })}
-              deletionReason={(name) => entityRemovalReason('jdk', name)}
-              onScan={desktop ? () =>
-                void nativeAction(async () => {
-                  const found = await desktop!.detectJdks();
-                  setDb((old) => ({
-                    ...old,
-                    jdks: [
-                      ...old.jdks,
-                      ...found.filter(
-                        (j) =>
-                          !old.jdks.some(
-                            (x) =>
-                              x.name === j.name ||
-                              x.path.toLowerCase() === j.path.toLowerCase(),
-                          ),
-                      ),
-                    ],
-                  }));
-                  notify('info', 'JDK 检测完成', '检测到 ' + found.length + ' 个完整 JDK，已收录尚未配置的 JDK。');
-                }) : undefined
-              }
+              schedules={schedules} unfinished={unfinished} taskRunning={taskRunning}
             />
           )}
           {page === 'history' && renderHistory()}
@@ -2382,7 +2361,7 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
                   ? db.servers.find((s) => s.id === dialog.id)?.name || ''
                   : dialog.id
           }
-          kind={{ service: '服务', target: '目标', server: '服务器', jdk: 'JDK' }[dialog.entity]}
+          kind={{ service: '服务', target: '目标', server: '服务器' }[dialog.entity]}
           hasHistory={
             dialog.entity === 'service'
               ? taskRows.some((t) => t.serviceId === dialog.id) ||
@@ -2404,40 +2383,6 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
           onClose={() => setDialog(null)}
           onDelete={() => removeEntity(dialog.entity, dialog.id)}
         />
-      )}
-      {dialog?.kind === 'jdk' && (
-        <Modal title="添加 JDK" onClose={() => setDialog(null)}>
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              const values = new FormData(e.currentTarget);
-              const name = String(values.get('name')).trim(), path = jdkPath.trim();
-              if (!name || !path) return;
-              if (db.jdks.some((j) => j.name === name)) {
-                notify('warning', 'JDK 名称已存在');
-                return;
-              }
-              setDb((old) => ({ ...old, jdks: [...old.jdks, { name, path }] }));
-              setDialog(null);
-            }}
-          >
-            <Field label="显示名称">
-              <input required name="name" placeholder="JDK 11" />
-            </Field>
-            <Field label="JDK 安装目录">
-              <PathInput label="JDK 安装目录" kind="directory" required value={jdkPath} onChange={setJdkPath}
-                onError={(reason) => notify('error', '无法浏览 JDK 安装目录', String(reason))} />
-            </Field>
-            <p className="note">
-              {fixture
-                ? '本原型保存配置，不执行 java 检测。'
-                : '保存后可在构建环境页检测 java 与 javac。'}
-            </p>
-            <footer className="modal-actions">
-              <Button variant="default" size="compact">保存</Button>
-            </footer>
-          </form>
-        </Modal>
       )}
       {tutorialOpen && (
         <TutorialGuide onClose={() => setTutorialOpen(false)} isPageVisible={isWorkspacePageVisible} onNavigate={(destination) => {

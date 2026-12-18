@@ -2346,7 +2346,10 @@ test('全局提醒四种状态在深浅主题和弹窗上可用', async () => {
       await page.getByRole('menuitem', { name: '检测 PATH 中的 Maven' }).press('Enter');
     };
     await scanPath();
-    await capture(theme, 'info', 'PATH 检测完成', '已收录尚未登记的 Maven。');
+    const scan = page.getByRole('dialog', { name: 'Maven 扫描结果' });
+    await expect(scan).toBeVisible();
+    await scan.getByRole('button', { name: '取消' }).click();
+    await expect(toast).toHaveCount(0, { timeout: 11000 });
     await scanPath();
     await capture(theme, 'warning', '系统 PATH 中未找到 Maven', '可以手动添加。');
   }
@@ -2524,15 +2527,20 @@ test('历史与构建环境单行布局在三个尺寸和两种主题下紧凑�
   await page.getByRole('tab', { name: 'Maven 管理', exact: true }).press('Enter');
   await expect(page.getByRole('table', { name: '本机 Maven 列表' })).toBeVisible();
   await expect(page.getByLabel('检测使用的 JDK')).toHaveCount(0);
+  const scanned = path.join(dir, 'maven-path', 'bin', 'mvn.cmd');
+  await fs.mkdir(path.dirname(scanned), { recursive: true });
+  await fs.copyFile(mvn, scanned);
   await app.evaluate(({ ipcMain }, file) => {
     ipcMain.removeHandler('deploy:detect-mavens');
     ipcMain.handle('deploy:detect-mavens', () => [{ name: '新增 PATH Maven', path: file }]);
-  }, path.join(dir, 'maven-path', 'bin', 'mvn.cmd'));
+  }, scanned);
   await page.getByRole('button', { name: '更多 Maven 管理操作' }).press('Enter');
   await page.getByRole('menuitem', { name: '检测 PATH 中的 Maven' }).press('Enter');
   const toast = page.locator('.toast');
-  await expect(toast.locator('.toast-title')).toHaveText('PATH 检测完成');
-  await expect(toast.locator('.toast-description')).toHaveText('已收录尚未登记的 Maven。');
+  const scan = page.getByRole('dialog', { name: 'Maven 扫描结果' });
+  await scan.getByRole('checkbox').check();
+  await scan.getByRole('button', { name: '收录所选' }).click();
+  await expect(toast.locator('.toast-title')).toHaveText('已添加 1 个 Maven');
   await expect(page.getByRole('tabpanel', { name: 'Maven 管理' }).getByText('PATH 检测完成')).toHaveCount(0);
   await expect(toast).toHaveCount(0, { timeout: 6000 });
   await boundaries();

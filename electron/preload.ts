@@ -87,6 +87,7 @@ const api: DesktopAPI = {
   serverHealth: (id, credential) => invoke('server-health', id, credential),
   acceptDrop: (file) => invoke('approve-dropped-jar', webUtils.getPathForFile(file)),
   detectJdks: () => invoke('detect-jdks'),
+  verifyInstallation: (kind, path) => invoke('verify-installation', kind, path),
   checkTool: (kind, value) => invoke('check-tool', kind, value),
   detectMavens: () => invoke('detect-mavens'),
   openBuildToolDirectory: (kind, path) => invoke('open-build-tool-directory', kind, path),

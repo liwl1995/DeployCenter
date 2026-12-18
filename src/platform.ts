@@ -230,6 +230,7 @@ export interface DesktopAPI {
   serverHealth(serverId: string, credential?: string): Promise<DiagnosticResult>;
   acceptDrop(file: File): Promise<Artifact>;
   detectJdks(): Promise<{ name: string; path: string }[]>;
+  verifyInstallation(kind: 'jdk' | 'maven', path: string): Promise<string>;
   checkTool(kind: 'jdk' | 'maven', value: string): Promise<string>;
   detectMavens(): Promise<NonNullable<Database['mavens']>>;
   openBuildToolDirectory(kind: 'jdk' | 'maven', path: string): Promise<void>;

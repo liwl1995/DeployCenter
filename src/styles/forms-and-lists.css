@@ -923,6 +923,17 @@ th {
 .tool-refs-col {
   width: 80px;
 }
+.tool-candidate {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  overflow-wrap: anywhere;
+}
+.tool-candidate small {
+  display: block;
+  color: var(--text-3);
+}
 .tool-state-col {
   width: 92px;
 }

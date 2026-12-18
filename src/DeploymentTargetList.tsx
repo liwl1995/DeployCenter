@@ -70,7 +70,7 @@ export function DeploymentTargetList({
         {!targets.length && <div className="empty service-empty"><Box size={25} strokeWidth={1.4} /><strong>还没有部署目标</strong>
           {!servers.length && <span>先添加服务器，再创建部署目标。</span>}
           <Button variant="neutral" onClick={onCreate}>{servers.length ? '添加部署目标' : '去添加服务器'}</Button></div>}
-        {!!targets.length && !visibleTargets.length && <p className="empty">没有匹配的部署目标。</p>}
+        {!!targets.length && !visibleTargets.length && <p className="empty">没有匹配的部署目标。<Button size="compact" variant="quiet" onClick={() => setTargetEnvironment('all')}>清除筛选</Button></p>}
       </div>
     </>
   );

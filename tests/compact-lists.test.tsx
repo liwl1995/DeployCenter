@@ -167,8 +167,7 @@ it('JDK 记录不展开，切换 Maven 或返回页面不会重复检测', async
   };
   const view = (visible: boolean) => <BuildEnvironmentFixture visible={visible}
     api={client as unknown as DesktopAPI} db={db}
-    onAdd={() => {}} onScan={() => {}} onChangeMaven={() => {}} onNotify={() => {}} onDelete={() => {}}
-    deletionReason={() => '仍被服务使用'} />;
+    onChange={() => {}} onNotify={() => {}} />;
   const { rerender } = render(view(true));
   await waitFor(() => expect(client.checkTool).toHaveBeenCalledTimes(db.jdks.length));
   expect(document.querySelectorAll('.compact-detail-row')).toHaveLength(0);
@@ -199,13 +198,12 @@ it('JDK 检测失败摘要给出原因，尚未轮到的条目显示等待检测
     })).mockRejectedValue(new Error('路径不可用\n详细错误')),
   };
   render(<BuildEnvironmentFixture api={client as unknown as DesktopAPI} db={db}
-    onAdd={() => {}} onScan={() => {}} onChangeMaven={() => {}} onNotify={() => {}} onDelete={() => {}}
-    deletionReason={() => ''} />);
+    onChange={() => {}} onNotify={() => {}} />);
   await waitFor(() => expect(client.checkTool).toHaveBeenCalledOnce());
   expect(screen.getAllByText('等待检测').length).toBeGreaterThan(0);
   finish('java version "21"');
   await waitFor(() => expect(screen.getAllByText('不可用').length).toBeGreaterThan(0));
-  expect(screen.getAllByText('路径不可用', { exact: false }).length).toBeGreaterThan(0);
+  expect(screen.getAllByTitle('路径不可用', { exact: false }).length).toBeGreaterThan(0);
   expect(document.querySelector('.tool-version')).toBeNull();
 });
 

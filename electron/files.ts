@@ -1,5 +1,5 @@
 import fs, { createReadStream, openAsBlob } from 'node:fs';
-import { access, copyFile, mkdir, open, stat } from 'node:fs/promises';
+import { copyFile, mkdir, open, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { snapshotPath, managedPath } from './managed-path';
@@ -224,20 +224,22 @@ export async function resolveBuild(
   jdks: Database['jdks'],
   tempRoot: string,
   options: ProcessOptions = {},
+  // 单独记录已通过的环节，避免 Wrapper 缺失时误报 JDK 或工作目录失败。
+  probe?: { full: boolean; onJava: (version: string) => void; onDirectory: (cwd: string) => void },
 ) {
   const root = path.resolve(s.root),
     cwd = resolveLocal(root, s.workDir);
   const jdk = jdks.find((j) => j.name === s.jdk);
   if (!jdk) throw new Error('未配置构建 JDK：' + s.jdk);
   const java = path.join(jdk.path, 'bin', process.platform === 'win32' ? 'java.exe' : 'java');
-  const javac = path.join(jdk.path, 'bin', process.platform === 'win32' ? 'javac.exe' : 'javac');
-  await access(java).catch(() => {
-    throw new Error('JDK 中不存在 java：' + java);
-  });
-  await access(javac).catch(() => {
-    throw new Error('必须选择完整 JDK（缺少 javac）：' + jdk.path);
-  });
-  if (!(await stat(cwd)).isDirectory()) throw new Error('构建工作目录不存在：' + cwd);
+  const env = {
+    ...process.env, JAVA_HOME: path.resolve(jdk.path),
+    PATH: path.join(jdk.path, 'bin') + path.delimiter + (process.env.PATH || process.env.Path || ''),
+  };
+  const version = await checkJdk(jdk.path, { ...options, env }, !!probe?.full);
+  probe?.onJava(version);
+  if (!(await stat(cwd).catch(() => undefined))?.isDirectory()) throw new Error('构建工作目录不存在：' + cwd);
+  probe?.onDirectory(cwd);
   const cmdWrapper = path.join(root, 'mvnw.cmd'),
     shellWrapper = path.join(root, 'mvnw');
   const wrapper = fs.existsSync(cmdWrapper)
@@ -255,14 +257,6 @@ export async function resolveBuild(
         : process.platform === 'win32'
           ? 'mvn.cmd'
           : 'mvn';
-  const env = {
-    ...process.env,
-    JAVA_HOME: path.resolve(jdk.path),
-    PATH:
-      path.join(jdk.path, 'bin') + path.delimiter + (process.env.PATH || process.env.Path || ''),
-  };
-  const checked = await runProcess(java, ['-version'], { ...options, env, timeout: 15000 });
-  if (checked.code !== 0) throw new Error('JDK 不可用：' + checked.stderr);
   const args = splitArguments(s.args);
   if (s.profiles.trim()) args.push('-P' + s.profiles.trim());
   return {
@@ -370,7 +364,7 @@ export async function detectJdks(): Promise<Database['jdks']> {
     const version = release.match(/JAVA_VERSION="([^"]+)"/)?.[1];
     if (version && fs.existsSync(path.join(candidate, 'bin', 'javac.exe')))
       result.push({
-        name: 'JDK ' + (version.startsWith('1.8') ? '8' : version.split('.')[0]),
+        name: ['JDK', version, release.match(/IMPLEMENTOR="([^"]+)"/)?.[1]].filter(Boolean).join(' '),
         path: candidate,
       });
   }
@@ -378,16 +372,24 @@ export async function detectJdks(): Promise<Database['jdks']> {
     (x, i, all) => all.findIndex((y) => y.path.toLowerCase() === x.path.toLowerCase()) === i,
   );
 }
-export async function checkJdk(dir: string) {
-  await access(path.join(dir, 'bin', process.platform === 'win32' ? 'javac.exe' : 'javac')).catch(
-    () => {
-      throw new Error('必须选择完整 JDK（缺少 javac）：' + dir);
-    },
-  );
-  const file = path.join(dir, 'bin', process.platform === 'win32' ? 'java.exe' : 'java');
-  const result = await runProcess(file, ['-version'], { timeout: 15000 });
-  if (result.code) throw new Error(result.stderr);
-  return result.stderr || result.stdout;
+export async function checkJdk(dir: string, options: ProcessOptions = {}, full = true) {
+  if (!path.isAbsolute(dir)) throw new Error('请选择 JDK 安装目录的绝对路径');
+  const binary = (name: string) => path.join(dir, 'bin', name + (process.platform === 'win32' ? '.exe' : ''));
+  for (const name of ['java', 'javac']) {
+    if (!(await stat(binary(name)).catch(() => undefined))?.isFile())
+      throw new Error('必须选择完整 JDK（缺少 ' + name + '）：' + dir);
+  }
+  const run = async (name: string) => {
+    const result = await runProcess(binary(name), ['-version'], { ...options, timeout: 15000 });
+    if (result.code !== 0) throw new Error('JDK 不可用，' + name + ' 版本检测失败：' + (result.stderr || result.stdout));
+    return result.stderr || result.stdout;
+  };
+  const version = await run('java');
+  if (full) {
+    if (!/\bversion\s+"?\d/i.test(version)) throw new Error('未识别到 Java 版本');
+    if (!/javac\s+\d/i.test(await run('javac'))) throw new Error('未识别到 javac 版本');
+  }
+  return version;
 }
 export async function touchAndSync(file: string, text: string) {
   const handle = await open(file, 'w', 0o600);

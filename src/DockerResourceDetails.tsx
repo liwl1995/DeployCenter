@@ -52,7 +52,9 @@ export function DockerResourceDetails({ row, summary = [], onCopy }: {
         </dd></div>)}
       </dl>}
       {row.ports && <DetailGroup label="端口映射" count={row.ports.length}>
-        {(limit) => row.ports!.length ? <ul className="docker-detail-tags">{row.ports!.slice(0, limit).map((port, index) => <li key={index}><code className="docker-detail-tag">{port}</code></li>)}</ul>
+        {(limit) => row.ports!.length ? <ul className="docker-detail-tags">{row.ports!.slice(0, limit).map((port, index) => <li key={index}><code className="docker-detail-tag">{port}</code>
+            <Button type="button" variant="ghost" size="icon-compact" aria-label={'复制端口映射 ' + port}
+              onClick={() => void onCopy(port)}><Copy size={14} /></Button></li>)}</ul>
           : <p className="note">无端口映射</p>}
       </DetailGroup>}
       {row.mounts && <DetailGroup label="挂载" count={row.mounts.length}>

@@ -3,9 +3,9 @@ import { fmtTime } from './model';
 import { taskResult } from './presentation';
 
 export type CompactTone = 'good' | 'warn' | 'bad' | 'progress' | 'neutral';
-export function CompactStatus({ label, tone }: { label: string; tone: CompactTone }) {
+export function CompactStatus({ label, tone, detail }: { label: string; tone: CompactTone; detail?: string }) {
   return (
-    <span className={'compact-status ' + tone} title={label}>
+    <span className={'compact-status ' + tone} title={detail || label}>
       <i aria-hidden="true" />
       <span>{label}</span>
     </span>

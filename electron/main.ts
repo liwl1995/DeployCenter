@@ -71,6 +71,7 @@ import { createTransport, systemSsh, mustExec } from './ssh';
 import { validCapacity } from '../src/settings-validation';
 import { transferData, exportData } from '../src/config-transfer';
 import { shellQuote, safeConfigJson, validDatabase, type Service } from '../src/model';
+import { referencesTool, toolErrors, toolPath } from '../src/buildTools';
 import { isMavenExecutable, mavenInstallationName, mavenInstallations, mavenPathKey } from '../src/maven';
 import type { DesktopEvent } from '../src/platform';
 import type { WorkerMessage } from './contracts';
@@ -946,8 +947,39 @@ async function boot() {
       update: updater?.state(),
       releaseRun: release.get(),
     }));
+    // 登记只接受本次主动检测过的路径。普通设置保存不能触发外部程序。
+    const verifiedTools = new Map<string, number>();
+    const toolKey = (kind: string, file: string) => kind + ':' + mavenPathKey(file);
     handle('save', (value) => {
       const config = validateDatabase(value);
+      const previous = storage.database();
+      for (const kind of ['jdk', 'maven'] as const) {
+        // 只比较实际登记项，服务草稿中的 Maven 路径不能抵消一次删除。
+        const old = kind === 'jdk' ? previous.jdks : previous.mavens ?? [];
+        const entries = kind === 'jdk' ? config.jdks : config.mavens ?? [];
+        for (const entry of entries) {
+          if (old.some((item) => item.path === entry.path && item.name === entry.name)) continue;
+          const errors = toolErrors(kind, entry, entries.filter((item) => item !== entry));
+          if (errors.name || errors.path) throw new Error(errors.path || errors.name);
+          if ((verifiedTools.get(toolKey(kind, entry.path)) ?? 0) < Date.now() - 600000)
+            throw new Error('工具尚未通过版本检测，请重新登记');
+        }
+        for (const entry of old) {
+          if (entries.some((item) => item.path === entry.path && item.name === entry.name)) continue;
+          const uses = (service: Service) => referencesTool(service, kind, entry);
+          const replacement = entries.find((item) => !old.some((before) => before.name === item.name && before.path === item.path));
+          if (replacement && entries.length === old.length) {
+            for (const service of previous.services.filter(uses)) {
+              const updated = config.services.find((item) => item.id === service.id);
+              if (!updated || !referencesTool(updated, kind, replacement)) throw new Error('请同步更新关联服务');
+            }
+            continue;
+          }
+          if (controller.active() || config.services.some(uses) || storage.unfinished().some((task) => uses(task.service))
+            || storage.schedules().some((plan) => (pendingSchedule(plan) || plan.state === 'executing') && uses(plan.task.service)))
+            throw new Error('服务、未完成任务或发布计划仍在使用此工具');
+        }
+      }
       const saved = storage.saveConfig(config);
       onlineLogs.reconcile(config);
       dockerManagement.reconcileLogConnection(config.servers);
@@ -1204,9 +1236,14 @@ async function boot() {
       const directories = (process.env.PATH || process.env.Path || '').split(path.delimiter)
         .map((entry) => entry.trim().replace(/^"(.*)"$/, '$1')).filter(path.isAbsolute);
       const candidates = [...new Set(directories)].map((directory) => path.join(directory, executable));
-      const found = await Promise.all(candidates.map(async (file) =>
-        isMavenExecutable(file) && (await fsp.stat(file).catch(() => undefined))?.isFile()
-          ? { name: mavenInstallationName(file), path: file } : undefined));
+      const found = await Promise.all(candidates.map(async (file) => {
+        if (!isMavenExecutable(file) || !(await fsp.stat(file).catch(() => undefined))?.isFile()) return;
+        // 扫描只读安装元数据，选中并确认后才执行版本命令。
+        const lib = path.resolve(path.dirname(file), '..', 'lib');
+        const files = await fsp.readdir(lib).catch(() => [] as string[]);
+        const version = files.find((name) => /^maven-core-\d.*\.jar$/i.test(name))?.slice(11, -4);
+        return { name: version ? 'Maven ' + version : mavenInstallationName(file), path: file };
+      }));
       return found.filter((item) => item !== undefined);
     });
     handle('open-project-directory', async (value) => {
@@ -1232,15 +1269,13 @@ async function boot() {
       const error = await shell.openPath(directory);
       if (error) throw new Error('无法打开安装目录，请核对路径');
     });
-    handle('check-tool', async (kind, value) => {
-      if (kind === 'jdk') {
-        const jdk = storage.database().jdks.find((j) => j.path === text(value));
-        if (!jdk) throw new Error('请先保存 JDK 配置');
-        return checkJdk(jdk.path);
-      }
-      if (kind !== 'maven') throw new Error('未知工具');
+    const checkTool = async (kind: unknown, value: unknown) => {
+      const tool = z.enum(['jdk', 'maven']).parse(kind);
+      const normalized = toolPath(tool, text(value));
+      if (!normalized || !path.isAbsolute(normalized)) throw new Error('请选择完整的安装路径');
+      if (tool === 'jdk') return checkJdk(normalized);
       if (controller.active()) throw new Error('请等待当前任务结束后再检测 Maven');
-      const file = text(value);
+      const file = normalized;
       if (!isMavenExecutable(file) || !path.isAbsolute(file) ||
           !(await fsp.stat(file).catch(() => undefined))?.isFile())
         throw new Error('找不到 Maven 可执行文件，请选择 Maven 安装目录下的 bin/mvn.cmd');
@@ -1250,8 +1285,27 @@ async function boot() {
         cwd: temp,
         timeout: 60000,
       });
-      if (result.code) throw new Error(result.stderr || result.stdout);
-      return result.stdout + result.stderr;
+      const output = result.stdout + result.stderr;
+      if (result.code !== 0) throw new Error(/JAVA_HOME.*(?:incorrect|not defined|invalid|not set)|java.*(?:not found|not recognized|不是内部)|UnsupportedClassVersion/i.test(output)
+        ? '系统 Java 环境不可用，请检查 JAVA_HOME 和 PATH' : 'Maven 版本检测失败，请检查安装和系统 Java 环境');
+      if (!/Apache Maven\s+\d/i.test(output)) throw new Error('未识别到 Maven 版本');
+      return output;
+    };
+    handle('check-tool', (kind, value) => {
+      if (kind === 'jdk' && !storage.database().jdks.some((entry) => entry.path === value))
+        throw new Error('请先登记 JDK 配置');
+      return checkTool(kind, value);
+    });
+    handle('verify-installation', async (kind, value) => {
+      const file = text(value);
+      const tool = z.enum(['jdk', 'maven']).parse(kind);
+      if (file !== toolPath(tool, file)) throw new Error('请检查安装路径');
+      const key = toolKey(tool, file);
+      verifiedTools.delete(key);
+      const output = await checkTool(tool, file);
+      verifiedTools.set(key, Date.now());
+      for (const [id, time] of verifiedTools) if (time < Date.now() - 600000) verifiedTools.delete(id);
+      return output;
     });
     const getServer = (value: unknown) => {
       const server = storage.database().servers.find((s) => s.id === id(value));

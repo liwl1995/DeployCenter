@@ -408,7 +408,7 @@ async function validateLocation() {
   if (!install) return false;
   install.disabled = true;
   const drive = driveOf(state.installPath);
-  const disk = drive && await window.wizard.request('space', drive);
+  const disk = drive && await window.wizard.request('space', drive).catch(() => undefined);
   if (revision !== pathRevision || !message.isConnected) return false;
   const valid = Boolean(disk && disk.free >= state.required);
   const space = disk && (disk.free >= 1024 ? (disk.free / 1024).toFixed(1) + ' GB' : disk.free + ' MB');
@@ -481,8 +481,17 @@ function applyStatus(status) {
 }
 
 el.body.addEventListener('click', async (event) => {
-  if (!event.target.closest('[data-act="browse"]')) return;
-  const selected = await window.wizard.request('browse', state.installPath);
+  const browse = event.target.closest('[data-act="browse"]');
+  if (!browse || browse.disabled) return;
+  browse.disabled = true;
+  let selected;
+  try {
+    selected = await window.wizard.request('browse', state.installPath);
+  } catch {
+    confirmDialog('无法浏览目录', '请手动输入安装目录或重试。', '确定', () => {});
+  } finally {
+    browse.disabled = false;
+  }
   if (selected && state.step === 'location') {
     state.installPath = selected;
     find('path').value = selected;

@@ -214,7 +214,10 @@ export function EntityWorkspace<T extends { id: string }>({
           </div>
           {!visible.length && (
             <p className="empty">
-              {items.length ? '没有匹配项，请调整搜索内容。' : '暂无配置，点击上方添加。'}
+              {items.length ? <>没有匹配项。<Button variant="quiet" size="compact" onClick={() => {
+                setQuery('');
+                document.getElementById(searchId)?.focus();
+              }}>清空搜索</Button></> : '暂无配置，点击上方添加。'}
             </p>
           )}
         </>

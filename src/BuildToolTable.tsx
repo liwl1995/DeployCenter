@@ -1,3 +1,4 @@
+import { CircleX } from 'lucide-react';
 import { useState } from 'react';
 import { CompactStatus, compactVersion, shortReason } from './compact-list';
 import { MoreMenu, type MenuAction } from './EntityActions';
@@ -35,6 +36,7 @@ export function BuildToolTable({ kind, rows, onCopy, onOpen }: {
         const { checking, check } = row;
         const status = checking ? '检测中' : check ? (check.ok ? '可用' : '不可用') : row.waiting ? '等待检测' : '未检测';
         const tone = checking ? 'progress' : check ? (check.ok ? 'good' : 'warn') : 'neutral';
+        const detail = check?.ok && kind === 'maven' ? '使用系统 Java 环境\n' + check.text : check?.text;
         const menu = [
           ...row.actions.filter((action) => !action.destructive),
           ...(row.references.length ? [{ label: '查看关联服务', onClick: () => setReferences({
@@ -45,10 +47,12 @@ export function BuildToolTable({ kind, rows, onCopy, onOpen }: {
           ...row.actions.filter((action) => action.destructive),
         ];
         return <tr key={row.id} className="compact-data-row" aria-label={title + ' ' + row.name}>
-          <td><CompactStatus label={status} tone={tone} /></td>
+          <td>{!checking && check && !check.ok
+            ? <span className="compact-status bad" title={shortReason(check.text)}><CircleX size={14} />不可用</span>
+            : <CompactStatus label={status} tone={tone} detail={detail} />}</td>
           <td><strong className="compact-ellipsis" title={row.name}>{row.name}</strong></td>
-          <td><span className={'compact-ellipsis compact-mono' + (check && !check.ok ? ' warning' : '')} title={check?.text}>
-            {check ? (check.ok ? compactVersion(check.text, kind) : shortReason(check.text)) : '—'}
+          <td><span className="compact-ellipsis compact-mono" title={detail}>
+            {check?.ok ? compactVersion(check.text, kind) : '—'}
           </span></td>
           <td><span className="compact-ellipsis compact-path" title={row.path}>{row.path}</span></td>
           <td title={row.references.join('、')}>{row.references.length} 个服务</td>

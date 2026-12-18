@@ -5,6 +5,16 @@ import { CredentialSession } from '../src/credentials';
 
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 
+it('长错误在默认五秒后仍可读，最终自动关闭', () => {
+  vi.useFakeTimers();
+  const dismiss = vi.fn();
+  render(<GlobalToast notice={{ id: 2, kind: 'error', title: '验证失败', description: '详细错误'.repeat(30) }} onDismiss={dismiss} />);
+  act(() => vi.advanceTimersByTime(5500));
+  expect(screen.getByRole('alert').hasAttribute('data-exiting')).toBe(false);
+  act(() => vi.advanceTimersByTime(7000));
+  expect(dismiss).toHaveBeenCalledWith(2);
+});
+
 it.each([
   ['success', '✓', 'status', 2600],
   ['info', 'i', 'status', 2600],

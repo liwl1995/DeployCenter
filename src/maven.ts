@@ -3,7 +3,7 @@ import type { Database } from './model';
 export type MavenInstallation = NonNullable<Database['mavens']>[number];
 
 export const mavenPathKey = (path: string) =>
-  /^(?:[a-z]:[\\/]|\\\\)/i.test(path) ? path.replaceAll('/', '\\').toLowerCase() : path;
+  /^(?:[a-z]:[\\/]|\\\\)/i.test(path) ? path.replace(/[\\/]+$/, '').replaceAll('/', '\\').toLowerCase() : path;
 
 export const isMavenExecutable = (path: string) =>
   /^(?:[a-z]:[\\/]|\\\\|\/)/i.test(path) && /[\\/]mvn(?:\.cmd|\.bat|\.exe)?$/i.test(path) && !/["\r\n\0]/.test(path);
@@ -16,8 +16,8 @@ export const mavenInstallationName = (path: string) => {
 /** 旧配置的显式路径也出现在注册列表中，本地构建仍使用原来的可执行文件。 */
 export function mavenInstallations(db: Database): MavenInstallation[] {
   const configured = new Map((db.mavens ?? []).map((entry) => [mavenPathKey(entry.path), entry]));
-  for (const { mavenPath } of db.services) {
-    if (!mavenPath || configured.has(mavenPathKey(mavenPath))) continue;
+  for (const { mavenPath, tool } of db.services) {
+    if (tool === 'wrapper' || !mavenPath || configured.has(mavenPathKey(mavenPath))) continue;
     configured.set(mavenPathKey(mavenPath), { name: mavenInstallationName(mavenPath), path: mavenPath });
   }
   return [...configured.values()];

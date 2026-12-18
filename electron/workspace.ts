@@ -10,7 +10,7 @@ import type {
   ToolResult,
   DiagnosticKind,
 } from '../src/features';
-import { inspectJar, jarPath, resolveBuild, checkJdk, gitInfo } from './files';
+import { inspectJar, jarPath, resolveBuild, gitInfo } from './files';
 import { runBatch, runProcess } from './process';
 import { MemoryCredentials } from './native-capabilities';
 import type { Transport } from './ssh';
@@ -136,9 +136,9 @@ export async function toolInfo(
     reason: '',
   };
   try {
-    const resolved = await resolveBuild(service, db.jdks, temp);
-    result.javaVersion = await checkJdk(resolved.jdkPath);
-    result.workDir = resolved.cwd;
+    const resolved = await resolveBuild(service, db.jdks, temp, {}, {
+      full: versions, onDirectory: (cwd) => { result.workDir = cwd; }, onJava: (version) => { result.javaVersion = version; },
+    });
     if (path.isAbsolute(resolved.tool)) {
       if (!(await fsp.stat(resolved.tool)).isFile()) throw new Error('构建工具不是普通文件');
       result.tool = resolved.tool;
@@ -210,6 +210,7 @@ export async function localPrecheck(
     const jdk = db.jdks.find((j) => j.name === service.jdk);
     if (!jdk) {
       add('jdk', '构建 JDK', 'fail', '请为此服务选择已配置的 JDK', true);
+      add('workDir', '构建工作目录', 'unchecked', '请先配置 JDK', true);
       add('tool', '构建工具', 'unchecked', '先配置 JDK 后再检查构建工具', true);
     } else {
       const checked = await probe(db, service.id, temp);
@@ -224,11 +225,13 @@ export async function localPrecheck(
           : checked.reason || 'JDK 检查未通过',
         true,
       );
+      add('workDir', '构建工作目录', checked.workDir ? 'pass' : checked.javaVersion ? 'fail' : 'unchecked',
+        checked.workDir || (checked.javaVersion ? checked.reason : '请先修复 JDK 配置'), true);
       add(
         'tool',
         '构建工具',
-        checked.available ? 'pass' : 'fail',
-        checked.available ? checked.tool : checked.reason,
+        checked.available ? 'pass' : checked.workDir ? 'fail' : 'unchecked',
+        checked.available ? checked.tool : checked.workDir ? checked.reason : '请先检查 JDK 和工作目录',
         true,
       );
     }

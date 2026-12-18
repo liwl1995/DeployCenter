@@ -2,6 +2,15 @@ import { useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { Button } from './design/ui/button';
 import { Modal } from './ui';
 
+export function DangerConfirm({ title, action, cancel = '取消', busy, onClose, onConfirm, children }: {
+  title: string; action: string; cancel?: string; busy?: boolean; onClose: () => void; onConfirm: () => void; children: ReactNode;
+}) {
+  return <Modal title={title} size="compact" onClose={onClose} closeDisabled={busy} footer={<>
+    <Button variant="neutral" size="compact" data-autofocus disabled={busy} onClick={onClose}>{cancel}</Button>
+    <Button variant="stop" size="compact" busy={busy} onClick={onConfirm}>{action}</Button>
+  </>}>{children}</Modal>;
+}
+
 export function useDiscardChanges(changed: boolean, close: () => void, message = '当前配置尚未保存。') {
   const [pending, setPending] = useState<(() => void) | undefined>();
   const previous = useRef<HTMLElement | undefined>(undefined);
@@ -24,12 +33,8 @@ export function useDiscardChanges(changed: boolean, close: () => void, message =
     requestClose: () => requestChange(close),
     requestChange,
     confirmation: pending && (
-      <Modal title="放弃本次修改？" size="compact" onClose={keepEditing} footer={<>
-        <Button variant="neutral" size="compact" data-autofocus onClick={keepEditing}>继续编辑</Button>
-        <Button variant="stop" size="compact" onClick={() => { keepEditing(); pending(); }}>放弃修改</Button>
-      </>}>
-        <p>{message}</p>
-      </Modal>
+      <DangerConfirm title="放弃本次修改？" action="放弃修改" cancel="继续编辑" onClose={keepEditing}
+        onConfirm={() => { keepEditing(); pending(); }}><p>{message}</p></DangerConfirm>
     ),
   };
 }

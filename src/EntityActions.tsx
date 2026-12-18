@@ -183,7 +183,7 @@ export function DeleteEntity({
     [error, setError] = useState('');
   return (
     <Modal
-      title={'删除' + kind + '配置？'}
+      title={'删除' + kind + '配置？'} size="compact" closeDisabled={busy}
       onClose={() => {
         if (!busy) onClose();
       }}
@@ -224,7 +224,7 @@ export function DeleteEntity({
           取消
         </Button>
         <Button busy={busy}
-          variant="neutral" size="compact"
+          variant="stop" size="compact"
           disabled={busy || !!reason || (hasHistory && value !== name)}
           onClick={() => {
             setBusy(true);

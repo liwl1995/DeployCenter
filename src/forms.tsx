@@ -4,7 +4,7 @@ import { PageTabs } from './design/ui/page-tabs';
 import type { DiagnosticResult } from './features';
 import { localJar } from './model';
 import { ShieldCheck } from 'lucide-react';
-import { Field, Switch, Demo, Modal, PathInput, InputWithEnd } from './ui';
+import { Field, focusInvalid, Switch, Demo, Modal, PathInput, InputWithEnd } from './ui';
 import { CredentialPrompt } from './DesktopViews';
 import { EntitySelect } from './EntitySelect';
 import { serverIdentity } from './ServersWorkspace';
@@ -211,7 +211,7 @@ export function ServiceForm({ initial, db, onSave, onClose, onDirtyChange, onNot
           setSaving(false);
           if (current !== revision.current || !checkBuildDirectories(issues, '无法保存服务配置')) return;
         }
-        onSave(v);
+        onSave(v.tool === 'wrapper' ? { ...v, mavenPath: '', useDefaultMaven: undefined } : v);
       }}
     >
       <div className={inDialog ? 'modal-form-scroll' : 'service-workspace-scroll'} ref={scrollRef}>
@@ -339,10 +339,6 @@ export function ServiceForm({ initial, db, onSave, onClose, onDirtyChange, onNot
     {discard.confirmation}
     </>
   );
-}
-function focusInvalid(container: HTMLElement | null) {
-  // 等页签切换、折叠区展开和错误描述渲染完成后再定位。
-  requestAnimationFrame(() => container?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus());
 }
 
 export function ServerForm({

@@ -7,6 +7,7 @@ const bridge = vi.hoisted(() => ({
   sshAliases: vi.fn(),
   testDraft: vi.fn(),
   save: vi.fn(),
+  verifyInstallation: vi.fn(),
   checkTool: vi.fn(),
   detectMavens: vi.fn(),
   toolInfo: vi.fn(),
@@ -38,6 +39,7 @@ beforeEach(() => {
   });
   bridge.save.mockResolvedValue(undefined);
   bridge.checkServicePaths.mockResolvedValue({});
+  bridge.verifyInstallation.mockResolvedValue('Apache Maven 3.9.8');
   bridge.checkTool.mockResolvedValue('Java 21 测试版本');
   bridge.toolInfo.mockImplementation(async (id: string) => ({
     serviceId: id,
@@ -202,17 +204,20 @@ it('已有服务打开就检查目录，验证和保存均拦截无效构建目�
   render(<ServiceForm initial={initial} db={db} onSave={save} onClose={() => {}} onNotify={notify} />);
   expect(await screen.findByRole('button', { name: '项目根目录：未找到目录' })).toBeTruthy();
   await user.click(screen.getByRole('button', { name: /^验证$/ }));
-  await waitFor(() => expect(notify).toHaveBeenLastCalledWith('error', '构建配置验证失败', '项目根目录：未找到目录'));
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('项目根目录')));
+  expect(screen.getByLabelText('项目根目录').getAttribute('aria-invalid')).toBe('true');
   expect(bridge.toolInfo).not.toHaveBeenCalled();
   await user.click(screen.getByRole('button', { name: '保存配置' }));
-  await waitFor(() => expect(notify).toHaveBeenLastCalledWith('error', '无法保存服务配置', '项目根目录：未找到目录'));
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('项目根目录')));
+  expect(screen.getByLabelText('项目根目录').getAttribute('aria-invalid')).toBe('true');
   expect(save).not.toHaveBeenCalled();
   expect(document.activeElement).toBe(screen.getByLabelText('项目根目录'));
 
   bridge.checkServicePaths.mockResolvedValue({ workDir: { status: 'error', message: '未找到目录', path: 'C:\\example\\missing-module' } });
   fireEvent.change(screen.getByLabelText('项目根目录'), { target: { value: 'C:\\example' } });
   await user.click(screen.getByRole('button', { name: '保存配置' }));
-  await waitFor(() => expect(notify).toHaveBeenLastCalledWith('error', '无法保存服务配置', '构建工作目录：未找到目录'));
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText('构建工作目录')));
+  expect(screen.getByLabelText('构建工作目录').getAttribute('aria-invalid')).toBe('true');
   expect(save).not.toHaveBeenCalled();
 
   bridge.checkServicePaths.mockResolvedValue({ jarDir: { status: 'warning', message: '未找到目录或尚未构建', path: 'C:\\example\\target' } });
@@ -222,14 +227,41 @@ it('已有服务打开就检查目录，验证和保存均拦截无效构建目�
   await user.click(screen.getByRole('button', { name: '保存配置' }));
   await waitFor(() => expect(save).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ root: 'C:\\example' })));
 });
-it('本机 Maven 按需检测，PATH 扫描后通过提示反馈并收录新路径', async () => {
+it('JDK 重新定位失败不改引用，修复后同步服务，禁止直接删除', async () => {
+  const data = seed(), api = bridge as unknown as DesktopAPI, user = userEvent.setup();
+  data.jdks = [{ name: '旧工具', path: 'D:/bad' }];
+  data.services[0].jdk = '旧工具';
+  bridge.checkTool.mockRejectedValueOnce(new Error('缺少 javac'));
+  function Fixture() {
+    const [db, setDb] = useState(data);
+    const checks = useBuildEnvironmentChecks(api, db, true);
+    return <BuildEnvironment api={api} db={db} checks={checks} onChange={setDb} onNotify={() => {}} />;
+  }
+  render(<Fixture />);
+  await screen.findByText('不可用');
+  await user.click(screen.getByRole('button', { name: /更多 JDK 操作/ }));
+  expect(screen.getByRole('menuitem', { name: '删除 JDK 配置' }).hasAttribute('disabled')).toBe(true);
+  await user.click(screen.getByRole('menuitem', { name: '重新定位安装目录' }));
+  bridge.verifyInstallation.mockRejectedValueOnce(new Error('缺少 javac'));
+  const form = within(screen.getByRole('dialog'));
+  await user.click(form.getByText('保存'));
+  await form.findByText('缺少 javac');
+  expect(bridge.save).not.toHaveBeenCalled();
+  fireEvent.change(form.getByLabelText('JDK 安装目录'), { target: { value: 'D:/new/bin/java.exe' } });
+  fireEvent.change(form.getByLabelText('名称'), { target: { value: '已修复' } });
+  await user.click(form.getByText('保存'));
+  await screen.findByRole('row', { name: 'JDK 已修复' });
+  expect(bridge.save.mock.calls[0][0].jdks).toEqual([{ name: '已修复', path: 'D:/new' }]);
+  expect(bridge.save.mock.calls[0][0].services[0].jdk).toBe('已修复');
+});
+
+it('本机 Maven 按需检测，PATH 扫描后勾选收录新路径', async () => {
   const seedDb = seed(), api = bridge as unknown as DesktopAPI, user = userEvent.setup();
   const notify = vi.fn();
   function Fixture() {
     const [db, setDb] = useState<Database>(seedDb);
     const checks = useBuildEnvironmentChecks(api, db, true);
-    return <BuildEnvironment api={api} db={db} checks={checks} onChangeMaven={setDb} onNotify={notify}
-      onAdd={() => {}} onScan={() => {}} onDelete={() => {}} deletionReason={() => ''} />;
+    return <BuildEnvironment api={api} db={db} checks={checks} onChange={setDb} onNotify={notify} />;
   }
   render(<Fixture />);
   await waitFor(() => expect(bridge.checkTool).toHaveBeenCalledTimes(seedDb.jdks.length));
@@ -244,7 +276,7 @@ it('本机 Maven 按需检测，PATH 扫描后通过提示反馈并收录新路�
   await user.type(within(dialog).getByLabelText('名称'), 'Apache Maven 3.9');
   await user.type(within(dialog).getByLabelText('Maven 可执行文件'), mavenPath);
   await user.click(within(dialog).getByRole('button', { name: /^添加$/ }));
-  const row = screen.getByRole('row', { name: 'Maven Apache Maven 3.9' });
+  const row = await screen.findByRole('row', { name: 'Maven Apache Maven 3.9' });
   expect(bridge.toolInfo).not.toHaveBeenCalled();
   bridge.checkTool.mockResolvedValueOnce('Apache Maven 3.9.9');
   await user.click(within(row).getByRole('button', { name: /更多 Maven 操作/ }));
@@ -257,8 +289,12 @@ it('本机 Maven 按需检测，PATH 扫描后通过提示反馈并收录新路�
   bridge.detectMavens.mockResolvedValueOnce([{ name: 'PATH Maven', path: 'E:/tools/path-maven/bin/mvn.cmd' }]);
   await user.click(screen.getByRole('button', { name: '更多 Maven 管理操作' }));
   await user.click(screen.getByRole('menuitem', { name: '检测 PATH 中的 Maven' }));
+  const scan = await screen.findByRole('dialog', { name: 'Maven 扫描结果' });
+  expect(screen.queryByRole('row', { name: 'Maven PATH Maven' })).toBeNull();
+  await user.click(within(scan).getByRole('checkbox'));
+  await user.click(within(scan).getByText('收录所选'));
   expect(await screen.findByRole('row', { name: 'Maven PATH Maven' })).toBeTruthy();
-  expect(notify).toHaveBeenCalledWith('info', 'PATH 检测完成', '已收录尚未登记的 Maven。');
+  expect(notify).toHaveBeenCalledWith('success', '已添加 1 个 Maven');
   expect(screen.queryByText('PATH 检测完成')).toBeNull();
   expect(screen.queryByLabelText('检测使用的 JDK')).toBeNull();
 });

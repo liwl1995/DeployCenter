@@ -155,6 +155,14 @@ export function FieldHelp({ label, text }: { label: string; text: string }) {
     </>
   );
 }
+/** 等页签、折叠区和字段错误完成渲染后再定位。 */
+export function focusInvalid(container: HTMLElement | null) {
+  requestAnimationFrame(() => {
+    if (!container?.isConnected) return;
+    container.querySelector<HTMLElement>('[aria-invalid="true"]:not(:disabled)')?.focus();
+  });
+}
+
 export function Field({
   label,
   hint,
@@ -548,6 +556,7 @@ export function PathInput({
   'aria-invalid'?: boolean;
   'aria-describedby'?: string;
 }) {
+  const [browsing, setBrowsing] = useState(false);
   return (
     <div className="path-input">
       <InputWithEnd
@@ -572,11 +581,18 @@ export function PathInput({
           type="button"
           variant="neutral" size="compact"
           disabled={disabled}
-          onClick={() =>
-            void desktop!.choose(kind, defaultPath).then((path) => {
+          busy={browsing}
+          onClick={async () => {
+            if (browsing) return;
+            setBrowsing(true);
+            try {
+              const path = await desktop!.choose(kind, defaultPath);
               if (path) (onPick ?? onChange)(path);
-            }).catch((error) => onError ? onError(error) : console.error(error))
-          }
+            } catch (error) {
+              if (onError) onError(error);
+              else console.error(error);
+            } finally { setBrowsing(false); }
+          }}
         >
           浏览…
         </Button>
