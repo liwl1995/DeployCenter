@@ -9,17 +9,23 @@ import { TimingTable } from './TimingTable';
 
 export function HistoryDetail({
   value: h,
+  hit,
   canRollback,
+  rollbackRestriction,
   taskRecord,
   onRollback,
   onExport,
+  onDownload,
   fullPage = false,
 }: {
   value: History;
+  hit?: import('./features').SearchHit;
   canRollback: boolean;
+  rollbackRestriction?: string;
   taskRecord?: TaskRecord;
   onRollback: () => void;
   onExport: () => void;
+  onDownload?: () => void;
   fullPage?: boolean;
 }) {
   const [nativeLog, setNativeLog] = useState<{
@@ -70,7 +76,7 @@ export function HistoryDetail({
           {fmtTime(h.time)} / {seconds(h.elapsed)}
         </dd>
         <dt>备份</dt>
-        <dd className="path">{h.backupPath || '本记录没有可恢复的备份'}</dd>
+        <dd className="path">{h.backupRemoved ? '备份已清理' : h.backupPath ? h.backupPath + ' · 待远端核实' : '本记录没有可恢复的备份'}</dd>
       </dl>
       {h.error && (
         <p className="warning">
@@ -83,7 +89,8 @@ export function HistoryDetail({
       {fullPage ? <>
         <section className="history-snapshot-logs" aria-label="执行日志">
           <h2>执行日志</h2>
-          {!!entries.length && <VirtualLogs entries={entries} compact initialFollow={false} />}
+          {!!entries.length && <VirtualLogs entries={entries} compact initialFollow={false}
+            focusLine={hit?.line && !hasTargetFile ? { id: '1:' + (hit.line - 1), nonce: hit.line } : undefined} />}
           {logError ? <p role="status" className="note">无法读取完整日志文件{entries.length ? '，已显示历史记录保存的日志。' : '。'}</p> :
             !nativeLog ? <p role="status" className="note">正在读取日志…</p> :
               (!hasTargetFile || (!hasBuildFile && savedBuild?.some(Boolean))) ?
@@ -108,16 +115,16 @@ export function HistoryDetail({
       {nativeLog?.truncated && <p className="note">仅展示日志尾部，导出可取得完整文件。</p>}
       {!canRollback && h.id !== 'logs' && (
         <p className="note">
-          {h.backupPath
-            ? '当前目标配置或服务器身份已变化，禁止直接使用旧记录回滚。'
-            : '无有效备份，不能发起历史回滚。'}
+          {rollbackRestriction || (h.backupPath ? '当前目标或服务器配置不符合回滚条件' : '无有效备份，不能发起历史回滚')}
         </p>
       )}
       <footer className="modal-actions">
-        <Button variant="neutral" size="compact" disabled={fullPage && !entries.length} onClick={onExport}>
+        <Button variant="neutral" size="compact" disabled={!!desktop && !!fullPage && !entries.length}
+          title={!hasBuildFile && !hasTargetFile && entries.length ? '导出历史快照中保留的日志' : undefined} onClick={onExport}>
           <Download size={15} />
           导出日志
         </Button>
+        {onDownload && <Button variant="neutral" size="compact" onClick={onDownload}><Download size={15} />下载远程备份</Button>}
         {h.id !== 'logs' && (
           <Button variant="default" size="compact" disabled={!canRollback} onClick={onRollback}>
             <RotateCcw size={15} />

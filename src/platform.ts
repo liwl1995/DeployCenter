@@ -153,6 +153,7 @@ export type DesktopEvent =
     }
   | { kind: 'observation-error'; targetId: string; message: string }
   | { kind: 'migration'; progress: MigrationProgress }
+  | { kind: 'backup-download'; bytes: number; total: number }
   | { kind: 'maintenance'; record: import('./features').MaintenanceRecord }
   | { kind: 'open-task'; taskId: string }
   | { kind: 'update'; update: import('./app-update').AppUpdate };
@@ -293,6 +294,10 @@ export interface DesktopAPI {
   reconcileBackup(id: string, credential?: string): Promise<import('./features').MaintenanceRecord>;
   listTasks(): Promise<TaskSummary[]>;
   readTask(id: string): Promise<Task>;
+  downloadBackup(historyId: string, credential: string): Promise<boolean>;
+  cancelBackupDownload(): Promise<void>;
+  checkDataDirectory(): Promise<import('./features').DataInspection>;
+  compactDatabase(): Promise<import('./features').DataInspection>;
   openDataDir(): Promise<void>;
   diskFree(): Promise<number>;
   dataUsage(options?: { refresh?: boolean; includeCleanup?: boolean }): Promise<DataUsage>;

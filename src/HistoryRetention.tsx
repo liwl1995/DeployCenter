@@ -35,7 +35,7 @@ export function HistoryRetention({ api, db, disabled, onApplyLocal, onApplied, o
   const effectiveDays = range === 'custom' ? days : range;
   const policy = { historyLimit: Number(limit), historyDays: Number(effectiveDays) };
   const valid =
-    /^[0-9]+$/.test(limit) && policy.historyLimit >= 1 && policy.historyLimit <= 10000 &&
+    /^[0-9]+$/.test(limit) && policy.historyLimit >= 0 && policy.historyLimit <= 10000 &&
     /^[0-9]+$/.test(effectiveDays) && policy.historyDays <= 3650 && (range !== 'custom' || policy.historyDays >= 1);
   const changed = limit !== String(currentLimit) || effectiveDays !== String(currentDays);
   const notify = useContext(ToastContext);
@@ -85,8 +85,8 @@ export function HistoryRetention({ api, db, disabled, onApplyLocal, onApplied, o
         void run(async () => setPlan(api ? await api.previewHistoryRetention(policy) : { token: '', ...localEstimate(policy) }));
       }}>
         <div className="settings-fields">
-          <Field label="历史保留条数" hint="按目标记录计数，范围为 1–10000。">
-            <input type="number" min="1" max="10000" required value={limit}
+          <Field label="历史保留条数" hint="按目标记录计数。填 0 为无上限，可设置 1–10000 条。">
+            <input type="number" min="0" max="10000" required value={limit}
               readOnly={busy} onChange={(event) => setLimit(event.target.value)} />
           </Field>
           <Field label="保留时间">
@@ -100,11 +100,12 @@ export function HistoryRetention({ api, db, disabled, onApplyLocal, onApplied, o
               readOnly={busy} onChange={(event) => setDays(event.target.value)} />
           </Field>}
         </div>
+        {valid && policy.historyLimit === 0 && <p className="note">目标记录条数无上限。</p>}
         <RetentionFooter dirty={changed} estimate={!valid ? '请输入有效的保留条数和天数。'
           : disabled ? '任务结束后可试算。' : estimate?.failed ? '暂时无法试算，请打开预览重试。'
             : estimate?.value ? `预计移除 ${estimate.value.records} 条目标记录和 ${estimate.value.tasks} 个任务，释放约 ${storageSize(estimate.value.logBytes)} 日志空间。`
               : '正在试算…'}
-          applied={applied && <>最近应用 {retentionAppliedTime(applied.appliedAt)} · {applied.policy.historyLimit} 条 · {applied.policy.historyDays ? `${applied.policy.historyDays} 天` : '不按时间清理'} · 已移除 {applied.records} 条记录，释放 {storageSize(applied.logBytes)} 日志空间</>}
+          applied={applied && <>最近应用 {retentionAppliedTime(applied.appliedAt)} · {applied.policy.historyLimit ? applied.policy.historyLimit + ' 条' : '无上限'} · {applied.policy.historyDays ? `${applied.policy.historyDays} 天` : '不按时间清理'} · 已移除 {applied.records} 条记录，释放 {storageSize(applied.logBytes)} 日志空间</>}
           actions={<>
             {changed && <Button type="button" variant="link" size="compact" disabled={busy} onClick={restore}>还原</Button>}
             <Button ref={previewButton} type="submit" variant={changed ? 'default' : 'neutral'} size="compact"
@@ -131,7 +132,7 @@ export function HistoryRetention({ api, db, disabled, onApplyLocal, onApplied, o
               else onApplyLocal(policy);
             }, true)}>应用历史保留规则</Button>
           </>}>
-          <p>保留最近 {policy.historyLimit} 条目标记录{policy.historyDays ? '，最长 ' + policy.historyDays + ' 天' : ''}。</p>
+          <p>{policy.historyLimit ? '保留最近 ' + policy.historyLimit + ' 条目标记录' : '目标记录条数无上限'}{policy.historyDays ? '，最长 ' + policy.historyDays + ' 天' : ''}。</p>
           <p>预计移除 {plan.records} 条目标记录和 {plan.tasks} 个任务的记录，释放约 {storageSize(plan.logBytes)} 日志空间。</p>
           <p>被移除的任务可能失去完整日志和本机产物重试入口。远程备份保持原样。</p>
         </Modal>

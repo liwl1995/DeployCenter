@@ -430,6 +430,17 @@
   padding-inline: var(--space-2);
   background: var(--bg-subtle);
 }
+.directory-maintenance {
+  display: grid;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--settings-divider);
+  overflow-wrap: anywhere;
+}
+.directory-maintenance .row {
+  margin-inline-start: auto;
+}
 .directory-notice-heading {
   display: flex;
   align-items: center;

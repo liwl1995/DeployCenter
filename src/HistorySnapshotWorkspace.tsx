@@ -8,17 +8,20 @@ import { workspaceIcons } from './design/shell/workspace-icons';
 const HistoryIcon = workspaceIcons.history;
 
 export function HistorySnapshotWorkspace({
-  historySnapshot, relatedTargets, taskRecord, setHistorySnapshot, taskReturnPage, returnFromTask, canRollback, onRollback, onExport,
+  historySnapshot, hit, relatedTargets, taskRecord, setHistorySnapshot, taskReturnPage, returnFromTask, canRollback, rollbackRestriction, onRollback, onExport, onDownload,
 }: {
   historySnapshot: History;
+  hit?: import('./features').SearchHit;
   relatedTargets: History[];
   taskRecord: Database['taskHistory'][string] | undefined;
   setHistorySnapshot: (record: History) => void;
   taskReturnPage: WorkspacePage;
   returnFromTask: () => void;
   canRollback: boolean;
+  rollbackRestriction?: string;
   onRollback: () => void;
   onExport: () => void;
+  onDownload?: () => void;
 }) {
   return (
     <section className="task-page history-snapshot-page">
@@ -40,8 +43,8 @@ export function HistorySnapshotWorkspace({
         </div>
       )}
       <div className="history-snapshot-scroll" key={historySnapshot.id}>
-        <HistoryDetail value={historySnapshot} fullPage
-          taskRecord={taskRecord} canRollback={canRollback} onRollback={onRollback} onExport={onExport} />
+        <HistoryDetail value={historySnapshot} fullPage hit={hit?.targetId === historySnapshot.target.id ? hit : undefined}
+          taskRecord={taskRecord} canRollback={canRollback} rollbackRestriction={rollbackRestriction} onRollback={onRollback} onExport={onExport} onDownload={onDownload} />
       </div>
     </section>
   );

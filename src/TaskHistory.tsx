@@ -13,7 +13,7 @@ import { CompactStatus, historyDay, historyState, shortReason } from './compact-
 import { DateRangeFilter } from './DateRangeFilter';
 import { recentDates } from './date-range';
 import { DeployStatsView } from './DeployStatsView';
-import { matchesHistoryScope, matchesHistoryTarget, type HistoryScope } from './deploy-stats';
+import { matchesHistoryScope, matchesHistoryTarget, matchesStatisticsRecord, type HistoryScope, type StatisticsSelection } from './deploy-stats';
 import { HashValue } from './DeployDetails';
 import { EntitySelect } from './EntitySelect';
 import { Search, SlidersHorizontal, X, ChevronDown } from 'lucide-react';
@@ -47,6 +47,7 @@ export type HistoryViewState = {
   openedTask?: string;
   tab?: HistoryTab;
   statisticsFilters?: StatisticsFilters;
+  statisticsSelection?: StatisticsSelection;
 };
 
 export const releaseHistoryView = (releaseId: string): HistoryViewState => ({
@@ -73,8 +74,8 @@ export function TaskHistory({
   db: Database;
   api: DesktopAPI;
   busy: boolean;
-  onOpen: (id: string, targetId?: string) => void;
-  onHistory: (history: History) => void;
+  onOpen: (id: string, targetId?: string, hit?: SearchHit) => void;
+  onHistory: (history: History, hit?: SearchHit) => void;
   onCopy: (text: string) => void;
   onMaintenance?: (record: import('./features').MaintenanceRecord) => void;
   initialView?: HistoryViewState;
@@ -89,6 +90,7 @@ export function TaskHistory({
   const [statisticsFilters, setStatisticsFilters] = useState(
     () => initial.current?.statisticsFilters ?? defaultStatisticsFilters(),
   );
+  const [statisticsSelection, setStatisticsSelection] = useState(initial.current?.statisticsSelection);
   const statisticsScope = useMemo(() => ({ ...emptyScope, ...statisticsFilters }), [statisticsFilters]);
   const [tab, setTab] = useState<HistoryTab>(initial.current?.tab ?? 'records');
   const activeTab = showStatistics ? tab : 'records';
@@ -136,15 +138,28 @@ export function TaskHistory({
       }),
     [rows, filters, kind, status, server, environment, releaseId],
   );
-  const keyword = query.trim();
+  const statisticsTargets = useMemo(() => {
+    if (!statisticsSelection) return;
+    const groups = new Map<string, string[]>();
+    for (const record of db.history) {
+      if (!matchesStatisticsRecord(record, statisticsScope, statisticsSelection)) continue;
+      const ids = groups.get(record.taskId) ?? [];
+      ids.push(record.target.id);
+      groups.set(record.taskId, ids);
+    }
+    return groups;
+  }, [db.history, statisticsScope, statisticsSelection]);
+  const drilldownRows = useMemo(() => statisticsTargets ? rows.filter((row) => statisticsTargets.has(row.id)) : eligibleRows,
+    [rows, eligibleRows, statisticsTargets]);
+  const keyword = statisticsTargets ? '' : query.trim();
   const scopeKey = useMemo(() => {
     const scope: HistorySearchScope = {
-      taskIds: eligibleRows.map((row) => row.id).sort(),
+      taskIds: drilldownRows.map((row) => row.id).sort(),
       serverId: server === 'all' ? undefined : server,
       environment: environment === 'all' ? undefined : environment,
     };
     return JSON.stringify(scope);
-  }, [eligibleRows, server, environment]);
+  }, [drilldownRows, server, environment]);
   // 只复用当前关键词和范围的结果，切换筛选时不会显示上一轮命中。
   const savedSearch = completedSearch?.query === keyword && completedSearch.scopeKey === scopeKey
     ? completedSearch
@@ -165,8 +180,8 @@ export function TaskHistory({
     return groups;
   }, [search]);
   const matching = useMemo(
-    () => keyword ? eligibleRows.filter((row) => matchedIds.has(row.id)) : eligibleRows,
-    [eligibleRows, keyword, matchedIds],
+    () => keyword ? drilldownRows.filter((row) => matchedIds.has(row.id)) : drilldownRows,
+    [drilldownRows, keyword, matchedIds],
   );
   const viewState = (taskId = openedTask): HistoryViewState => ({
     filters,
@@ -176,15 +191,17 @@ export function TaskHistory({
     openedTask: taskId,
     tab,
     statisticsFilters,
+    statisticsSelection,
   });
   useLayoutEffect(() => {
     onViewChange?.(viewState());
   });
   useLayoutEffect(() => {
+    returnRow.current?.scrollIntoView?.({ block: 'nearest' });
     returnRow.current?.focus({ preventScroll: true });
   }, []);
   useEffect(() => {
-    if (!keyword || statisticsActive) return;
+    if (!keyword || statisticsActive || savedSearch) return;
     let alive = true;
     let running = false;
     setFailedSearch(undefined);
@@ -207,8 +224,11 @@ export function TaskHistory({
       clearTimeout(timer);
       if (running) void api.cancelSearch().catch(() => {});
     };
-  }, [api, keyword, scopeKey, statisticsActive]);
-  const open = (row: TaskSummary, targetId?: string) => {
+  }, [api, keyword, scopeKey, statisticsActive, savedSearch]);
+  const open = (row: TaskSummary, targetId?: string, hit?: SearchHit) => {
+    const candidates = row.targets?.filter((target) => matchesHistoryTarget(target.serverId, target.name, filters));
+    const matchedHit = hitsByTask.get(row.id)?.find((item) => candidates?.some((target) => target.id === item.targetId));
+    targetId ??= statisticsTargets?.get(row.id)?.[0] ?? matchedHit?.targetId ?? candidates?.[0]?.id;
     if (row.maintenance) {
       onMaintenance?.(row.maintenance);
       return;
@@ -220,14 +240,14 @@ export function TaskHistory({
     };
     if (!row.imported) {
       rememberRow();
-      onOpen(row.id, targetId);
+      onOpen(row.id, targetId, hit);
     } else {
       const h = db.history.find(
         (h) => h.taskId === row.id && (!targetId || h.target.id === targetId),
       );
       if (h) {
         rememberRow();
-        onHistory(h);
+        onHistory(h, hit);
       }
     }
   };
@@ -238,9 +258,13 @@ export function TaskHistory({
       else next.add(id);
       return next;
     });
-  const ordered = [...matching].sort(
+  const [visibleCount, setVisibleCount] = useState(100);
+  useEffect(() => setVisibleCount(100), [filters, keyword]);
+  const ordered = useMemo(() => [...matching].sort(
     (a, b) => (Date.parse(b.started) || 0) - (Date.parse(a.started) || 0),
-  );
+  ), [matching]);
+  const openedIndex = ordered.findIndex((row) => row.id === initial.current?.openedTask);
+  const visible = Math.max(visibleCount, openedIndex + 1);
   const chips: { key: keyof HistoryFilters; label: string }[] = [];
   if (releaseId) chips.push({ key: 'releaseId', label: '清单：' + releaseId.slice(0, 11) });
   if (kind !== 'all')
@@ -431,8 +455,14 @@ export function TaskHistory({
       )}
     </>
   );
+  const leaveStatisticsRecords = () => { setStatisticsSelection(undefined); setTab('stats'); };
   const records = statisticsActive ? null : (
     <>
+      {statisticsTargets && <div className="row wrap">
+        <Button variant="neutral" size="compact" onClick={leaveStatisticsRecords}>返回统计</Button>
+        <span className="note">{statisticsSelection?.date || statisticsSelection?.stage || statisticsSelection?.reason ||
+          (statisticsSelection?.rollback ? '回滚记录' : '统计明细')} · {statisticsTargets.size} 个任务 · {[...statisticsTargets.values()].reduce((sum, ids) => sum + ids.length, 0)} 条目标记录</span>
+      </div>}
       {searching && (
         <p className="note" role="status">
           正在搜索当前范围的完整日志…
@@ -440,8 +470,8 @@ export function TaskHistory({
       )}
       {search && (
         <p className="note" role="status">
-          命中 {search.taskIds.length} 个任务，{search.total} 处匹配
-          {search.total > search.hits.length ? '，展示前 ' + search.hits.length + ' 处' : ''}。
+          命中 {search.taskIds.length} 个任务，{search.total} 条匹配记录
+          {search.total > search.hits.length ? '，展示前 ' + search.hits.length + ' 条' : ''}。
         </p>
       )}
       {!!search?.warnings.length && (
@@ -482,12 +512,17 @@ export function TaskHistory({
             </tr>
           </thead>
           <tbody>
-            {ordered.map((row, index) => {
+            {ordered.slice(0, visible).map((row, index) => {
               const day = historyDay(row.started),
                 state = historyState(row),
                 isExpanded = expanded.has(row.id),
                 hits = hitsByTask.get(row.id);
-              const environments = (row.targets || []).map((t) => t.name).join('、') || '构建阶段';
+              const targets = row.targets ?? [];
+              const matchingTargets = statisticsTargets?.get(row.id);
+              const firstTarget = targets.find((target) => matchingTargets
+                ? matchingTargets.includes(target.id)
+                : matchesHistoryTarget(target.serverId, target.name, filters)) ?? targets[0];
+              const environments = firstTarget ? firstTarget.name + (targets.length > 1 ? ' +' + (targets.length - 1) : '') : '构建阶段';
               const note = row.note || operationLabel(row) + row.service;
               const blocked = busy || !!row.uncertain;
               return (
@@ -539,12 +574,10 @@ export function TaskHistory({
                       <div className="history-environment">
                         <span
                           className="compact-ellipsis"
-                          title={row.service + ' · ' + environments}
+                          title={row.service + ' · ' + (targets.map((target) => target.name).join('、') || environments)}
                         >
                           {row.service} ·{' '}
-                          {row.targets && row.targets.length > 1
-                            ? row.targets.length + ' 个目标'
-                            : environments}
+                          {environments}
                         </span>
                         {!!row.targets?.length && (
                           <button
@@ -668,7 +701,7 @@ export function TaskHistory({
                               key={i}
                               className="history-hit"
                               disabled={blocked}
-                              onClick={() => open(row, hit.targetId)}
+                              onClick={() => open(row, hit.targetId, hit)}
                             >
                               <strong>
                                 {hit.section}
@@ -686,6 +719,10 @@ export function TaskHistory({
             })}
           </tbody>
         </table>
+        {ordered.length > visible && <div className="row end">
+          <span className="note">已显示 {visible} / {ordered.length} 个任务</span>
+          <Button variant="neutral" size="compact" onClick={() => setVisibleCount(visible + 100)}>显示更多</Button>
+        </div>}
         {!matching.length && !searching && (
           <p className="empty">
             {error
@@ -707,7 +744,7 @@ export function TaskHistory({
         controls={(value) => `${tabId}-panel-${value}`}
         items={historyTabs}
         value={activeTab}
-        onValueChange={setTab}
+        onValueChange={(value) => { setStatisticsSelection(undefined); setTab(value); }}
       />
       {historyTabs.map(({ value }) => (
         <div
@@ -718,7 +755,7 @@ export function TaskHistory({
           aria-labelledby={`${tabId}-${value}`}
           hidden={activeTab !== value}
         >
-          {activeTab === value && (value === 'records' ? <>{controls}{records}</> : <>
+          {(activeTab === value || (value === 'stats' && !!statisticsSelection)) && (value === 'records' ? <>{!statisticsTargets && controls}{records}</> : <>
             <div className="history-stats-toolbar">
               <DateRangeFilter statistics value={statisticsFilters.date}
                 onChange={(value) => setStatisticsFilters((old) => ({ ...old, date: value }))} />
@@ -729,7 +766,8 @@ export function TaskHistory({
             </div>
             <DeployStatsView history={db.history} tasks={rows} scope={statisticsScope}
               onReset={() => setStatisticsFilters(defaultStatisticsFilters())}
-              onService={(id) => setStatisticsFilters((old) => ({ ...old, service: id }))} />
+              onService={(id) => setStatisticsFilters((old) => ({ ...old, service: id }))}
+              onRecords={(selection) => { setStatisticsSelection(selection); setVisibleCount(100); setTab('records'); }} />
           </>)}
         </div>
       ))}

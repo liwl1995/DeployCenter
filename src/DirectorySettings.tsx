@@ -36,6 +36,20 @@ export function DirectorySettings({ api, blocked, beforeMigrate, usage, currentC
   usage?: DataUsage | null;
   currentCounts?: Counts;
 }) {
+  const [inspection, setInspection] = useState<import('./features').DataInspection>();
+  const [inspecting, setInspecting] = useState(false);
+  const [inspectionError, setInspectionError] = useState('');
+  const inspectCurrentData = async (compact = false) => {
+    setInspecting(true);
+    setInspectionError('');
+    try {
+      setInspection(await (compact ? api.compactDatabase() : api.checkDataDirectory()));
+    } catch (error) {
+      setInspectionError(settingsError(error));
+    } finally {
+      setInspecting(false);
+    }
+  };
   const [info, setInfo] = useState<DirectoryInfo>();
   const [input, setInput] = useState('');
   const [check, setCheck] = useState<DirectoryCheck>();
@@ -218,6 +232,25 @@ export function DirectorySettings({ api, blocked, beforeMigrate, usage, currentC
             <Button type="button" variant="link" size="compact" disabled={!info?.path}
               onClick={() => void api.openDataDir()}>打开目录</Button>
           </div>
+        </div>
+        <div className="directory-maintenance" role="group" aria-label="检查与维护">
+          <div className="settings-action-row">
+            <span>检查与维护</span>
+            <div className="row wrap end">
+              <Button type="button" variant="neutral" size="compact" disabled={!!blocked || busy || inspecting}
+                onClick={() => void inspectCurrentData()}>检查数据目录</Button>
+              <Button type="button" variant="neutral" size="compact" disabled={!!blocked || busy || inspecting}
+                onClick={() => void inspectCurrentData(true)}>整理数据库</Button>
+            </div>
+          </div>
+          {inspecting && <p role="status" className="note">正在处理数据库…</p>}
+          {inspectionError && <p role="alert" className="warning">{inspectionError}</p>}
+          {inspection && <div className="stack">
+            <p role="status" className="note">数据库{inspection.valid ? '检查通过' : '需要核实'} · 占用 {storageSize(inspection.databaseBytes)}
+              {' · 空闲页 ' + storageSize(inspection.reclaimableBytes)}
+              {inspection.reclaimed !== undefined && ' · 已释放 ' + storageSize(inspection.reclaimed)}</p>
+            {!!inspection.issues.length && <ul>{inspection.issues.map((issue) => <li key={issue}>{issue}</li>)}</ul>}
+          </div>}
         </div>
         {blocked && <p className="warning" role="status">{blocked}</p>}
         {active && <p className="notice mt" role="status">{migrationPhase(progress.state)} · {pct}%</p>}

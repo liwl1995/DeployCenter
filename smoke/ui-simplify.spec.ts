@@ -166,6 +166,7 @@ test.beforeEach(async ({}, info) => {
     quiet.note = '单条命中的部署';
     store.saveTask(quiet);
     store.appendLog(quiet.id, 'x'.repeat(700) + '跨服务检索词 稀有片段\n', db.targets[0].id);
+    store.appendLog(quiet.id, ('普通日志 ' + 'x'.repeat(1000) + '\n').repeat(2090), db.targets[0].id);
     store.appendLog(quiet.id, '跨服务检索词 另一环境片段\n', db.targets[2].id);
     await new Promise((resolve) => setTimeout(resolve, 10));
     const noisy = createTask(db, db.services[1], [db.targets[1]], {}, 'existing');
@@ -1200,7 +1201,7 @@ test('部署历史全文搜索按服务和目标限定范围，保留超出片�
   await button('部署历史').click();
   await expectSearchPlaceholderFits(search);
   await search.fill('跨服务检索词');
-  await expect(page.getByText('命中 2 个任务，222 处匹配，展示前 200 处。')).toBeVisible();
+  await expect(page.getByText('命中 2 个任务，222 条匹配记录，展示前 200 条。')).toBeVisible();
   await expect(quietRow).toHaveCount(1);
   await expect(noisyRow).toHaveCount(1);
   await expect(rareHit).toHaveCount(0);
@@ -1210,24 +1211,25 @@ test('部署历史全文搜索按服务和目标限定范围，保留超出片�
   await filter.getByLabel('服务', { exact: true }).selectOption('workspace-smoke');
   await filter.getByLabel('环境', { exact: true }).selectOption('环境0');
   await filter.getByRole('button', { name: '应用' }).press('Enter');
-  await expect(page.getByText('命中 1 个任务，1 处匹配。')).toBeVisible();
+  await expect(page.getByText('命中 1 个任务，1 条匹配记录。')).toBeVisible();
   await expect(noisyRow).toHaveCount(0);
   await rareHit.scrollIntoViewIfNeeded();
   await expect(rareHit).toBeInViewport({ ratio: 1 });
   await boundaries();
   await rareHit.press('Enter');
   await expect(page.getByRole('heading', { name: /中文空格项目0/ })).toBeVisible();
+  await expect(page.locator('.log-match')).toContainText('稀有片段');
   await button('返回部署历史').press('Enter');
   await expect(search).toHaveValue('跨服务检索词');
   await expect(quietRow).toBeFocused();
-  await expect(page.getByText('命中 1 个任务，1 处匹配。')).toBeVisible();
+  await expect(page.getByText('命中 1 个任务，1 条匹配记录。')).toBeVisible();
 
   await setTheme('深色', 'dark');
   await button('中文空格项目0').click();
   await page.getByRole('tab', { name: '发布记录', exact: true }).press('Enter');
   await expectViewport(page, 600, 400);
   await search.fill('跨服务检索词');
-  await expect(page.getByText('命中 1 个任务，2 处匹配。')).toBeVisible();
+  await expect(page.getByText('命中 1 个任务，2 条匹配记录。')).toBeVisible();
   await rareHit.scrollIntoViewIfNeeded();
   await expect(rareHit).toBeInViewport({ ratio: 1 });
   await expect(noisyRow).toHaveCount(0);
@@ -1280,7 +1282,11 @@ test('部署统计筛选、热力图和表格可交互，两种主题与高缩�
   await expect(calendar).toHaveAttribute('data-metric', 'failed');
   await expect(lastDay).toHaveAttribute('data-level', '1');
   await panel.getByRole('button', { name: '按原因' }).click();
-  await expect(panel.getByText('健康检查未通过', { exact: true })).toBeVisible();
+  await panel.getByRole('button', { name: '健康检查未通过', exact: true }).click();
+  await expect(page.getByText('健康检查未通过 · 3 个任务 · 3 条目标记录')).toBeVisible();
+  await expect(page.locator('.history-task')).toHaveCount(3);
+  await page.getByRole('button', { name: '返回统计', exact: true }).click();
+  await expect(panel.getByRole('button', { name: '健康检查未通过', exact: true })).toBeVisible();
   await panel.getByRole('button', { name: '近 7 天' }).click();
   const presets = panel.getByRole('group', { name: '统计日期快捷范围' });
   await expect(presets.getByRole('button', { name: '近 7 天' })).toHaveAttribute('aria-pressed', 'true');
@@ -2577,6 +2583,33 @@ test('进入设置通用页不扫描数据，数据页首次打开时只统计�
   await data.click();
   await expect(page.locator('.storage-overview-total strong')).toHaveText('2.0 KB');
   expect(await calls()).toEqual([['usage'], ['directory', false]]);
+
+  const location = page.getByRole('region', { name: '数据位置', exact: true });
+  const maintenance = location.getByRole('group', { name: '检查与维护' });
+  const checkDirectory = maintenance.getByRole('button', { name: '检查数据目录', exact: true });
+  for (const [width, height, zoom] of [[1000, 650, 1], [900, 600, 1.25]]) {
+    await size(width, height);
+    await app.evaluate(({ BrowserWindow }, factor) => BrowserWindow.getAllWindows()[0].webContents.setZoomFactor(factor), zoom);
+    await expectViewport(page, Math.round(width / zoom), Math.round(height / zoom));
+    await expect(checkDirectory).toBeEnabled();
+    const spacing = await location.evaluate((section) => {
+      const pathBox = section.querySelector('.directory-path')!.getBoundingClientRect();
+      const [check, compact] = Array.from(section.querySelectorAll('.directory-maintenance button'),
+        (button) => button.getBoundingClientRect());
+      return {
+        separation: check.top - pathBox.bottom,
+        sameRow: Math.abs(check.top - compact.top) < 1,
+        rightAligned: Math.abs(compact.right - pathBox.right) < 1,
+        gap: compact.left - check.right,
+      };
+    });
+    expect(spacing).toMatchObject({ sameRow: true, rightAligned: true });
+    expect(spacing.separation).toBeGreaterThanOrEqual(12);
+    expect(spacing.gap).toBeGreaterThanOrEqual(4);
+    await boundaries();
+  }
+  await checkDirectory.click();
+  await expect(maintenance.getByRole('status')).toContainText('数据库检查通过');
   await general.click();
   await data.click();
   await expect(page.locator('.storage-overview-total strong')).toHaveText('2.0 KB');

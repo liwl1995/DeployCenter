@@ -16,6 +16,7 @@ export function NativeLogPanel({
   trailing,
   taskId,
   targetId,
+  historyHit,
   initial,
   focusStep,
   focusError,
@@ -29,6 +30,7 @@ export function NativeLogPanel({
   trailing?: ReactNode;
   taskId: string;
   targetId: string;
+  historyHit?: import('./features').SearchHit;
   initial: string[];
   focusStep?: ({ name: string } | { names: string[] }) & { nonce: number; fallbackToError?: boolean };
   focusError?: number;
@@ -42,6 +44,8 @@ export function NativeLogPanel({
     [message, setMessage] = useState(''),
     [ready, setReady] = useState(false),
     [focusLine, setFocusLine] = useState<{ id: string; nonce: number }>();
+  const [atHit, setAtHit] = useState(true);
+  const [canExport, setCanExport] = useState(false);
   const epoch = useRef(0);
   const received = useRef(Date.now());
   const loader = useRef<(() => Promise<boolean>) | undefined>(undefined),
@@ -52,6 +56,9 @@ export function NativeLogPanel({
   useEffect(() => {
     epoch.current++;
     setReady(false);
+    setCanExport(false);
+    setError('');
+    setMessage('');
     setBusy(false);
     loading.current = false;
     let alive = true,
@@ -95,6 +102,7 @@ export function NativeLogPanel({
       )
         return;
       received.current = Date.now();
+      setCanExport(true);
       if (!loaded) {
         pending.push(event);
         return;
@@ -123,11 +131,21 @@ export function NativeLogPanel({
       publish();
       return true;
     };
-    void api
-      .readLogs(taskId, targetId)
-      .then((value) => {
+    const read = async () => {
+      const tail = await api.readLogs(taskId, targetId);
+      const start = historyHit?.targetId ? tail.targetStart : tail.buildStart;
+      if (!atHit || historyHit?.offset === undefined || historyHit.end === undefined || historyHit.offset >= (start ?? 0))
+        return tail;
+      const before = { build: tail.buildOffset ?? 0, target: tail.targetOffset ?? 0 };
+      before[historyHit.targetId ? 'target' : 'build'] = historyHit.end;
+      return api.readLogs(taskId, targetId, before);
+    };
+    void read().then((value) => {
         if (!alive) return;
-        collector.entries = [];
+        setCanExport(!!(value.buildOffset || value.targetOffset || value.build.some(Boolean) || value.target.some(Boolean)));
+        if (!value.build.some(Boolean) && !value.target.some(Boolean) && !running)
+          setMessage('完整日志文件不可用，已显示可读取的记录。');
+        else collector.entries = [];
         collector.load('build', value.build, value.buildStart, value.buildContexts);
         collector.load(targetId, value.target, value.targetStart, value.targetContexts);
         before = { build: value.buildStart || 0, target: value.targetStart || 0 };
@@ -136,6 +154,11 @@ export function NativeLogPanel({
         pending.length = 0;
         publish();
         setReady(true);
+        if (atHit && historyHit?.offset !== undefined) {
+          const match = collector.entries.find((entry) => entry.id === (historyHit.targetId || 'build') + ':' + historyHit.offset);
+          if (match) setFocusLine({ id: match.id, nonce: Date.now() });
+          else setMessage('日志已变化，原匹配行无法定位。');
+        }
       })
       .catch((e) => {
         if (alive) {
@@ -153,7 +176,7 @@ export function NativeLogPanel({
       window.clearTimeout(publishTimer);
       off();
     };
-  }, [api, taskId, targetId]);
+  }, [api, taskId, targetId, historyHit, atHit]);
   const readEarlier = async (locate?: { steps?: string[]; error?: boolean; fallbackToError?: boolean }) => {
     if (loading.current) {
       setMessage('正在加载较早日志，请等待或取消后重试定位。');
@@ -233,8 +256,10 @@ export function NativeLogPanel({
       {more && !compact && (
         <p className="note">还有更早日志未加载，点击步骤会分批定位；也可导出完整原始日志。</p>
       )}
-      {(more || busy) && (
+      {(more || busy || (atHit && historyHit?.offset !== undefined)) && (
         <div className="row wrap log-load-actions">
+          {atHit && historyHit?.offset !== undefined && <Button variant="neutral" size="compact"
+            onClick={() => { setAtHit(false); setFocusLine(undefined); }}>查看日志末尾</Button>}
           {more && (
             <Button variant="neutral" size="compact" disabled={busy} onClick={() => void readEarlier()}>
               加载更早日志
@@ -272,7 +297,7 @@ export function NativeLogPanel({
         trailing={trailing}
         entries={lines}
         focusLine={focusLine}
-        onExport={() => void api.exportLogs(taskId, targetId).catch((e) => setError(String(e)))}
+        onExport={canExport ? () => void api.exportLogs(taskId, targetId).catch((e) => setError(String(e))) : undefined}
       />
       {compact && running && <LogActivity received={received.current} />}
     </>

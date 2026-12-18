@@ -28,6 +28,13 @@ export type DirectoryInfo = {
   notice?: string;
   previousKept?: boolean;
 };
+export type DataInspection = {
+  databaseBytes: number;
+  reclaimableBytes: number;
+  valid: boolean;
+  issues: string[];
+  reclaimed?: number;
+};
 export type DirectoryCheck = {
   path: string;
   valid: boolean;
@@ -106,6 +113,8 @@ export type SearchHit = {
   targetId?: string;
   section: string;
   line?: number;
+  offset?: number;
+  end?: number;
   text: string;
 };
 

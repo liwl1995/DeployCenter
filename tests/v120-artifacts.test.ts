@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto';
 import Sqlite from 'better-sqlite3';
 import { BlobWriter, ZipWriter, TextReader } from '@zip.js/zip.js';
 import { Storage } from '../electron/storage';
+import { DataDirectory } from '../electron/data-directory';
 import { snapshotJar } from '../electron/files';
 import { snapshotPath, managedPath } from '../electron/managed-path';
 import { artifactPolicy, defaultArtifactPolicy } from '../electron/artifact-store';
@@ -552,4 +553,51 @@ it('更新包、运行缓存和升级安装备份分别统计且计入总占用'
   expect(usage.runtime).toBe(13);
   expect(usage.installerBackups).toBe(17);
   expect(usage.total).toBeGreaterThanOrEqual(41);
+});
+it('超过一万条任务仍可查询，定向读取、摘要缓存和目录自检保留损坏项', async () => {
+  const { dir, store } = await fixture();
+  const sql = new Sqlite(path.join(dir, 'deploy-center.sqlite'));
+  const source = task(store, 'mass', 'success');
+  const insert = sql.prepare('INSERT INTO tasks VALUES (?,?,?,0)');
+  try {
+    sql.transaction(() => {
+      for (let i = 0; i < 10_005; i++) {
+        const id = 'DC-mass-' + i;
+        insert.run(id, JSON.stringify({ ...source, id }), i);
+      }
+      insert.run('DC-corrupt', '{ invalid', 10_006);
+    })();
+    const now = performance.now();
+    expect(store.latestTask()?.id).toBe('DC-mass-10004');
+    const latest = performance.now() - now;
+    const begin = performance.now();
+    const summaries = store.summaries();
+    const cold = performance.now() - begin;
+    const repeat = performance.now();
+    expect(store.summaries()).toBe(summaries);
+    const warm = performance.now() - repeat;
+    console.info('历史库 10005 条 (ms)', { latest, cold, warm });
+    expect(summaries).toHaveLength(10_006);
+    expect(store.databaseHealth()).toMatchObject({ valid: false, issues: ['1 个任务记录无法读取'] });
+    expect(() => store.compactDatabase()).toThrow('异常');
+    expect(sql.prepare('SELECT COUNT(*) AS count FROM tasks').get()).toEqual({ count: 10_006 });
+    sql.prepare('DELETE FROM tasks WHERE id <> ?').run('DC-mass-10004');
+    const retained = store.latestTask();
+    const compacted = store.compactDatabase();
+    expect(compacted.valid).toBe(true);
+    expect(compacted.reclaimed).toBeGreaterThan(0);
+    expect(store.latestTask()).toEqual(retained);
+  } finally { sql.close(); }
+});
+it('数据目录检查报告未知文件和缺失引用，保留原文件', async () => {
+  const { dir, store } = await fixture();
+  const source = task(store, 'missing-log', 'success');
+  store.complete(source);
+  const unknown = path.join(dir, 'unknown.dat');
+  await fsp.writeFile(unknown, '保留文件');
+  const directories = new DataDirectory(path.join(dir, 'Control'), dir);
+  const issues = await directories.checkContents(store.database().history);
+  expect(issues).toEqual(expect.arrayContaining([expect.stringContaining('unknown.dat'), expect.stringContaining('没有本机日志')]));
+  expect(await fsp.readFile(unknown, 'utf8')).toBe('保留文件');
+  expect(store.task(source.id)).toBeDefined();
 });

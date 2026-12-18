@@ -3,6 +3,7 @@ import { DeploymentArtifactPanel } from './DeploymentArtifactPanel';
 import { DeploymentTargetList } from './DeploymentTargetList';
 import { HistorySnapshotWorkspace } from './HistorySnapshotWorkspace';
 import { Confirm } from './Confirm';
+import { BackupDownloadDialog } from './BackupDownloadDialog';
 import { HistoryDetail } from './HistoryDetail';
 import { reconcileTargets } from './model';
 import { WorkspaceSearch, type SearchDestination } from './WorkspaceSearch';
@@ -367,6 +368,8 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
     () => taskRows.filter((row) => row.serviceId === serviceId),
     [taskRows, serviceId],
   );
+  const [backupDownload, setBackupDownload] = useState<History>();
+  const [historyHit, setHistoryHit] = useState<import('./features').SearchHit>();
   const [inspected, setInspected] = useState(-1);
   const viewedTarget = Math.max(0, Math.min(inspected < 0 ? task?.active ?? 0 : inspected, (task?.targets.length || 1) - 1));
   const [toasts, setToasts] = useState<ToastNotice[]>([]);
@@ -495,7 +498,7 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
   }, [currentTask, taskRunning]);
   useEffect(() => () => credentials.current.clear(), []);
   useEffect(() => {
-    if (!desktop && db.history.length > db.settings.historyLimit) setDb((old) => pruneHistory(old));
+    if (!desktop && db.settings.historyLimit > 0 && db.history.length > db.settings.historyLimit) setDb((old) => pruneHistory(old));
   }, [db.history.length, db.settings.historyLimit]);
   useEffect(() => {
     if (!desktop) return;
@@ -887,9 +890,16 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
     prepared.failurePolicy = failureOverride ?? db.settings.failurePolicy;
     setDialog({ kind: 'confirm', task: prepared, returnFocus });
   }
-  function canRollback(h: History) {
-    return rollbackAllowed(db, h);
+  function rollbackRestriction(h: History) {
+    if (h.backupRemoved) return '远程备份已清理';
+    if (!h.backupPath || !h.backupCreated) return '没有可恢复的备份';
+    if (!rollbackAllowed(db, h)) return '当前部署位置或服务器身份已变化，无法使用旧记录回滚';
+    if (desktop && !h.backupSize) return '缺少历史备份大小，无法安全核对';
+    if (desktop && !h.backupHash && db.targets.find((target) => target.id === h.target.id)?.hashPolicy !== 'size-confirm')
+      return '缺少历史备份 SHA-256，当前目标要求哈希校验';
+    return '';
   }
+  function canRollback(h: History) { return !rollbackRestriction(h); }
   async function copy(text: string) {
     try {
       await copyText(text);
@@ -1427,10 +1437,14 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
                   api={desktop}
                   busy={taskRunning}
                   onCopy={(value) => void copy(value)}
-                  onHistory={(value) => openTask(scoped ? 'deploy' : 'history', { history: value })}
-                  onOpen={(id, targetId) =>
+                  onHistory={(value, hit) => {
+                    setHistoryHit(hit);
+                    openTask(scoped ? 'deploy' : 'history', { history: value });
+                  }}
+                  onOpen={(id, targetId, hit) =>
                     void nativeAction(async () => {
                       const next = await desktop!.readTask(id);
+                      setHistoryHit(hit);
                       setInspected(
                         Math.max(
                           0,
@@ -1946,10 +1960,12 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
             />
           )}
           {page === 'task' && historySnapshot && (
-            <HistorySnapshotWorkspace historySnapshot={historySnapshot} taskReturnPage={taskReturnPage}
+            <HistorySnapshotWorkspace historySnapshot={historySnapshot} hit={historyHit?.taskId === historySnapshot.taskId ? historyHit : undefined} taskReturnPage={taskReturnPage}
               relatedTargets={db.history.filter((record) => record.taskId === historySnapshot.taskId)}
               taskRecord={db.taskHistory[historySnapshot.taskId]} setHistorySnapshot={setHistorySnapshot}
               returnFromTask={returnFromTask} canRollback={canRollback(historySnapshot)}
+              rollbackRestriction={rollbackRestriction(historySnapshot)}
+              onDownload={desktop && rollbackAllowed(db, historySnapshot) ? () => setBackupDownload(historySnapshot) : undefined}
               onRollback={() => {
                 const current = db.targets.find((target) => target.id === historySnapshot.target.id);
                 if (current && canRollback(historySnapshot)) void launch([current], historySnapshot);
@@ -1961,6 +1977,7 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
                   key={task.id}
                   task={task}
                   initialFollow={desktopPreferences.followLogs}
+                  historyHit={taskReturnPage === 'history' || taskReturnPage === 'deploy' ? historyHit : undefined}
                   inspected={viewedTarget}
                   setInspected={setInspected}
                   backLabel={taskReturnPage === 'release-manifest' ? '返回发布清单' : taskReturnPage === 'schedules' ? '返回发布计划' : taskReturnPage === 'history' ? '返回部署历史' : taskReturnPage === 'deploy' ? '返回部署' : '返回'}
@@ -2007,10 +2024,14 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
                       ? () => void nativeAction(() => desktop!.exportReport(task.id))
                       : undefined
                   }
+                  onDownloadBackup={(() => {
+                    const record = db.history.find((entry) => entry.taskId === task.id && entry.target.id === task.targets[viewedTarget]?.target.id);
+                    return desktop && record && rollbackAllowed(db, record) ? () => setBackupDownload(record) : undefined;
+                  })()}
                   onRollback={(() => {
                     const h = db.history.find((h) => h.taskId === task.id && h.target.id === task.targets[viewedTarget]?.target.id);
                     const target = h && db.targets.find((entry) => entry.id === h.target.id);
-                    return desktop && h && target && rollbackAllowed(db, h) ? () => void launch([target], h) : undefined;
+                    return desktop && h && target && canRollback(h) ? () => void launch([target], h) : undefined;
                   })()}
                   onPrepareAgain={(onlyFailed) => {
                     if (!task) return;
@@ -2494,6 +2515,9 @@ function Workspace({ boot, initialPage }: { boot?: Startup; initialPage?: Page }
       {retentionDiscard.confirmation}
       {imageBuildDiscard.confirmation}
       {trust && <TrustDialog key={trust.id} request={trust} onClose={() => setTrust(undefined)} />}
+      {desktop && backupDownload && <BackupDownloadDialog api={desktop} record={backupDownload}
+        needsPassword={backupDownload.server.auth === 'password' && !saved.includes(backupDownload.server.id)}
+        onClose={() => setBackupDownload(undefined)} onSaved={() => notify('success', '备份下载完成，SHA-256 已通过校验')} />}
       {toast && <GlobalToast key={toast.id} notice={toast} onDismiss={dismissToast} />}
     </div>
     </LogWrapContext.Provider>

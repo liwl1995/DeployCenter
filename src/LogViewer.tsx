@@ -194,6 +194,8 @@ export function VirtualLogs({
         setQuery('');
         setLevel('all');
         jumpTo(line);
+        const timer = window.setTimeout(() => setLocated((current) => current === line.id ? undefined : current), 4000);
+        return () => window.clearTimeout(timer);
       }
     }
   }, [focusLine]);

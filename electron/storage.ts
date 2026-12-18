@@ -86,13 +86,23 @@ export class Storage {
   };
   maintenanceWarnings: string[] = [];
   taskIssues: { id: string; message: string }[] = [];
+  private summaryCache?: { revision: string; rows: TaskSummary[] };
+  private readTasks(query: string, limit = Infinity) {
+    const tasks: Task[] = [];
+    for (const row of this.sql.prepare(query).iterate() as Iterable<{ id: string; json: string }>) {
+      try {
+        tasks.push(parseTaskRecord(row.json, row.id));
+        if (tasks.length >= limit) break;
+      } catch {
+        // 原记录留在库内，完整一致性检查会列出不可读项。
+      }
+    }
+    return tasks;
+  }
   allTasks() {
     const tasks: Task[] = [];
     this.taskIssues = [];
-    for (const row of this.sql.prepare('SELECT id,json FROM tasks ORDER BY updated DESC').all() as {
-      id: string;
-      json: string;
-    }[])
+    for (const row of this.sql.prepare('SELECT id,json FROM tasks ORDER BY updated DESC').iterate() as Iterable<{ id: string; json: string }>)
       try {
         tasks.push(parseTaskRecord(row.json, row.id));
       } catch {
@@ -143,6 +153,7 @@ export class Storage {
         })();
       }
       // 附加历史表独立于现有记录结构，旧版程序仍可读取原有配置与历史。
+      this.sql.exec('CREATE INDEX IF NOT EXISTS tasks_updated ON tasks(updated DESC);');
       this.sql.exec('CREATE TABLE IF NOT EXISTS docker_jobs (seq INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, json TEXT NOT NULL CHECK(json_valid(json)));');
     } catch (e) {
       try {
@@ -176,8 +187,12 @@ export class Storage {
       clock,
     );
     this.artifacts.scan();
+    if (this.state.settings.historyLimit || this.state.settings.historyDays) this.hasUnreadableTasks();
     this.remoteBackups = new RemoteBackupCatalog(() => this.sql, clock);
-    for (const task of this.allTasks().reverse()) this.remoteBackups.register(task, true);
+    for (const task of this.readTasks(`SELECT id,json FROM tasks WHERE CASE WHEN json_valid(json)
+      THEN EXISTS (SELECT 1 FROM json_each(tasks.json,'$.targets') WHERE json_valid(value) AND
+        CASE WHEN json_valid(value) THEN json_extract(value,'$.backupCreated') ELSE 0 END)
+      ELSE 0 END ORDER BY updated`)) this.remoteBackups.register(task, true);
   }
   async maintainStartup() {
     try {
@@ -556,7 +571,9 @@ export class Storage {
   }
   private maintainHistory() {
     if (!this.canMaintainHistory()) return;
-    const selection = this.retentionSelection(this.currentHistoryRetention());
+    const policy = this.currentHistoryRetention();
+    if (!policy.historyLimit && !policy.historyDays) return;
+    const selection = this.retentionSelection(policy);
     if (selection.records.length || selection.tasks.length) this.applyRetention(selection);
   }
   private retentionSelection(policy: HistoryRetentionPolicy) {
@@ -589,7 +606,7 @@ export class Storage {
       if (
         row.active ||
         referenced.has(row.id) ||
-        (index < policy.historyLimit && row.updated >= cutoff)
+        ((!policy.historyLimit || index < policy.historyLimit) && row.updated >= cutoff)
       )
         return;
       try {
@@ -693,6 +710,27 @@ export class Storage {
     }
     return removedBytes;
   }
+  databaseHealth() {
+    const databaseBytes = Number(this.sql.pragma('page_count', { simple: true })) *
+      Number(this.sql.pragma('page_size', { simple: true }));
+    const reclaimableBytes = Number(this.sql.pragma('freelist_count', { simple: true })) *
+      Number(this.sql.pragma('page_size', { simple: true }));
+    const integrity = this.sql.pragma('quick_check(1)', { simple: true }) === 'ok';
+    const unreadable = this.hasUnreadableTasks();
+    const issues = [
+      ...(!integrity ? ['SQLite 完整性检查未通过'] : []),
+      ...(this.recovery ? ['配置需要恢复'] : []),
+      ...(unreadable ? [this.taskIssues.length + ' 个任务记录无法读取'] : []),
+    ];
+    return { databaseBytes, reclaimableBytes, valid: issues.length === 0, issues };
+  }
+  compactDatabase() {
+    const before = this.databaseHealth();
+    if (!before.valid) throw new Error('数据库或记录有异常，请先备份并核实');
+    this.sql.exec('PRAGMA wal_checkpoint(TRUNCATE); VACUUM; PRAGMA wal_checkpoint(TRUNCATE)');
+    const after = this.databaseHealth();
+    return { ...after, reclaimed: Math.max(0, before.databaseBytes - after.databaseBytes) };
+  }
   task(id: string): Task | undefined {
     const row = this.sql.prepare('SELECT json FROM tasks WHERE id=?').get(id) as
       | { json: string }
@@ -705,16 +743,22 @@ export class Storage {
     }
   }
   tasks(): Task[] {
-    return this.allTasks().slice(0, 500);
+    return this.readTasks('SELECT id,json FROM tasks ORDER BY updated DESC', 500);
   }
   latestTask(): Task | undefined {
-    return this.allTasks()[0];
+    return this.readTasks('SELECT id,json FROM tasks ORDER BY updated DESC', 1)[0];
   }
   unfinished(): Task[] {
-    return this.allTasks().filter((t) => t.status === 'interrupted' && !t.preparation);
+    return this.readTasks(`SELECT id,json FROM tasks WHERE CASE WHEN json_valid(json)
+      THEN json_extract(json,'$.status')='interrupted' AND NOT coalesce(json_extract(json,'$.preparation'),0)
+      ELSE 0 END ORDER BY updated DESC`);
   }
   summaries(): TaskSummary[] {
-    const actual = this.allTasks().filter((t) => !t.preparation).slice(0, 10000).map(summarizeTask);
+    const revision = this.sql.pragma('data_version', { simple: true }) + ':' +
+      this.sql.prepare('SELECT total_changes()').pluck().get();
+    if (this.summaryCache?.revision === revision) return this.summaryCache.rows;
+    const all = this.allTasks();
+    const actual = all.filter((t) => !t.preparation).map(summarizeTask);
     const maintenance = this.remoteBackups
       .audits()
       .map(
@@ -744,7 +788,7 @@ export class Storage {
           ],
         }),
       );
-    return [
+    const rows: TaskSummary[] = [
       ...maintenance,
       ...actual,
       ...this.taskIssues.map(
@@ -761,6 +805,8 @@ export class Storage {
       ),
       ...importedSummaries(this.state, new Set(actual.map((t) => t.id))),
     ].sort((a, b) => Date.parse(b.started) - Date.parse(a.started));
+    this.summaryCache = { revision, rows };
+    return rows;
   }
   markInterrupted() {
     for (const row of this.sql.prepare('SELECT id,json FROM tasks WHERE active=1').all() as {

@@ -11,6 +11,7 @@ import { deployStats, maxCalendarDays, statsDateKey, statsDayNumber, type Histor
 
 type Stats = ReturnType<typeof deployStats>;
 type HeatMetric = 'total' | 'failed';
+type OpenRecords = (selection: import('./deploy-stats').StatisticsSelection) => void;
 type FailureMetric = 'stage' | 'reason';
 const weekdays = ['一', '二', '三', '四', '五', '六', '日'];
 const dayNavigation: Record<string, number | undefined> = {
@@ -24,7 +25,7 @@ const elapsedText = (value: number | null) => {
   return Math.floor(rounded / 60) + ' 分 ' + (rounded % 60) + ' 秒';
 };
 
-function DeploymentCalendar({ stats, range }: { stats: Stats; range: HistoryScope['date'] }) {
+function DeploymentCalendar({ stats, range, onRecords }: { stats: Stats; range: HistoryScope['date']; onRecords: OpenRecords }) {
   const [metric, setMetric] = useState<HeatMetric>('total');
   const [requestedPage, setPage] = useState(0);
   const [weeks, setWeeks] = useState(14);
@@ -109,6 +110,7 @@ function DeploymentCalendar({ stats, range }: { stats: Stats; range: HistoryScop
                       data-level={Math.min(count, 4)} tabIndex={day === tabDay ? 0 : -1}
                       style={{ gridColumn: Math.floor(position / 7) + 1, gridRow: position % 7 + 2 }}
                       onFocus={() => setFocusDay(day)}
+                      onClick={() => onRecords({ date, failed: metric === 'failed' })}
                       aria-label={date + ' · 部署 ' + total + ' 次 · 失败 ' + counts.failed + ' 次'} />
                   </TooltipTrigger>
                   <TooltipContent side="top" className="deploy-stats-day-tooltip">
@@ -153,7 +155,7 @@ function DurationCard({ stats }: { stats: Stats }) {
   </Card>;
 }
 
-function FailureCard({ stats }: { stats: Stats }) {
+function FailureCard({ stats, onRecords }: { stats: Stats; onRecords: OpenRecords }) {
   const [metric, setMetric] = useState<FailureMetric>('stage');
   const items = metric === 'stage' ? stats.stages : stats.failures;
   return <Card title="失败分布" action={<SegmentedControl<FailureMetric> size="sm" aria-label="失败分布口径"
@@ -162,7 +164,9 @@ function FailureCard({ stats }: { stats: Stats }) {
       <p className="note">共 {stats.failed} 个失败目标</p>
       <ul className="deploy-stats-failures">
         {items.map(({ reason, count }) => <li key={reason}>
-          <span title={reason}>{reason}</span>
+          <Button variant="link" size="compact" title={reason} onClick={() => onRecords(metric === 'stage' ? { stage: reason } : { reason })}>
+            <span className="compact-ellipsis">{reason}</span>
+          </Button>
           <span className="deploy-stats-failure-track" aria-hidden="true"><i style={{ width: (100 * count / stats.failed) + '%' }} /></span>
           <span>{count}</span>
         </li>)}
@@ -176,9 +180,10 @@ const sortColumns = [
 ] as const;
 type SortColumn = (typeof sortColumns)[number][0];
 
-function StatisticsTable({ stats, byTarget, onService }: {
+function StatisticsTable({ stats, byTarget, onService, onRecords }: {
   stats: Stats;
   byTarget: boolean;
+  onRecords: OpenRecords;
   onService: (id: string) => void;
 }) {
   const [sort, setSort] = useState<{ column: SortColumn; descending: boolean }>({ column: 'total', descending: true });
@@ -207,20 +212,24 @@ function StatisticsTable({ stats, byTarget, onService }: {
             <Button variant="link" size="compact" onClick={() => onService(row.id)}>
               <span className="compact-ellipsis">{row.name}</span>
             </Button>}</th>
-          <td>{row.total}</td><td>{row.failed}</td><td>{elapsedText(row.average)}</td><td>{elapsedText(row.longest)}</td><td>{row.rollback}</td>
+          <td><Button variant="link" size="compact" onClick={() => onRecords(byTarget ? { targetId: row.id } : { serviceId: row.id })}>{row.total}</Button></td>
+          <td>{row.failed}</td><td>{elapsedText(row.average)}</td><td>{elapsedText(row.longest)}</td>
+          <td><Button variant="link" size="compact" onClick={() => onRecords({ ...(byTarget ? { targetId: row.id } : { serviceId: row.id }), rollback: true })}>{row.rollback}</Button></td>
         </tr>)}</tbody>
       </table>
     </div>
   </Card>;
 }
 
-export function DeployStatsView({ history, tasks, scope, onReset, onService }: {
+export function DeployStatsView({ history, tasks, scope, onReset, onService, onRecords }: {
   history: readonly History[];
   tasks: readonly TaskSummary[];
   scope: HistoryScope;
   onReset: () => void;
+  onRecords?: OpenRecords;
   onService: (id: string) => void;
 }) {
+  const openRecords = onRecords ?? (() => {});
   const stats = useMemo(() => {
     const earliest = statsDayNumber(scope.date.to) - maxCalendarDays + 1;
     return deployStats(history, tasks, scope, {
@@ -252,14 +261,17 @@ export function DeployStatsView({ history, tasks, scope, onReset, onService }: {
         <p className="note">最长 {elapsedText(stats.longest)}</p>
       </Card>
       <Card title="回滚次数">
-        <strong className="deploy-stats-value">{stats.rollback}</strong>
+        <Button className="deploy-stats-value" variant="link" onClick={() => openRecords({ rollback: true })}>{stats.rollback}</Button>
         <p className="note">按目标计数</p>
       </Card>
     </div>
-    {stats.byDay.size > 0 && <DeploymentCalendar key={scope.date.to} stats={stats} range={scope.date} />}
+    <p className="note">统计按仍保留的目标记录计数。
+      {stats.missingResults > 0 && `有 ${stats.missingResults} 个任务目标没有对应记录（可能已清理），未计入统计。`}
+    </p>
+    {stats.byDay.size > 0 && <DeploymentCalendar key={scope.date.to} stats={stats} range={scope.date} onRecords={openRecords} />}
     {stats.total || stats.rollback ? <>
-      <div className="deploy-stats-comparison"><DurationCard stats={stats} /><FailureCard stats={stats} /></div>
-      <StatisticsTable stats={stats} byTarget={scope.service !== 'all'} onService={onService} />
+      <div className="deploy-stats-comparison"><DurationCard stats={stats} /><FailureCard stats={stats} onRecords={openRecords} /></div>
+      <StatisticsTable stats={stats} byTarget={scope.service !== 'all'} onService={onService} onRecords={openRecords} />
     </> : <Card className="deploy-stats-empty">
       <ChartNoAxesCombined size={24} aria-hidden="true" />
       <h2>暂无可统计的部署记录</h2>

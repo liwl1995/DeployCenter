@@ -17,7 +17,7 @@ const writes: Record<string, keyof BusyTasks> = {
   start: 'deploy', recover: 'deploy', 'release-start': 'deploy', 'create-schedule': 'deploy',
   'operations-run': 'operations', 'operations-settle': 'operations',
   'docker-start': 'docker', 'docker-restore-compose-registration': 'docker',
-  'apply-backups': 'backup', 'reconcile-backup': 'backup',
+  'download-backup': 'backup', 'apply-backups': 'backup', 'reconcile-backup': 'backup',
   'resolve-workbench': 'workbench', 'takeover-lock': 'workbench',
   'apply-cleanup': 'cleanup', 'apply-history-retention': 'cleanup', 'remove-old-data': 'cleanup',
   'migrate-directory': 'migration', 'switch-directory': 'migration',

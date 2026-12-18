@@ -1,7 +1,6 @@
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import { createInterface } from 'node:readline';
 import { isMainThread, parentPort, workerData } from 'node:worker_threads';
 import Sqlite from 'better-sqlite3';
 import type { Database, Task } from '../src/model';
@@ -78,30 +77,24 @@ export async function scanHistory(
     try {
       for (const item of [path.join(directory, 'logs'), path.dirname(file), file])
         if ((await fsp.lstat(item)).isSymbolicLink()) throw new Error('链接日志不可读取');
-      const stream = fs.createReadStream(file, { encoding: 'utf8' }),
-        reader = createInterface({ input: stream, crlfDelay: Infinity });
-      let line = 0,
-        failure: Error | undefined;
-      stream.on('error', (error) => {
-        failure = error;
-        reader.close();
-      });
-      try {
-        for await (const text of reader) {
-          line++;
-          match({
-            taskId: task.id,
-            targetId,
-            section: targetId ? '目标日志' : '构建日志',
-            line,
-            text: plainLogText(text),
-          });
+      let line = 0;
+      let offset = 0;
+      let buffered = Buffer.alloc(0);
+      const record = (bytes: Buffer, length: number) => {
+        match({ taskId: task.id, targetId, section: targetId ? '目标日志' : '构建日志',
+          line: ++line, offset, end: offset + length, text: plainLogText(bytes.toString('utf8').replace(/\r$/, '')) });
+        offset += length;
+      };
+      for await (const chunk of fs.createReadStream(file)) {
+        const data = Buffer.concat([buffered, chunk as Buffer]);
+        let start = 0;
+        for (let end = data.indexOf(10); end !== -1; end = data.indexOf(10, start)) {
+          record(data.subarray(start, end), end - start + 1);
+          start = end + 1;
         }
-        if (failure) throw failure;
-      } finally {
-        reader.close();
-        stream.destroy();
+        buffered = data.subarray(start);
       }
+      if (buffered.length) record(buffered, buffered.length);
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== 'ENOENT')
         result.warnings.push('部分日志不可读取或为链接，已跳过：' + task.id);
@@ -160,7 +153,7 @@ export async function scanHistory(
   // 普通配置导入没有 tasks 表行，仍能检索历史快照；不会伪造完整日志。
   for (const history of Array.isArray(config?.history) ? config!.history : [])
     if (
-      (!scopedIds || scopedIds.has(history.taskId)) &&
+      history && (!scopedIds || scopedIds.has(history.taskId)) &&
       typeof history.service?.name === 'string' &&
       typeof history.target?.name === 'string' &&
       typeof history.server?.name === 'string' &&
@@ -173,9 +166,12 @@ export async function scanHistory(
         history.server.name,
         history.server.host,
         history.note || '',
-        ...(history.logs || []),
       ].join(' · ');
       match({ taskId: history.taskId, targetId: history.target.id, section: '导入历史', text: plainLogText(text) });
+      for (const [index, line] of (Array.isArray(history.logs) ? history.logs : []).entries()) {
+        if (typeof line !== 'string') continue;
+        match({ taskId: history.taskId, targetId: history.target.id, section: '目标日志', line: index + 1, text: plainLogText(line) });
+      }
     }
   result.taskIds = [...matchedTasks];
   result.warnings = [...new Set(result.warnings)];

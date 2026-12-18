@@ -1,6 +1,6 @@
 import { Button } from './design/ui/button';
 import { deploymentStage, deploymentStages, stepNames as names } from './step-names';
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowLeft, Check, CircleAlert, Clock3, LoaderCircle, LocateFixed, Square } from 'lucide-react';
 import { desktop } from './platform';
 import { Badge, Card, Demo, download } from './ui';
@@ -95,6 +95,7 @@ function resultFor(task: Task, run?: RunTarget): { tone: Status; text: string } 
 
 export function TaskView({
   task: snapshot,
+  historyHit,
   initialFollow,
   inspected,
   setInspected,
@@ -112,6 +113,7 @@ export function TaskView({
   onIdentity,
   onReport,
   onRollback,
+  onDownloadBackup,
   onCopy,
   onLog,
   onHealth,
@@ -121,6 +123,7 @@ export function TaskView({
 }: {
   task: Task;
   initialFollow?: boolean;
+  historyHit?: import('./features').SearchHit;
   inspected: number;
   setInspected: (index: number) => void;
   backLabel: string;
@@ -137,6 +140,7 @@ export function TaskView({
   onIdentity: () => void;
   onReport?: () => void;
   onRollback?: () => void;
+  onDownloadBackup?: () => void;
   onCopy: (text: string) => void;
   onLog: (text: string) => void;
   onHealth?: () => void;
@@ -220,6 +224,15 @@ export function TaskView({
   const [logError, setLogError] = useState<number>();
   const [retryIssue, setRetryIssue] = useState<{ reason: string; failed: boolean }>();
   const [retrying, setRetrying] = useState(false);
+  const [snapshotStatus, setSnapshotStatus] = useState<{ taskId: string; reason: string }>();
+  useEffect(() => {
+    if (!desktop || active || task.operation !== 'deploy' || !task.artifact.snapshotId) return;
+    let current = true;
+    void desktop.snapshotAvailability(task.id).then((status) => {
+      if (current) setSnapshotStatus({ taskId: task.id, reason: status.available ? '本机产物快照可用' : status.reason });
+    }).catch(() => { if (current) setSnapshotStatus({ taskId: task.id, reason: '暂时无法确认本机产物快照是否可用' }); });
+    return () => { current = false; };
+  }, [task.id, task.artifact.snapshotId, task.artifact.snapshotRemoved, task.operation, active]);
   const logs = [...task.buildLogs, ...(run?.logs || [])];
   const targetId = run?.target.id || 'none';
   const logLayout: DeploymentLog | undefined = deployment || trial ? {
@@ -266,6 +279,7 @@ export function TaskView({
       onClick: () => onCopy(diagnostics(run.server, run.target)),
     });
   if (!active) {
+    if (onDownloadBackup) more.push({ label: '下载远程备份（待核实）', onClick: onDownloadBackup });
     if (onRollback && !task.dryRun) more.push({ label: '回滚到本次部署之前', onClick: onRollback });
     if (onReport) more.push({ label: '导出部署报告', onClick: onReport });
     if (canRetry && task.targets.length)
@@ -474,12 +488,17 @@ export function TaskView({
           )}
         </div>
       )}
+      {!active && <div className="row wrap note">
+        {snapshotStatus?.taskId === task.id && <span>{snapshotStatus.reason}</span>}
+        {run?.backupPath && <span>{onDownloadBackup ? '远程备份待核实' : '当前记录的远程备份不可用或无法确认来源'}</span>}
+      </div>}
       <div className="task-process">
         <Card className="task-log-card">
           {desktop ? (
             <NativeLogPanel
               key={task.id + ':' + targetId}
-              initialFollow={initialFollow}
+              initialFollow={historyHit?.taskId === task.id && historyHit.line ? false : initialFollow}
+              historyHit={historyHit?.taskId === task.id && (!historyHit.targetId || historyHit.targetId === targetId) ? historyHit : undefined}
               taskId={task.id}
               targetId={targetId}
               initial={logs}

@@ -102,7 +102,7 @@ export type Settings = {
   failurePolicy: 'stop' | 'continue';
   theme: 'system' | 'light' | 'dark';
   allowMavenNonzero: boolean;
-  historyLimit: number;
+  historyLimit: number; // 0 表示无上限
   historyDays?: number;
   staleLockMinutes?: number;
   demoMode: boolean;
@@ -261,6 +261,12 @@ export type Task = {
   started: string;
   elapsed: number;
   sourceBackup?: string;
+  rollbackVersions?: {
+    backupTime: string;
+    backupVersion?: string;
+    backupNote?: string;
+    current?: { time: string; size: number; hash?: string; note?: string };
+  };
   protectCurrent: boolean;
   deployedVersion?: string;
   dryRun?: boolean;
@@ -643,7 +649,7 @@ export function validDatabase(data: unknown): data is Database {
     ['system', 'light', 'dark'].includes(d.settings.theme) &&
     typeof d.settings.allowMavenNonzero === 'boolean' &&
     Number.isInteger(d.settings.historyLimit) &&
-    d.settings.historyLimit >= 1 &&
+    d.settings.historyLimit >= 0 &&
     d.settings.historyLimit <= 10000 &&
     typeof d.settings.demoMode === 'boolean' &&
     ['notifications', 'notificationSound', 'compactTargets'].every(

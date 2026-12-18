@@ -362,6 +362,53 @@ export class DataDirectory {
       previousKept: this.pointer.previousKept,
     };
   }
+  async checkContents(history: import('../src/model').History[]) {
+    const issues: string[] = [];
+    const root = plainPath(this.pointer.active);
+    try {
+      await fsp.access(root, fs.constants.R_OK | fs.constants.W_OK);
+    } catch {
+      issues.push('当前目录未通过读写权限检查');
+    }
+    const known = new Set(['Control', 'Runtime', 'logs', 'artifacts', 'tmp', 'backups', 'Updates', 'images',
+      'installer-backups', 'installer-temp', 'Cache', 'Code Cache', 'GPUCache', 'DawnGraphiteCache',
+      'DawnWebGPUCache', 'blob_storage', 'deploy-center.sqlite', 'deploy-center.sqlite-wal', 'deploy-center.sqlite-shm', ownerFile]);
+    const children = await fsp.readdir(root, { withFileTypes: true });
+    const unknown = children.filter((item) => !known.has(item.name) || item.isSymbolicLink());
+    if (unknown.length) issues.push('未识别的顶层文件或目录（保留） · ' + unknown.slice(0, 15).map((item) => item.name).join('、') +
+      (unknown.length > 15 ? ' 等 ' + unknown.length + ' 项' : ''));
+    if (this.pointer.pending || this.pointer.pendingSwitch || children.some((item) => item.name === markerFile))
+      issues.push('发现迁移或切换标记，请在数据位置核对');
+    let logDirs: string[] = [];
+    try {
+      logDirs = await fsp.readdir(plainPath(path.join(root, 'logs')));
+    } catch { /* 无法访问或路径包含链接，以引用缺失报告。 */ }
+    const completeLogs = async (taskId: string, targetId: string) => {
+      if (!/^DC-[a-zA-Z0-9-]+$/.test(taskId) || !/^[a-zA-Z0-9_-]+$/.test(targetId)) return false;
+      for (const name of [targetId + '.log', 'build.log']) {
+        try {
+          const file = plainPath(path.join(root, 'logs', taskId, name));
+          if ((await fsp.lstat(file)).isFile()) return true;
+        } catch { /* 无法访问的引用只报告。 */ }
+      }
+      return false;
+    };
+    const taskDirs = new Set(logDirs);
+    let missingLogs = 0;
+    for (const entry of history)
+      if (!entry.logs?.length && (!taskDirs.has(entry.taskId) || !(await completeLogs(entry.taskId, entry.target.id)))) missingLogs++;
+    if (missingLogs) issues.push(missingLogs + ' 条历史记录没有本机日志目录或内嵌日志');
+    let missingSnapshots = 0;
+    const snapshots = new Set(history.filter((entry) => !!entry.artifact.snapshotId && !entry.artifact.snapshotRemoved).map((entry) => entry.artifact.path));
+    for (const file of snapshots) {
+      try {
+        const target = plainPath(file);
+        if (!inside(target, path.join(root, 'artifacts')) || !(await fsp.lstat(target)).isFile()) missingSnapshots++;
+      } catch { missingSnapshots++; }
+    }
+    if (missingSnapshots) issues.push(missingSnapshots + ' 份历史产物快照已清理或无法读取');
+    return issues;
+  }
   private async safeTarget(raw: string) {
     if (!path.isAbsolute(raw) || /[\r\n\0]/.test(raw)) throw new Error('请选择有效的绝对目录');
     const target = plainPath(raw),

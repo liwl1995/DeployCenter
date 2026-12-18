@@ -1,6 +1,7 @@
 import { ConfirmTargets } from './ConfirmTargets';
 import { GitBranch, Rocket } from 'lucide-react';
 import { useState } from 'react';
+import { storageSize } from './DataSettings';
 import { ArtifactInfo } from './ArtifactInfo';
 import { ConfirmWarning, confirmationWarnings } from './ConfirmWarning';
 import { EntityIcon } from './entity-icons';
@@ -8,7 +9,7 @@ import { credentialServers } from './credentials';
 import { prototype } from './defaults';
 import { HashValue } from './DeployDetails';
 import { Button } from './design/ui/button';
-import type { Task } from './model';
+import { fmtTime, type Task } from './model';
 import { desktop, type Approval } from './platform';
 import { confirmProduction, productionNames } from './presentation';
 import { Badge, Card, Field, Modal, Switch } from './ui';
@@ -198,6 +199,26 @@ export function Confirm({
           <Field label="恢复来源">
             <p className="code">{initial.sourceBackup}</p>
           </Field>
+          <div className="form-grid">
+            <Card title="当前版本 · 最近部署记录">
+              {initial.rollbackVersions?.current ? <>
+                <p>{fmtTime(initial.rollbackVersions.current.time)} · {storageSize(initial.rollbackVersions.current.size)}</p>
+                <HashValue label="SHA-256" value={initial.rollbackVersions.current.hash} onCopy={onCopy} />
+                {initial.rollbackVersions.current.note && <p className="note">{initial.rollbackVersions.current.note}</p>}
+              </> : <p className="note">没有可对照的当前版本记录。</p>}
+            </Card>
+            <Card title="恢复版本 · 备份记录">
+              <p>{initial.rollbackVersions && fmtTime(initial.rollbackVersions.backupTime) + ' · '}{storageSize(initial.artifact.size)}</p>
+              <HashValue label="SHA-256" value={initial.artifact.sha256} onCopy={onCopy} />
+              {initial.rollbackVersions?.backupVersion && <p className="note">版本 {initial.rollbackVersions.backupVersion}</p>}
+              {initial.rollbackVersions?.backupNote && <p className="note">{initial.rollbackVersions.backupNote}</p>}
+            </Card>
+          </div>
+          <p className={initial.artifact.sha256 ? 'note' : 'warning'}>
+            {initial.artifact.sha256
+              ? '备份 SHA-256 来自本机记录。执行时将探测远端校验能力并核对文件大小。'
+              : '历史备份没有 SHA-256。按目标现有规则，只有远端没有哈希工具且你明确允许按大小校验时，才能继续。'}
+          </p>
           <Switch
             label="回滚前保护当前运行版本"
             checked={protect}

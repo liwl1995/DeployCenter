@@ -1,3 +1,5 @@
+import { downloadBackup } from './backup-download';
+import { canRollback } from '../src/records';
 import { workbenchHeader } from './workbench';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -104,14 +106,45 @@ exit "$failed"
 export class BackupManager {
   private frames = new Map<string, Frame>();
   private busy = false;
+  private downloadAbort?: AbortController;
+
+  cancelDownload() { this.downloadAbort?.abort(); }
+  async download(historyId: string, credential: string, choose: Parameters<typeof downloadBackup>[3], progress: Parameters<typeof downloadBackup>[5]) {
+    if (this.isBusy()) throw new Error('另一个备份操作正在执行');
+    const db = this.storage.database();
+    const record = db.history.find((item) => item.id === historyId);
+    if (!record || !canRollback(db, record)) throw new Error('备份记录不存在或部署位置已变化');
+    const server = db.servers.find((item) => item.id === record.server.id);
+    if (!server || backupConnection(server) !== backupConnection(record.server))
+      throw new Error('服务器连接身份与历史记录不一致');
+    const proof = this.storage.remoteBackups.records(record.target.id).find((item) =>
+      !item.removed && item.taskId === record.taskId && item.path === path.posix.normalize(record.backupPath!) &&
+      item.connection === backupConnection(server));
+    if (!proof) throw new Error('没有本机部署生成的备份记录，无法核对来源');
+    const abort = new AbortController();
+    const transport = this.connect(server, credential, abort.signal);
+    this.downloadAbort = abort;
+    const close = () => transport.close();
+    abort.signal.addEventListener('abort', close, { once: true });
+    try {
+      return await downloadBackup(transport, record.backupPath!, { size: proof.size, hash: proof.hash },
+        choose, abort.signal, progress);
+    } catch (error) {
+      if (abort.signal.aborted) return false;
+      throw error;
+    } finally {
+      this.downloadAbort = undefined;
+      transport.close();
+    }
+  }
   constructor(
     private storage: Storage,
-    private connect: (server: Server, credential: string) => Transport,
+    private connect: (server: Server, credential: string, signal?: AbortSignal) => Transport,
     private onAudit: (record: MaintenanceRecord) => void,
     private now: () => number = Date.now,
   ) {}
   isBusy() {
-    return this.busy;
+    return this.busy || !!this.downloadAbort;
   }
   private context(targetId: string) {
     const db = this.storage.database(),
@@ -474,6 +507,7 @@ export class BackupManager {
     }
   }
   close() {
+    this.cancelDownload();
     for (const token of this.frames.keys()) this.cancel(token);
   }
 }

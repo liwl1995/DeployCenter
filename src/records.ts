@@ -21,7 +21,7 @@ export function canRollback(db: Database, h: History): boolean {
 export function pruneHistory(db: Database): Database {
   const history = [...db.history]
       .sort((a, b) => Date.parse(b.time) - Date.parse(a.time))
-      .slice(0, db.settings.historyLimit),
+      .slice(0, db.settings.historyLimit || undefined),
     ids = new Set(history.map((h) => h.taskId));
   return {
     ...db,

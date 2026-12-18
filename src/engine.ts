@@ -2,6 +2,7 @@ import {
   artifactFor,
   backupPath,
   localJar,
+  remoteJar,
   snapshotService,
   snapshotTarget,
   snapshotServer,
@@ -103,6 +104,14 @@ export function createTask(
 ): Task {
   const now = clock();
   const id = 'DC-' + now.toString(36).toUpperCase() + '-' + Math.random().toString(36).slice(2, 7);
+  const lastVersion = rollback && db.history.find((record) =>
+    record.target.id === rollback.target.id && record.server.id === rollback.server.id &&
+    remoteJar(record.target) === remoteJar(rollback.target) &&
+    ['success', 'unverified'].includes(record.status));
+  const backupRecord = rollback?.backupVersion && db.history.find((record) =>
+    record.target.id === rollback.target.id && record.server.id === rollback.server.id &&
+    remoteJar(record.target) === remoteJar(rollback.target) && record !== rollback &&
+    (record.deployedCommit || record.service.git.commit) === rollback.backupVersion);
   const task: Task = {
     id,
     operation: rollback ? 'rollback' : 'deploy',
@@ -150,6 +159,13 @@ export function createTask(
     updatedAt: now,
     elapsed: 0,
     sourceBackup: rollback?.backupPath,
+    rollbackVersions: rollback && {
+      backupTime: rollback.backupCreatedAt ? new Date(rollback.backupCreatedAt).toISOString() : rollback.time,
+      backupVersion: rollback.backupVersion,
+      backupNote: backupRecord ? backupRecord.note : undefined,
+      current: lastVersion ? { time: lastVersion.time, size: lastVersion.artifact.size,
+        hash: lastVersion.artifact.sha256, note: lastVersion.note } : undefined,
+    },
     protectCurrent: true,
   };
   startStep(task.buildSteps[0], now);

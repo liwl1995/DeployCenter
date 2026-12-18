@@ -100,6 +100,29 @@ const durationIndex = new Map<string, number>(
   durationGroups.flatMap(({ keys }, index) => keys.map((key) => [key, index] as const)),
 );
 
+export function statisticsFailureStage(record: History) {
+  const step = record.steps.find((item) => item.status === 'failed');
+  return step && durationIndex.has(step.key) ? deploymentStages[deploymentStage(step.key)] : '未记录阶段';
+}
+
+export type StatisticsSelection = { date?: string; serviceId?: string; targetId?: string; failed?: boolean;
+  stage?: string; reason?: string; rollback?: boolean };
+export function matchesStatisticsRecord(record: History, scope: HistoryScope, selection: StatisticsSelection) {
+  const date = fmtTime(record.time).slice(0, 10);
+  const rollback = record.operation === 'rollback' || record.status === 'rolledback';
+  if (selection.date ? selection.date !== date : !withinDateRange(date, scope.date)) return false;
+  if (scope.service !== 'all' && record.service.id !== scope.service) return false;
+  if (!matchesHistoryTarget(record.server.id, record.target.name, scope)) return false;
+  if (selection.serviceId && selection.serviceId !== record.service.id) return false;
+  if (selection.targetId && selection.targetId !== record.target.id) return false;
+  if (selection.rollback) return rollback;
+  if (rollback) return false;
+  if (selection.failed || selection.stage || selection.reason)
+    return record.status === 'failed' && (!selection.stage || statisticsFailureStage(record) === selection.stage) &&
+      (!selection.reason || failureReason(record) === selection.reason);
+  return ['success', 'unverified', 'failed'].includes(record.status);
+}
+
 function stepDurations(record: History) {
   const steps = record.steps;
   const sample = durationGroups.map(() => 0);
@@ -186,8 +209,7 @@ export function deployStats(
     if (outcome === 'failed') {
       const reason = failureReason(record);
       reasons.set(reason, (reasons.get(reason) || 0) + 1);
-      const step = record.steps.find((item) => item.status === 'failed');
-      const stage = step && durationIndex.has(step.key) ? deploymentStages[deploymentStage(step.key)] : '未记录阶段';
+      const stage = statisticsFailureStage(record);
       stages.set(stage, (stages.get(stage) || 0) + 1);
     } else {
       const sample = stepDurations(record);
@@ -197,6 +219,7 @@ export function deployStats(
       }
     }
   }
+  let missingResults = 0;
   // 试运行与构建失败没有目标历史。取消、跳过和未核实的目标可能只存在于任务摘要。
   for (const task of tasks) {
     if (
@@ -214,13 +237,14 @@ export function deployStats(
       continue;
     }
     if (task.status === 'interrupted') excluded.interrupted++;
-    if (task.operation !== 'deploy') continue;
     if (task.buildFailed) {
       excluded.buildFailed++;
       continue;
     }
     for (const target of targets) {
       if (taskTargets.has(JSON.stringify([task.id, target.id]))) continue;
+      if (['success', 'unverified', 'failed', 'rolledback'].includes(target.status)) missingResults++;
+      if (task.operation !== 'deploy') continue;
       if (
         target.status === 'unknown' ||
         target.status === 'skipped' ||
@@ -234,6 +258,7 @@ export function deployStats(
     ...summarize(totals),
     byDay,
     excluded,
+    missingResults,
     groups: [...groups]
       .map(([id, { name, counts }]) => ({ id, name, ...summarize(counts) }))
       .sort((a, b) => b.total - a.total || a.name.localeCompare(b.name, 'zh-CN')),

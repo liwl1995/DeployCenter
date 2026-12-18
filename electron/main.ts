@@ -500,9 +500,10 @@ async function boot() {
     );
     backups = new BackupManager(
       storage,
-      (server, credential) =>
+      (server, credential, signal) =>
         createTransport(server, {
           credential,
+          signal,
           pins: storage.pins(),
           trust: (r, k) => controller.trust.request(r, k),
         }),
@@ -838,7 +839,7 @@ async function boot() {
     );
     const blockedDuringRelease = new Set([
       'prepare', 'start', 'recover', 'create-schedule', 'reschedule',
-      'resolve-workbench', 'apply-backups', 'reconcile-backup', 'takeover-lock',
+      'resolve-workbench', 'apply-backups', 'reconcile-backup', 'takeover-lock', 'download-backup', 'compact-database',
       'operations-run', 'operations-settle', 'image-start-build', 'image-start-import',
       'import-config', 'preview-cleanup', 'apply-cleanup', 'preview-history-retention', 'apply-history-retention',
       'clear-saved-credentials',
@@ -870,7 +871,7 @@ async function boot() {
           throw new Error('远程维护正在进行，请等待结束后再修改配置或准备部署');
         if (state.operations && ['prepare', 'reschedule'].includes(name))
           throw new Error('服务运维正在执行，请等待结束');
-        if (scheduler?.isDispatching() && !readOnlyDuringMigration.has(name) && !['trust', 'cancel', 'cancel-schedule'].includes(name))
+        if (scheduler?.isDispatching() && !readOnlyDuringMigration.has(name) && !['trust', 'cancel', 'cancel-schedule', 'cancel-backup-download'].includes(name))
           throw new Error('定时发布正在启动，请稍后再操作');
         return guard.run(name, () => fn(...args));
       });
@@ -1055,6 +1056,22 @@ async function boot() {
       return message;
     });
     handle('cancel-workbench-review', (token) => workbench.cancel(text(token, 100)));
+    handle('download-backup', async (value, supplied) => {
+      const historyId = text(value, 150);
+      const record = storage.database().history.find((item) => item.id === historyId);
+      if (!record) throw new Error('历史记录已不存在');
+      return backups.download(historyId, await backupCredential(record.target.id, supplied), async (size, hash) => {
+        const output = await dialog.showSaveDialog(win!, { defaultPath: '远程备份-' + path.posix.basename(record.backupPath!).replace(/\.jar$/i, '') + '.jar',
+          filters: [{ name: 'JAR 备份', extensions: ['jar'] }] });
+        if (output.canceled || !output.filePath) return;
+        if (path.extname(output.filePath).toLowerCase() !== '.jar') throw new Error('请选择 .jar 文件保存备份');
+        const choice = await dialog.showMessageBox(win!, { type: 'question', title: '下载远程备份',
+          message: '确认下载远程备份？', buttons: ['取消', '下载'], defaultId: 0, cancelId: 0,
+          detail: record.backupPath + '\n' + size.toLocaleString('zh-CN') + ' 字节\nSHA-256 ' + hash + '\n保存到 ' + output.filePath });
+        return choice.response === 1 ? output.filePath : undefined;
+      }, (bytes, total) => emit({ kind: 'backup-download', bytes, total }));
+    });
+    handle('cancel-backup-download', () => backups.cancelDownload());
     handle('preview-backups', async (value, supplied) => {
       const targetId = id(value);
       return backups.preview(targetId, await backupCredential(targetId, supplied));
@@ -1898,7 +1915,7 @@ async function boot() {
       return result;
     });
     const historyRetentionSchema = z.object({
-      historyLimit: z.number().int().min(1).max(10000),
+      historyLimit: z.number().int().min(0).max(10000),
       historyDays: z.number().int().min(0).max(3650),
     });
     handle('retention-applications', () => storage.retentionApplications());
@@ -1920,6 +1937,25 @@ async function boot() {
       storageUsage.invalidate();
       emit({ kind: 'database', database: storage.database() });
       return result;
+    });
+    handle('inspect-data-directory', async () => {
+      const health = storage.databaseHealth();
+      return { ...health, issues: [...health.issues, ...await directories.checkContents(storage.database().history)] };
+    });
+    handle('compact-database', async () => {
+      const choice = await dialog.showMessageBox(win!, { type: 'question', title: '整理数据库',
+        message: '确认整理本机数据库？', detail: '整理 SQLite 空闲页并重新检查完整性，保留现有配置、任务和日志。',
+        buttons: ['取消', '整理'], defaultId: 0, cancelId: 0 });
+      if (choice.response !== 1) return storage.databaseHealth();
+      if (Object.values(guard.state()).some(Boolean) || migrating || pendingRestart)
+        throw new Error('请等待所有任务结束后再整理数据库');
+      const health = storage.databaseHealth();
+      const disk = await fsp.statfs(dataDir, { bigint: true });
+      if (disk.bsize * disk.bavail < BigInt(health.databaseBytes) * 2n)
+        throw new Error('磁盘剩余空间不足，无法整理数据库');
+      if (Object.values(guard.state()).some(Boolean) || migrating || pendingRestart)
+        throw new Error('有任务刚刚开始，请稍后再整理数据库');
+      return storage.compactDatabase();
     });
     handle('data-directory', (includeUsage) => directories.info(z.boolean().optional().parse(includeUsage)));
     handle('inspect-directory', (value) => directories.inspect(migrationDestination(text(value))));

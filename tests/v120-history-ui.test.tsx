@@ -66,7 +66,7 @@ it('单个任务一行，试运行明确标注检查通过，构建失败无目�
   expect(screen.getByText('检查通过')).toBeTruthy();
   expect(screen.getByText('构建失败', { exact: true })).toBeTruthy();
   await user.click(screen.getByRole('row', { name: '查看任务：构建内容' }));
-  expect(open).toHaveBeenCalledWith('DC-build-fail', undefined);
+  expect(open).toHaveBeenCalledWith('DC-build-fail', undefined, undefined);
   await user.click(screen.getByRole('button', { name: '筛选部署历史' }));
   await user.selectOptions(screen.getByLabelText('任务类型'), 'dry-run');
   await user.click(screen.getByRole('button', { name: '应用' }));
@@ -105,7 +105,7 @@ it('自定义日期面板没有原生 date 输入，全文命中显示位置并�
   await user.type(screen.getByLabelText('搜索完整历史'), '唯一日志命中');
   await waitFor(() => expect(screen.getByText('构建日志 · 第 42 行')).toBeTruthy());
   await user.click(screen.getByRole('button', { name: /构建日志 · 第 42 行/ }));
-  expect(open).toHaveBeenCalledWith('DC-build-fail', undefined);
+  expect(open).toHaveBeenCalledWith('DC-build-fail', undefined, expect.objectContaining({ line: 42, section: '构建日志' }));
 });
 it('导入历史保留独立快照入口，实际任务不会重复显示', () => {
   const db = seed(),
@@ -127,7 +127,7 @@ it('全文搜索先限定已应用的筛选，片段截断后仍显示所有命�
   render(<TaskHistory api={client} rows={list} db={db} busy={false}
     onOpen={() => {}} onHistory={() => {}} onCopy={() => {}} />);
   await user.type(screen.getByLabelText('搜索完整历史'), ' 共享检索词 ');
-  expect(await screen.findByText('命中 2 个任务，201 处匹配，展示前 1 处。')).toBeTruthy();
+  expect(await screen.findByText('命中 2 个任务，201 条匹配记录，展示前 1 条。')).toBeTruthy();
   expect(client.searchHistory).toHaveBeenNthCalledWith(1, '共享检索词', {
     taskIds: ['DC-build-fail', 'DC-check'],
   });
@@ -137,13 +137,13 @@ it('全文搜索先限定已应用的筛选，片段截断后仍显示所有命�
   await user.selectOptions(screen.getByLabelText('任务结果'), 'failed');
   expect(client.searchHistory).toHaveBeenCalledTimes(1);
   await user.click(screen.getByRole('button', { name: '应用' }));
-  expect(screen.queryByText(/201 处匹配/)).toBeNull();
+  expect(screen.queryByText(/201 条匹配记录/)).toBeNull();
   expect(screen.getByText('正在搜索当前范围的完整日志…')).toBeTruthy();
   expect(await screen.findByText('无匹配记录，试试调整筛选或关键词。')).toBeTruthy();
   expect(client.searchHistory).toHaveBeenNthCalledWith(2, '共享检索词', {
     taskIds: ['DC-build-fail'],
   });
-  expect(screen.getByText('命中 0 个任务，0 处匹配。')).toBeTruthy();
+  expect(screen.getByText('命中 0 个任务，0 条匹配记录。')).toBeTruthy();
 });
 
 it('失败建议给出具体操作；诊断只在明确点击后执行，结果含命令和时间', async () => {

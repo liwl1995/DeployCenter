@@ -62,7 +62,7 @@ it('日期分组使用本地日期，正确处理跨月昨天及未知时间；�
   ).toBe('找不到 JDK 详细错误');
 });
 it('摘要不把健康未验证或自动回滚显示为成功，保留试运行和记录异常含义', () => {
-  expect(historyState(row())).toEqual({ label: '健康未验证', tone: 'warn' });
+  expect(historyState(row())).toMatchObject({ label: '健康未验证', tone: 'warn' });
   expect(historyState(row({ dryRun: true })).label).toBe('检查通过');
   expect(
     historyState(
@@ -94,13 +94,13 @@ it('每次任务独立一行，默认不展开，整行及键盘打开；菜单�
   const first = document.querySelector<HTMLElement>('.history-task')!;
   first.focus();
   fireEvent.keyDown(first, { key: 'Enter' });
-  expect(open).toHaveBeenCalledWith('DC-compact', undefined);
+  expect(open).toHaveBeenCalledWith('DC-compact', 'target', undefined);
   open.mockClear();
   await user.click(within(first).getByRole('button', { name: '展开目标' }));
   expect(open).not.toHaveBeenCalled();
   expect(screen.getAllByText('已启动 · 健康未验证')).toHaveLength(1);
   await user.click(screen.getByRole('button', { name: '查看目标详情' }));
-  expect(open).toHaveBeenCalledWith('DC-compact', 'target');
+  expect(open).toHaveBeenCalledWith('DC-compact', 'target', undefined);
   open.mockClear();
   await user.click(within(first).getByRole('button', { name: '更多任务 DC-compact操作' }));
   await user.click(screen.getByRole('menuitem', { name: '复制 JAR 指纹' }));
